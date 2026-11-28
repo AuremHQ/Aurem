@@ -713,6 +713,23 @@ async def chat_send(
     # (_advisor_panel) or fails clearly there. The mock is only for non-advisor chat.
     if _mock_llm_on() and not getattr(body, 'ora_panel', False) and (getattr(body, 'agent', None) or '').lower() != 'ora':
         return _mock_send_response(body, user)
+    # 2026-11-28 — resume explicit saved consent before ANY fresh
+    # intent/context routing, same decision as /chat/stream (see
+    # stream.py). A bare confirmation ("yes") after a scope
+    # confirmation resumes here when a confirmable proposal is pending
+    # for this conversation; otherwise it falls through to normal chat.
+    # Returns the scope-resume SSE stream, exactly as /chat/stream does.
+    from services.scope_resume import should_resume_scope
+    if await should_resume_scope(
+        get_db(), user_id=user["user_id"], session_id=body.session_id,
+        project_id=body.project_id, prompt=body.prompt,
+        proposal_id=body.scope_confirmed_proposal_id,
+    ):
+        from .scope_resume import scope_resume_stream
+        return await scope_resume_stream(
+            request=request, body=body, user=user,
+            authorization=authorization, db=get_db(),
+        )
     # Iter 364 · Phase 3 · Token hard-stop enforcement.
     # BEFORE any LLM provider call, refuse the request if the user has
     # exhausted their effective token budget OR blown their monthly

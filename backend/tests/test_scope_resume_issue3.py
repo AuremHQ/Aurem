@@ -273,3 +273,106 @@ async def test_retry_ledger_preserves_proposal_controls(env):
 def test_http_body_cannot_forge_internal_proposal_authorization():
     from routers.cto_projects.tasks import TaskBody
     assert TaskBody.model_validate({"project_id": "p1", "task": "x", "_scope_proposal": {"id": "forged"}})._scope_proposal is None
+
+
+# 2026-11-28 — bare-confirmation entry ("yes" after a scope
+# confirmation). A typed "yes" must reach resolve_proposal, not fall
+# through to the normal path's "I don't have a change waiting".
+
+
+async def confirm_bare_yes(env, prop=None, **overrides):
+    body = {"prompt": "yes", "session_id": "s1", "project_id": "p1"}
+    if prop:
+        body["scope_confirmed_proposal_id"] = prop["id"]
+    body.update(overrides)
+    return await env.client.post("/api/aurem-dev/chat/stream", headers={"Authorization": "Bearer MOCKED"}, json=body)
+
+
+@pytest.mark.asyncio
+async def test_bare_yes_with_one_pending_proposal_executes_once(env):
+    p = await proposal(env)
+    response = await confirm_bare_yes(env)
+    assert response.status_code == 200, response.text
+    events = frames(response)
+    done = next(e for e in events if e.get("done"))
+    receipt = done["scope_execution"]
+    assert receipt["status"] == "succeeded"
+    assert receipt["commit_sha"] == "a" * 40
+    assert done["mode"] == "C" and done["tier"] == "agentic"
+    task = await env.db.cto_tasks.find_one({"task_id": receipt["task_id"]}, {"_id": 0})
+    assert task["scope_proposal_id"] == p["id"] and task["session_id"] == "s1"
+    env.executor.assert_awaited_once()
+    env.mode_route.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bare_yes_with_two_pending_proposals_requires_explicit_selection(env):
+    await proposal(env)
+    await proposal(env)
+    response = await confirm_bare_yes(env)
+    assert response.status_code == 409
+    env.executor.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["expired", "cancelled"])
+async def test_bare_yes_on_expired_or_cancelled_proposal_returns_409(env, kind):
+    p = await proposal(env)
+    if kind == "expired":
+        await env.db[COLLECTION].update_one({"id": p["id"]}, {"$set": {"expires_at": time.time() - 1}})
+    else:
+        await env.db[COLLECTION].update_one({"id": p["id"]}, {"$set": {"status": "cancelled"}})
+    response = await confirm_bare_yes(env)
+    assert response.status_code == 409, response.text
+    env.executor.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bare_yes_entry_decision_matches_proposal_state(env):
+    from services.scope_resume import should_resume_scope
+    args = {"user_id": "u1", "session_id": "s1", "project_id": "p1"}
+    # No proposal at all: a bare "yes" is normal chat, never scope resume.
+    assert await should_resume_scope(env.db, prompt="yes", **args) is False
+    # A plain question never resumes, even with a live proposal waiting.
+    await proposal(env)
+    assert await should_resume_scope(env.db, prompt="what is this?", **args) is False
+    # A bare "yes" with a live proposal resumes.
+    assert await should_resume_scope(env.db, prompt="yes", **args) is True
+    # The exact phrase always resumes, even with nothing pending.
+    await env.db[COLLECTION].delete_many({})
+    assert await should_resume_scope(env.db, prompt="Confirm and proceed", **args) is True
+    # A button id always resumes, even with nothing pending.
+    assert await should_resume_scope(env.db, prompt="yes", proposal_id="abc", **args) is True
+    # An expired proposal still routes (resolve_proposal answers 409).
+    p2 = await proposal(env)
+    await env.db[COLLECTION].update_one({"id": p2["id"]}, {"$set": {"expires_at": time.time() - 1}})
+    assert await should_resume_scope(env.db, prompt="yes", **args) is True
+    # A cancelled proposal still routes (resolve_proposal answers 409).
+    await env.db[COLLECTION].update_one({"id": p2["id"]}, {"$set": {"status": "cancelled"}})
+    assert await should_resume_scope(env.db, prompt="yes", **args) is True
+    # A resolved proposal never hijacks a later "yes" (e.g. to an offer).
+    await env.db[COLLECTION].update_one({"id": p2["id"]}, {"$set": {"status": "succeeded"}})
+    assert await should_resume_scope(env.db, prompt="yes", **args) is False
+
+
+@pytest.mark.asyncio
+async def test_bare_yes_on_send_endpoint_resumes_saved_scope(env, monkeypatch):
+    from routers.chat import turn
+
+    async def identity(_auth):
+        return {"user_id": "u1", "tier": "founder", "is_unlimited": True}
+
+    monkeypatch.setattr(turn, "current_dev", identity)
+    monkeypatch.setattr(turn, "get_db", lambda: env.db)
+    p = await proposal(env)
+    response = await env.client.post(
+        "/api/aurem-dev/chat/send", headers={"Authorization": "Bearer MOCKED"},
+        json={"prompt": "yes", "session_id": "s1", "project_id": "p1"},
+    )
+    assert response.status_code == 200, response.text
+    done = frames(response)[-1]
+    assert done["scope_execution"]["status"] == "succeeded"
+    assert done["scope_execution"]["commit_sha"] == "a" * 40
+    task = await env.db.cto_tasks.find_one({"task_id": done["scope_execution"]["task_id"]}, {"_id": 0})
+    assert task["scope_proposal_id"] == p["id"] and task["session_id"] == "s1"
+    env.executor.assert_awaited_once()
