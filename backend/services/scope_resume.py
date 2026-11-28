@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 from pymongo import ReturnDocument
 
+from services.response_confidence import is_confirmation_reply
 from services.scope_confirmation import COLLECTION
 
 _CONFIRM = re.compile(r"^confirm\s+and\s+proceed[.!]?$", re.IGNORECASE)
@@ -20,6 +21,50 @@ STARTABLE = ("pending", "confirmed")
 
 def is_scope_confirmation(text: str) -> bool:
     return bool(_CONFIRM.fullmatch((text or "").strip()))
+
+
+# 2026-11-28 — bare-confirmation entry (live "yes" test, 2026-11-28):
+# a typed "yes" after a scope confirmation never reached
+# resolve_proposal — the stream/send entry only routed the exact
+# phrase "Confirm and proceed" (or a button id). These are the
+# proposals a bare confirmation can still be answering: one whose
+# confirmation moment is still open (pending/confirmed) or was just
+# closed (cancelled/expired, so resolve_proposal can answer with
+# its honest 409 instead of the misleading "nothing waiting").
+# Proposals already executing or resolved (succeeded/failed/unknown)
+# do NOT count — a later "yes" in that session is answering
+# something else (e.g. an offer), and must reach the normal
+# offer/confirm handling untouched.
+CONFIRMABLE_STATUSES = ("pending", "confirmed", "cancelled", "expired")
+
+
+async def has_confirmable_scope_proposal(db, *, user_id, session_id, project_id) -> bool:
+    """True iff this conversation has a scope proposal a bare
+    confirmation ("yes") could still be answering. Fail-closed on a
+    missing db or an unbound session/project (no resume)."""
+    if db is None or not session_id or not project_id or project_id == "home":
+        return False
+    doc = await db[COLLECTION].find_one(
+        {"user_id": user_id, "session_id": session_id, "project_id": project_id,
+         "status": {"$in": list(CONFIRMABLE_STATUSES)}},
+        {"_id": 0, "id": 1},
+    )
+    return doc is not None
+
+
+async def should_resume_scope(db, *, user_id, session_id, project_id, prompt, proposal_id=None) -> bool:
+    """One entry decision shared by /chat/stream and /chat/send: True
+    when this turn is an explicit scope confirmation — a button id,
+    the exact phrase "Confirm and proceed", or a bare confirmation
+    reply ("yes") while a confirmable proposal is pending. Anything
+    else falls through to normal chat routing."""
+    if proposal_id or is_scope_confirmation(prompt):
+        return True
+    if not is_confirmation_reply(prompt):
+        return False
+    return await has_confirmable_scope_proposal(
+        db, user_id=user_id, session_id=session_id, project_id=project_id,
+    )
 
 
 def project_scope(project: dict) -> dict:
@@ -58,7 +103,13 @@ async def resolve_proposal(db, *, user_id, session_id, project_id, prompt, propo
         )
     if not doc:
         raise HTTPException(404, "No saved scope proposal was found in this conversation. Nothing was started.")
-    if not is_scope_confirmation(prompt) and prompt != doc.get("prompt"):
+    # 2026-11-28 — a bare confirmation ("yes") is also a valid
+    # confirmation of the stored scope: the entry (should_resume_scope)
+    # already gated on a confirmable proposal existing for this
+    # conversation, so "yes" here means "yes to that scope", not a
+    # scope change. The stored-prompt match still covers the typed
+    # "Confirm and proceed" path.
+    if not is_scope_confirmation(prompt) and not is_confirmation_reply(prompt) and prompt != doc.get("prompt"):
         raise HTTPException(409, "The requested scope changed. Send the revised request for a new proposal.")
     if doc.get("status") in ("cancelled", "expired"):
         raise HTTPException(409, "This proposal was cancelled or expired. Send a new request.")

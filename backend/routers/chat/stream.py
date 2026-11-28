@@ -932,8 +932,17 @@ async def chat_stream(
                      "Connection": "keep-alive"},
         )
     # Resume explicit saved consent before ANY fresh intent/context routing.
-    from services.scope_resume import is_scope_confirmation
-    if body.scope_confirmed_proposal_id or is_scope_confirmation(body.prompt):
+    # 2026-11-28 — a bare confirmation ("yes") after a scope confirmation
+    # also resumes here when a confirmable proposal is pending for this
+    # conversation; otherwise it falls through and the normal path
+    # answers "I don't have a change waiting" for a proposal that IS
+    # waiting. Same decision as /chat/send (see turn.py).
+    from services.scope_resume import should_resume_scope
+    if await should_resume_scope(
+        get_db(), user_id=user["user_id"], session_id=body.session_id,
+        project_id=body.project_id, prompt=body.prompt,
+        proposal_id=body.scope_confirmed_proposal_id,
+    ):
         from .scope_resume import scope_resume_stream
         return await scope_resume_stream(
             request=request, body=body, user=user,
