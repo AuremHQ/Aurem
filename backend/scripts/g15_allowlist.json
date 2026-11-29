@@ -16,5 +16,11 @@
     "package": "braces",
     "reason": "Transitive dev-time dependency via tailwindcss → micromatch/chokidar (used only to glob-match Tailwind's own config `content` paths and watch files during the dev/build process — never bundled into the shipped frontend or exposed to end-user input). This is an uncontrolled-recursion DoS (CWE-674): a deeply nested brace pattern can exhaust the call stack. Our only inputs to braces are developer-authored tailwind.config content globs, never attacker- or user-supplied strings. No fix version exists upstream as of this scan (advisory reports fix=<0.0.0, tracked at micromatch/braces#73). Revisit when upstream publishes a patched release. Renewed 2026-11-26 (health-score fix): re-checked - still no published fix; next review 2027-01-31.",
     "expires": "2027-01-31"
+  },
+  {
+    "id": "CVE-2023-54404",
+    "package": "zod",
+    "reason": "Transitive dev-time dependency via @lhci/cli -> lighthouse -> puppeteer-core -> chromium-bidi 14.0.0, which requires zod ^3.x. The published fix (>=4.6.6) is a zod major-version jump that chromium-bidi 14 does not support; no fixed zod 3.x release exists. App code never imports zod. Revisit when Lighthouse CI / puppeteer-core upgrades to a chromium-bidi that supports zod 4. Added 2026-11-28 (G15 fix); next review 2027-01-31.",
+    "expires": "2027-01-31"
   }
 ]
