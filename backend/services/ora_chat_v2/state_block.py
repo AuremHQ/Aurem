@@ -128,7 +128,17 @@ async def _recent_loop_failures_7d(db) -> dict:
         return {"count": 0, "last_error_class": None}
 
 
-async def build_state_block(db, user_tz: str | None = None) -> str:
+async def build_state_block(db, user_tz: str | None = None,
+                            repo_line: str | None = None) -> str:
+    """Compose the [SYSTEM STATE] block.
+
+    2026-11-29 ORA Dot P0 GitHub wiring — `repo_line` is the
+    "connected_repo: owner/repo@branch (project …)" line resolved
+    from the session's pinned project (or the plain reason there is
+    none). It is appended before STATE_CLOSE so the model always
+    knows WHICH repo its github_* tools act on; when it is None the
+    block is byte-identical to before.
+    """
     # P1 L6 — the six helpers are independent (each reads different
     # collections and each degrades to empty on its own error), so run
     # them concurrently instead of awaiting one-by-one: six sequential
@@ -171,6 +181,8 @@ async def build_state_block(db, user_tz: str | None = None) -> str:
         f"parked_backlog: {backlog}",
         (f"recent_loop_failures_7d: count={loop_fail['count']} "
          f"last_error_class={loop_fail['last_error_class']}"),
-        STATE_CLOSE,
     ]
+    if repo_line:
+        lines.append(repo_line)
+    lines.append(STATE_CLOSE)
     return "\n".join(lines)

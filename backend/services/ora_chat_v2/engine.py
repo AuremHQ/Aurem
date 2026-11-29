@@ -213,7 +213,9 @@ async def _log_usage(db, admin_id: str, session_id: str,
 async def run_turn(db, *, admin_id: str, session: dict, user_message: str,
                     think_mode: bool = False, advise_only: bool = False,
                     page_inspection: Optional[dict] = None,
-                    user_tz: Optional[str] = None) -> AsyncIterator[dict]:
+                    user_tz: Optional[str] = None,
+                    local_ctx=None,
+                    repo_status: Optional[str] = None) -> AsyncIterator[dict]:
     """Thin wrapper — tags every LLM call this turn makes (2026-09-27
     MASTER TASK Part A) with the ambient `user_id` (= `admin_id`, the
     founder/admin running THIS chat) and `surface="founder_chat"` so
@@ -238,6 +240,7 @@ async def run_turn(db, *, admin_id: str, session: dict, user_message: str,
             db, admin_id=admin_id, session=session, user_message=user_message,
             think_mode=think_mode, advise_only=advise_only,
             page_inspection=page_inspection, user_tz=user_tz,
+            local_ctx=local_ctx, repo_status=repo_status,
         ):
             yield evt
 
@@ -245,7 +248,9 @@ async def run_turn(db, *, admin_id: str, session: dict, user_message: str,
 async def _run_turn_impl(db, *, admin_id: str, session: dict, user_message: str,
                     think_mode: bool = False, advise_only: bool = False,
                     page_inspection: Optional[dict] = None,
-                    user_tz: Optional[str] = None) -> AsyncIterator[dict]:
+                    user_tz: Optional[str] = None,
+                    local_ctx=None,
+                    repo_status: Optional[str] = None) -> AsyncIterator[dict]:
     """Yields SSE-ready dict events. See routers/ora_chat.py for the
     exact event contract forwarded to the frontend."""
     if not await _rate_limit_ok(db, admin_id):
@@ -274,7 +279,13 @@ async def _run_turn_impl(db, *, admin_id: str, session: dict, user_message: str,
     # P0 audit fix (2026-11-25, D3 residual) — pass the turn's
     # user_tz through so state_as_of renders in the user's zone
     # instead of UTC-only.
-    state_block = await build_state_block(db, user_tz=user_tz)
+    # 2026-11-29 ORA Dot P0 GitHub wiring — repo_status is the
+    # "connected_repo: owner/repo@branch (project …)" line resolved
+    # from the session's pinned project (or the plain reason there is
+    # none); it lands in the state block so the model always knows
+    # WHICH repo its github_* tools act on.
+    state_block = await build_state_block(db, user_tz=user_tz,
+                                          repo_line=repo_status)
     yield {"type": "state", "state_as_of": state_block.splitlines()[1]
            if len(state_block.splitlines()) > 1 else ""}
 
@@ -550,7 +561,8 @@ async def _run_turn_impl(db, *, admin_id: str, session: dict, user_message: str,
             else:
                 yield {"type": "tool_call", "name": call["name"], "args": call["arguments"]}
                 tool_result = await tools_mod.execute_tool(db, call["name"], call["arguments"],
-                                                            user_id=admin_id)
+                                                            user_id=admin_id,
+                                                            local_ctx=local_ctx)
                 # C1/A — web_verify / web_inspect can return
                 # browser_available=False (Chromium missing, graceful
                 # degrade). Surface it as its own field (not just
@@ -665,9 +677,14 @@ async def _run_turn_impl(db, *, admin_id: str, session: dict, user_message: str,
         if spec is None:
             yield {"type": "error", "error": "undefined_action_proposed", "action_id": action_id}
         else:
+            # 2026-11-29 ORA Dot P0 GitHub wiring — the proposal is
+            # stamped with the turn's project so the approve endpoint
+            # can re-resolve the repo from the proposal itself, never
+            # from model params.
             proposal_id = await audit.log_event(
                 db, admin_id=admin_id, action_id=action_id, params=params,
-                proposed_by=f"turn:{int(time.time())}", event_type="proposed")
+                proposed_by=f"turn:{int(time.time())}", event_type="proposed",
+                project_id=(local_ctx or {}).get("project_id"))
             yield {"type": "action_proposal", "proposal_id": proposal_id,
                    "action_id": action_id, "name": spec["name"], "risk": spec["risk"],
                    "description": spec["description"], "params": params,

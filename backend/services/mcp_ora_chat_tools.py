@@ -69,10 +69,22 @@ async def ask_ora_chat_impl(admin_user_id: str, message: str,
 
     async def _drain():
         nonlocal final_evt, error_evt, accumulated_delta
+        # 2026-11-29 ORA Dot P0 GitHub wiring — MCP parity with the
+        # /message route: resolve the session's pinned project to a
+        # turn ctx, else this path would be a scope-less back door
+        # (github_* tools refusing here while working in the UI, or
+        # worse, silently unscoped). Same fail-soft contract: a
+        # missing/unresolvable project never fails the turn.
+        from services.ora_chat_v2 import repo_scope as _v2_repo_scope
+        local_ctx, repo_status = await _v2_repo_scope.resolve_turn_ctx(
+            db, admin_id=admin_user_id, session=sess or {})
+        if local_ctx is not None:
+            local_ctx["user_prompt"] = full_message
         async for evt in _v2_run_turn(
                 db, admin_id=admin_user_id, session=sess or {},
                 user_message=full_message, think_mode=False, advise_only=False,
-                page_inspection=None):
+                page_inspection=None, local_ctx=local_ctx,
+                repo_status=repo_status):
             if evt.get("type") == "final":
                 final_evt = evt
             elif evt.get("type") == "error":

@@ -14,6 +14,14 @@ edits, an email to the admin, house-rules management. Every new
 action reuses an existing backend function; nothing here writes repo
 files, deploys, deletes, or talks to GitHub — those need a separate
 product + security decision (see FIX-REPORT "needs Teji's call").
+
+P0 GitHub wiring (2026-11-29) — that decision is now made (Teji):
+ORA Dot may write to the CONNECTED repo (any founder project pinned
+to the session) via github_write_file / github_patch_file, but ONLY
+behind the approval card + the `sensitive` tier, and ONLY as a PR —
+the helper commits onto a fresh `ora-dot/*` branch and opens a pull
+request, never straight to the base branch. github_save_finding
+writes only to the Mongo findings backlog, never to git.
 """
 from __future__ import annotations
 
@@ -127,6 +135,37 @@ ACTION_CATALOG = {
         "enabled_by_default": False,
         "idempotency_seconds": 0,
     },
+    # ORA Dot P0 GitHub wiring (2026-11-29) — writes to the CONNECTED
+    # repo (project pinned to the session, never a repo from model
+    # params). The model proposes; the founder approves on the card;
+    # the helper re-resolves the repo from the stored proposal,
+    # re-reads the path to re-seed write scope, commits onto a fresh
+    # ora-dot/* branch, and opens a PR. Never a direct-to-branch
+    # commit. save_finding writes only to the Mongo findings backlog.
+    "github_write_file": {
+        "name": "Commit a file to the connected repo (via PR)",
+        "risk": "sensitive",
+        "description": "Commit <path> with the given full content to the connected repo: creates a new branch, commits there, and opens a pull request against the base branch. Use for a genuine full-file rewrite or a brand-new file; for a targeted edit use github_patch_file.",
+        "params_schema": {"path": {"type": "string"}, "content": {"type": "string"}, "commit_message": {"type": "string"}},
+        "enabled_by_default": False,
+        "idempotency_seconds": 0,
+    },
+    "github_patch_file": {
+        "name": "Patch a file in the connected repo (via PR)",
+        "risk": "sensitive",
+        "description": "Replace one exact <old_value> with <new_value> in <path> in the connected repo: creates a new branch, commits there, and opens a pull request against the base branch. old_value must match exactly once in the current file.",
+        "params_schema": {"path": {"type": "string"}, "old_value": {"type": "string"}, "new_value": {"type": "string"}, "commit_message": {"type": "string"}},
+        "enabled_by_default": False,
+        "idempotency_seconds": 0,
+    },
+    "github_save_finding": {
+        "name": "Save a finding to the connected project's backlog",
+        "risk": "reversible",
+        "description": "Persist one security/bug/quality finding (title + severity) into the connected project's findings backlog so it is tracked instead of disappearing when the chat scrolls. Writes to the database only, never to git.",
+        "params_schema": {"title": {"type": "string"}, "severity": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}, "description": {"type": "string"}, "fix_hint": {"type": "string"}},
+        "enabled_by_default": True,
+        "idempotency_seconds": 0,
+    },
 }
 
 
@@ -161,7 +200,9 @@ async def _check_idempotency(db, action_id: str, params: dict, window_s: int) ->
 
 
 async def execute_action(db, action_id: str, params: dict,
-                       admin_id: str | None = None) -> dict:
+                       admin_id: str | None = None,
+                       project_id: str | None = None,
+                       proposal_id: str | None = None) -> dict:
     """Deterministic backend execution — never model-generated code.
     Returns {"ok": bool, "result"/"error": ...}.
 
@@ -170,6 +211,12 @@ async def execute_action(db, action_id: str, params: dict,
     them). Only the house-rules actions need it — they write per-admin
     rows — and they fail closed ("admin_required") without it, so old
     callers that pass no admin_id keep working for the other actions.
+
+    `project_id` / `proposal_id` are the ORA Dot P0 GitHub wiring
+    (2026-11-29): the github_* helpers re-resolve the repo from the
+    STORED proposal's project — never from model params — and the
+    proposal_id names the PR branch. Old callers that pass neither
+    keep working for the non-GitHub actions.
     """
     spec = ACTION_CATALOG.get(action_id)
     if spec is None:
@@ -207,6 +254,15 @@ async def execute_action(db, action_id: str, params: dict,
             return await _update_house_rules(params, admin_id)
         if action_id == "restore_house_rules":
             return await _restore_house_rules(params, admin_id)
+        if action_id == "github_write_file":
+            return await _github_write_file(db, params, admin_id,
+                                            project_id, proposal_id)
+        if action_id == "github_patch_file":
+            return await _github_patch_file(db, params, admin_id,
+                                            project_id, proposal_id)
+        if action_id == "github_save_finding":
+            return await _github_save_finding(db, params, admin_id,
+                                              project_id, proposal_id)
     except KeyError as e:
         return {"ok": False, "error": "missing_param", "detail": str(e)}
     except Exception as e:  # noqa: BLE001
@@ -384,3 +440,219 @@ async def _restore_house_rules(params: dict, admin_id) -> dict:
         return {"ok": False, "error": "version_not_found", "detail": str(e)[:200]}
     return {"ok": True, "result": {"version": out["rules"]["version"],
                                     "soft_warning": out.get("soft_warning")}}
+
+
+# ── ORA Dot P0 GitHub wiring (2026-11-29) ──────────────────────────
+# The github_* helpers are the ONLY place model-supplied params meet
+# a repo context. Three invariants, all fail-closed:
+#  1. The repo comes ONLY from the stored proposal's project_id
+#     (re-resolved here via repo_scope) — never from params. A
+#     model-invented owner/repo in params is ignored outright.
+#  2. Write scope is re-established at approve time: the turn's
+#     scope_files are gone by then, so the helper re-reads the
+#     target path (which re-seeds scope inside invoke_local_tool)
+#     before writing. A path that vanished between propose and
+#     approve fails instead of writing blind.
+#  3. Writes are PR-first: commit onto a fresh ora-dot/* branch,
+#     then open a PR against the base branch. Nothing commits
+#     straight to the base branch from this path.
+async def _call_local_tool(name: str, args: dict, ctx: dict) -> dict | None:
+    """Lazy import boundary — same reason as tools._call_local_tool.
+    Tests patch this name (catalog._call_local_tool)."""
+    from services.local_tools import invoke_local_tool
+    return await invoke_local_tool(name, args, ctx)
+
+
+def _looks_like_not_found(result: dict) -> bool:
+    """True when a failed read means 'this path does not exist'
+    (as opposed to auth / rate-limit / network failure). The shape
+    varies by layer — read_repo_file returns status 404, the
+    invoke_local_tool failure mapping returns error_class
+    not_found / NOT_FOUND text — so check all three."""
+    if not isinstance(result, dict):
+        return False
+    if result.get("status") == 404:
+        return True
+    if (result.get("error_class") or "").lower() == "not_found":
+        return True
+    err = str(result.get("error") or "").lower()
+    return "file not found" in err or "not_found" in err
+
+
+async def _resolve_approve_ctx(db, admin_id, project_id):
+    """Approve-time scope resolution (repo_scope.resolve_approve_ctx).
+    Returns (local_ctx | None, error | None)."""
+    from services.ora_chat_v2 import repo_scope
+    return await repo_scope.resolve_approve_ctx(
+        db, admin_id=admin_id, project_id=project_id)
+
+
+async def _github_reseed_scope(local_ctx: dict, path: str,
+                               *, allow_missing: bool):
+    """Re-read the target path at approve time to re-seed the write
+    scope (see invariant 2 above). Returns (ok, error_dict | None).
+    allow_missing=True for write_repo_file (a brand-new file has
+    nothing to re-read — scope then comes from the path named in the
+    approve-time user_prompt); False for patch_repo_file (the file
+    must still exist). Any non-not-found read failure fails CLOSED."""
+    res = await _call_local_tool("read_repo_file", {"path": path}, local_ctx)
+    if res is None:
+        return False, {"ok": False, "error": "tool_unavailable"}
+    if res.get("ok"):
+        return True, None
+    if _looks_like_not_found(res):
+        if allow_missing:
+            return True, None
+        return False, {"ok": False, "error": "not_found",
+                       "detail": f"{path} no longer exists — re-read it and propose again"}
+    return False, {"ok": False, "error": "scope_blocked",
+                   "detail": f"could not re-read {path} before writing "
+                             f"({str(res.get('error', ''))[:120]}) — nothing was written"}
+
+
+async def _github_commit_via_pr(*, local_ctx: dict, proposal_id,
+                                tool_name: str, tool_args: dict,
+                                path: str, commit_message):
+    """Commit `tool_args` onto a fresh ora-dot/* branch, then open a
+    PR against the base branch. Returns the action result dict. The
+    branch name derives from the proposal_id (unique per proposal),
+    so a retry never collides with an earlier branch."""
+    import uuid
+
+    from services.github_api_writer import create_branch, create_pull_request
+    from services.ora_chat_v2 import repo_scope
+
+    bc = local_ctx["bin_ctx"]
+    owner, repo, base_branch, token = (
+        bc.repo_owner, bc.repo_name, bc.branch, bc.pat)
+    pr_branch = f"ora-dot/{(proposal_id or uuid.uuid4().hex[:12])[:12]}"
+    try:
+        await create_branch(owner, repo, pr_branch, base_branch, token)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ora_chat_v2 create_branch(%s) failed: %r", pr_branch, e)
+        return {"ok": False, "error": "branch_create_failed",
+                "detail": f"could not create branch {pr_branch}: "
+                          f"{type(e).__name__}: {str(e)[:160]}"}
+    # The write goes through invoke_local_tool on the PR branch so
+    # the scope gate + write guard + Vanguard + syntax gate all run
+    # exactly as they do on the direct-to-branch path.
+    branch_ctx = repo_scope.with_branch(local_ctx, pr_branch)
+    res = await _call_local_tool(tool_name, tool_args, branch_ctx)
+    if res is None or not res.get("ok"):
+        return {"ok": False,
+                "error": (res or {}).get("error") or "commit_failed",
+                "detail": (res or {}).get("detail") or (res or {}).get("error"),
+                "branch": pr_branch}
+    title = (commit_message or f"ORA Dot: edit {path}").strip()[:200]
+    body = (
+        "Opened by ORA Dot (ora_chat_v2) from an approved founder action.\n\n"
+        f"Proposal: {proposal_id}\nAction: {tool_name}\nPath: {path}\n"
+        f"Base: {base_branch}\n\nReview the diff, then merge when ready."
+    )
+    try:
+        pr = await create_pull_request(owner, repo, head=pr_branch,
+                                       base=base_branch, title=title,
+                                       body=body, token=token)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("ora_chat_v2 create_pull_request(%s) failed: %r", pr_branch, e)
+        return {"ok": False, "error": "pr_create_failed",
+                "detail": f"commit landed on {pr_branch} but the PR "
+                          f"could not be opened: {type(e).__name__}: {str(e)[:160]}",
+                "branch": pr_branch, "sha": res.get("sha")}
+    return {"ok": True, "result": {
+        "pr_number": pr.get("number"), "pr_url": pr.get("html_url"),
+        "branch": pr_branch, "base": base_branch,
+        "sha": res.get("sha"), "path": path}}
+
+
+async def _github_write_file(db, params: dict, admin_id,
+                             project_id, proposal_id) -> dict:
+    path = (params.get("path") or "").strip()
+    content = params.get("content")
+    commit_message = (params.get("commit_message") or "").strip() or None
+    if not path:
+        return {"ok": False, "error": "missing_param", "detail": "path"}
+    if not isinstance(content, str):
+        return {"ok": False, "error": "missing_param",
+                "detail": "content must be a string (full file body)"}
+    local_ctx, err = await _resolve_approve_ctx(db, admin_id, project_id)
+    if local_ctx is None:
+        return {"ok": False, "error": err or "no_project_selected",
+                "detail": "No project resolved for this proposal — "
+                          "pin a project to the session and propose again."}
+    # The path itself is named in the approve-time prompt, so the
+    # scope gate also accepts it for a brand-new file (see
+    # _check_write_scope's explicit-path rule).
+    local_ctx["user_prompt"] = path
+    ok, seed_err = await _github_reseed_scope(local_ctx, path,
+                                              allow_missing=True)
+    if not ok:
+        return seed_err
+    return await _github_commit_via_pr(
+        local_ctx=local_ctx, proposal_id=proposal_id,
+        tool_name="write_repo_file",
+        tool_args={"path": path, "content": content,
+                   **({"commit_message": commit_message} if commit_message else {})},
+        path=path, commit_message=commit_message)
+
+
+async def _github_patch_file(db, params: dict, admin_id,
+                             project_id, proposal_id) -> dict:
+    path = (params.get("path") or "").strip()
+    old_value = params.get("old_value")
+    new_value = params.get("new_value")
+    commit_message = (params.get("commit_message") or "").strip() or None
+    if not path:
+        return {"ok": False, "error": "missing_param", "detail": "path"}
+    if not isinstance(old_value, str) or not old_value:
+        return {"ok": False, "error": "missing_param",
+                "detail": "old_value must be a non-empty string"}
+    if not isinstance(new_value, str):
+        return {"ok": False, "error": "missing_param",
+                "detail": "new_value must be a string"}
+    local_ctx, err = await _resolve_approve_ctx(db, admin_id, project_id)
+    if local_ctx is None:
+        return {"ok": False, "error": err or "no_project_selected",
+                "detail": "No project resolved for this proposal — "
+                          "pin a project to the session and propose again."}
+    local_ctx["user_prompt"] = path
+    ok, seed_err = await _github_reseed_scope(local_ctx, path,
+                                              allow_missing=False)
+    if not ok:
+        return seed_err
+    return await _github_commit_via_pr(
+        local_ctx=local_ctx, proposal_id=proposal_id,
+        tool_name="patch_repo_file",
+        tool_args={"path": path, "old_value": old_value,
+                   "new_value": new_value,
+                   **({"commit_message": commit_message} if commit_message else {})},
+        path=path, commit_message=commit_message)
+
+
+async def _github_save_finding(db, params: dict, admin_id,
+                               project_id, proposal_id) -> dict:
+    """Backlog-only write (Mongo, never git) — no branch, no PR.
+    Still re-resolves the repo from the stored proposal so the
+    finding lands on the right project's backlog."""
+    title = (params.get("title") or "").strip()
+    severity = (params.get("severity") or "").strip().lower()
+    if not title:
+        return {"ok": False, "error": "missing_param", "detail": "title"}
+    if severity not in ("critical", "high", "medium", "low"):
+        return {"ok": False, "error": "missing_param",
+                "detail": "severity must be one of: critical, high, medium, low"}
+    local_ctx, err = await _resolve_approve_ctx(db, admin_id, project_id)
+    if local_ctx is None:
+        return {"ok": False, "error": err or "no_project_selected",
+                "detail": "No project resolved for this proposal — "
+                          "pin a project to the session and propose again."}
+    args = {"title": title, "severity": severity}
+    for key in ("file", "line", "description", "fix_hint"):
+        if params.get(key) is not None:
+            args[key] = params.get(key)
+    res = await _call_local_tool("save_finding", args, local_ctx)
+    if res is None or not res.get("ok"):
+        return {"ok": False,
+                "error": (res or {}).get("error") or "save_failed",
+                "detail": (res or {}).get("detail")}
+    return {"ok": True, "result": res}
