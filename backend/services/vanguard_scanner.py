@@ -655,9 +655,8 @@ def has_critical_or_high(findings: Iterable[dict]) -> bool:
 #     caller in security_scan.py — 40 s total).
 import time as _time
 
-# 2026-11-27 Vanguard 28 — max R2 hits per rule per file (was 1 via
-# `break`; lpdos is capped at 1 separately — it is file-level).
-_R2_MAX_HITS_PER_RULE = 3
+# 2026-11-29 — per-rule cap dropped (was _R2_MAX_HITS_PER_RULE = 3,
+# lpdos 1): every hit of a rule in a file is reported.
 
 # Deep-scan rule set — mirrors the 13 rules defined in
 # routers/security_scan.py but re-anchored for line-by-line text
@@ -829,8 +828,8 @@ def _scan_round2_file(
     ±10-line context to every hit.
 
     2026-11-27 Vanguard 28 — the old `break` (one hit per rule per
-    file) hid repeat offences: now up to _R2_MAX_HITS_PER_RULE (3)
-    hits per rule per file (lpdos: 1 — it is a file-level property).
+    file) hid repeat offences. 2026-11-29 the per-rule cap (was 3,
+    lpdos 1) was dropped: every hit of a rule in a file is reported.
     FP filters: sql_percent_format skips LIKE/ILIKE lines; replay_jwt
     skips lines whose payload already carries a jti; lpdos skips the
     whole file when a body-size limit is mounted. Snippets and context
@@ -841,15 +840,11 @@ def _scan_round2_file(
     out: list[dict] = []
     _body_limited = _file_has_body_limit(text)
     for rid, pattern, severity, desc in _DEEP_PATTERNS:
-        # LPDoS is a file-level property — one finding per file, and
-        # none at all when the file mounts a body-size limit.
+        # LPDoS: reported per endpoint line; skipped for the whole
+        # file when it mounts a body-size limit.
         if rid == "lpdos_no_body_limit_deep" and _body_limited:
             continue
-        cap = 1 if rid == "lpdos_no_body_limit_deep" else _R2_MAX_HITS_PER_RULE
-        hits = 0
         for i, line in enumerate(lines, start=1):
-            if hits >= cap:
-                break
             if _time.monotonic() >= deadline:
                 return out
             if "vanguard: ignore" in line or "security-scan: ignore" in line:
@@ -885,7 +880,6 @@ def _scan_round2_file(
                                   for ln in lines[ctx_start:ctx_end]],
                 "context_range": [ctx_start + 1, ctx_end],
             })
-            hits += 1
     return out
 
 
