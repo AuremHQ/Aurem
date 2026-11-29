@@ -12,6 +12,15 @@ existing V1 verify engine, L17 reuse-first). Target: ANY external
 http/https URL, no per-project lock. The SSRF/loopback/sandbox fence
 in services.deploy_verify holds even for the admin's own request.
 
+2026-11-29 · ORA Dot P0 GitHub wiring — 8 more read tools
+(`github_*`), wrapping services.local_tools' repo tools via
+invoke_local_tool. They act on the CONNECTED repo (project pinned
+to the session, named in [SYSTEM STATE]), not the pod checkout —
+the 4 Phase 3.3 tools above still read the live AUREM checkout.
+Writes are NOT tools here: github_write_file / github_patch_file /
+github_save_finding are catalog actions (catalog.py) behind the
+approval card, and they commit via PR, never straight to a branch.
+
 2026-02 · Phase 3.3 — read_source_file / find_source_files /
 search_code_defs / get_repo_tree wire the EXISTING read-only
 `services/ora_chat/codebase_index` module (already used by the
@@ -97,6 +106,62 @@ TOOL_SCHEMAS = [
         "description": "Find which real file(s) define a function/class name, e.g. 'run_turn' or 'PrivateRoute'.",
         "parameters": {"type": "object", "properties": {
             "name": {"type": "string"}}, "required": ["name"]}}},
+    # ORA Dot P0 GitHub wiring (2026-11-29) — the 8 connected-repo
+    # reads. Unlike the 4 tools above (which read the live AUREM
+    # checkout on this pod), these act on the CONNECTED repo named in
+    # [SYSTEM STATE] (owner/repo@branch, from the project pinned to
+    # this session). No project pinned → they refuse, never guess.
+    # Descriptions say "connected repo" so the model never assumes
+    # AUREM. Wraps services.local_tools via invoke_local_tool, so the
+    # scope gate + auth handling are the fix pipeline's, not new code.
+    {"type": "function", "function": {
+        "name": "github_read_file",
+        "description": "Read ONE file from the connected repo (see [SYSTEM STATE] for owner/repo@branch) by repo-relative path.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "lines": {"type": "array", "items": {"type": "integer"}}},
+            "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "github_read_files",
+        "description": "Read UP TO 6 files from the connected repo IN PARALLEL by repo-relative paths.",
+        "parameters": {"type": "object", "properties": {
+            "paths": {"type": "array", "items": {"type": "string"}},
+            "lines": {"type": "array", "items": {"type": "integer"}}},
+            "required": ["paths"]}}},
+    {"type": "function", "function": {
+        "name": "github_list_files",
+        "description": "List files in the connected repo tree, optionally under a sub-directory and/or matching a glob pattern.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"}, "pattern": {"type": "string"},
+            "max": {"type": "integer"}}}}},
+    {"type": "function", "function": {
+        "name": "github_search",
+        "description": "Search for a text/regex pattern across files in the connected repo.",
+        "parameters": {"type": "object", "properties": {
+            "pattern": {"type": "string"}, "path": {"type": "string"},
+            "ext": {"type": "string"}, "max": {"type": "integer"}},
+            "required": ["pattern"]}}},
+    {"type": "function", "function": {
+        "name": "github_search_concept",
+        "description": "Search the connected repo by CONCEPT or symbol (GitHub Code Search) — use first when looking for files about an idea like 'authentication' or 'rate limiting'.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string"}, "language": {"type": "string"},
+            "max": {"type": "integer"}},
+            "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "github_repo_info",
+        "description": "Connected project metadata: owner, repo, branch, tech stack, last task. Call first if unsure which project is connected.",
+        "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {
+        "name": "github_commit_diff",
+        "description": "Full diff for one commit in the connected repo — what files changed and how.",
+        "parameters": {"type": "object", "properties": {
+            "sha": {"type": "string"}}, "required": ["sha"]}}},
+    {"type": "function", "function": {
+        "name": "github_repo_structure",
+        "description": "Cached function/class/route symbol map for the connected project (built by prior reads). Use after reading files to ask 'what functions exist in X'.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"}}}}},
 ]
 
 _KNOWN_TOOLS = {s["function"]["name"] for s in TOOL_SCHEMAS}
@@ -297,6 +362,96 @@ async def search_code_defs(db, name: str) -> dict:
                                           include_total=True)}
 
 
+# ── ORA Dot P0 GitHub wiring (2026-11-29) ──────────────────────────
+# Thin wrappers over services.local_tools' repo tools, reached only
+# through invoke_local_tool so the fix pipeline's scope gate, auth
+# mapping and write-guard all apply unchanged. The per-turn ctx
+# (bin_ctx + user_id + fresh scope_files) arrives from the engine
+# via execute_tool's local_ctx kwarg — never from model output.
+async def _call_local_tool(name: str, args: dict, ctx: dict) -> dict | None:
+    """Lazy import boundary — local_tools pulls in the whole
+    fix-pipeline import chain; tools.py stays light at import time.
+    Tests patch this name (tools._call_local_tool) instead of
+    importing local_tools."""
+    from services.local_tools import invoke_local_tool
+    return await invoke_local_tool(name, args, ctx)
+
+
+async def _github_invoke(local_ctx, local_name: str, args: dict) -> dict:
+    """Route one github_* read through invoke_local_tool. No ctx →
+    the same clean 'no project selected' refusal local_tools uses;
+    invoke_local_tool is never called, so no other project's token
+    is touched and nothing is guessed."""
+    if not local_ctx or not local_ctx.get("bin_ctx"):
+        from services.local_tools import _NO_BIN_CTX_ERROR
+        return dict(_NO_BIN_CTX_ERROR)
+    res = await _call_local_tool(local_name, args, local_ctx)
+    if res is None:
+        return {"ok": False, "error": "tool_unavailable",
+                "detail": local_name}
+    return res
+
+
+async def github_read_file(db, path=None, lines=None, local_ctx=None) -> dict:
+    args = {"path": path}
+    if lines is not None:
+        args["lines"] = lines
+    return await _github_invoke(local_ctx, "read_repo_file", args)
+
+
+async def github_read_files(db, paths=None, lines=None, local_ctx=None) -> dict:
+    args = {"paths": paths}
+    if lines is not None:
+        args["lines"] = lines
+    return await _github_invoke(local_ctx, "read_repo_files", args)
+
+
+async def github_list_files(db, path=None, pattern=None, max=None, local_ctx=None) -> dict:
+    args = {}
+    if path is not None:
+        args["path"] = path
+    if pattern is not None:
+        args["pattern"] = pattern
+    if max is not None:
+        args["max"] = max
+    return await _github_invoke(local_ctx, "list_repo_files", args)
+
+
+async def github_search(db, pattern=None, path=None, ext=None, max=None, local_ctx=None) -> dict:
+    args = {"pattern": pattern}
+    if path is not None:
+        args["path"] = path
+    if ext is not None:
+        args["ext"] = ext
+    if max is not None:
+        args["max"] = max
+    return await _github_invoke(local_ctx, "search_repo", args)
+
+
+async def github_search_concept(db, query=None, language=None, max=None, local_ctx=None) -> dict:
+    args = {"query": query}
+    if language is not None:
+        args["language"] = language
+    if max is not None:
+        args["max"] = max
+    return await _github_invoke(local_ctx, "semantic_search_repo", args)
+
+
+async def github_repo_info(db, local_ctx=None) -> dict:
+    return await _github_invoke(local_ctx, "get_repo_info", {})
+
+
+async def github_commit_diff(db, sha=None, local_ctx=None) -> dict:
+    return await _github_invoke(local_ctx, "get_commit_diff", {"sha": sha})
+
+
+async def github_repo_structure(db, path=None, local_ctx=None) -> dict:
+    args = {}
+    if path is not None:
+        args["path"] = path
+    return await _github_invoke(local_ctx, "get_repo_structure", args)
+
+
 _DISPATCH = {
     "get_funnel_stats": get_funnel_stats,
     "get_alerts": get_alerts,
@@ -310,22 +465,44 @@ _DISPATCH = {
     "find_source_files": find_source_files,
     "read_source_file": read_source_file,
     "search_code_defs": search_code_defs,
+    "github_read_file": github_read_file,
+    "github_read_files": github_read_files,
+    "github_list_files": github_list_files,
+    "github_search": github_search,
+    "github_search_concept": github_search_concept,
+    "github_repo_info": github_repo_info,
+    "github_commit_diff": github_commit_diff,
+    "github_repo_structure": github_repo_structure,
 }
 _USER_ID_TOOLS = {"web_verify", "web_inspect"}
 
 
-async def execute_tool(db, name: str, args: dict, *, user_id: str = "") -> dict:
+async def execute_tool(db, name: str, args: dict, *, user_id: str = "",
+                       local_ctx=None) -> dict:
     """Dispatch a model tool-call. Anything not in TOOL_SCHEMAS is
-    rejected + logged — the model cannot call an undefined tool."""
+    rejected + logged — the model cannot call an undefined tool.
+
+    `local_ctx` is the turn's repo scope (bin_ctx + fresh
+    scope_files), threaded in by the engine. Only the github_* reads
+    receive it; the 12 existing tools ignore it. The kwargs
+    allowlist below is the ONLY path model args take — a name
+    missing here is silently dropped, so every new tool arg must be
+    listed (pinned by test_ora_chat_v2_github.py)."""
     if name not in _KNOWN_TOOLS:
         logger.warning("ora_chat_v2: rejected undefined tool call: %s", name)
         return {"error": "undefined_tool", "name": name}
     fn = _DISPATCH[name]
     try:
         kwargs = {k: v for k, v in (args or {}).items()
-                  if k in ("days", "name", "url", "question", "pattern", "path")}
+                  if k in ("days", "name", "url", "question", "pattern", "path",
+                           "paths", "lines", "old_value", "new_value",
+                           "content", "commit_message", "query", "language",
+                           "max", "ext", "sha", "title", "severity", "file",
+                           "line", "description", "fix_hint")}
         if name in _USER_ID_TOOLS:
             kwargs["user_id"] = user_id
+        if name.startswith("github_"):
+            kwargs["local_ctx"] = local_ctx
         return await fn(db, **kwargs)
     except Exception as e:  # noqa: BLE001
         logger.warning("ora_chat_v2 tool %s failed: %r", name, e)

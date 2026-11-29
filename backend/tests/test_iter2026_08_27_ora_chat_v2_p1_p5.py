@@ -211,7 +211,11 @@ async def test_t_degraded_result_shows_browser_unavailable_badge(db, monkeypatch
             yield {"type": "delta", "content": "Chromium isn't installed here."}
             yield {"type": "usage", "input_tokens": 10, "output_tokens": 5}
 
-    async def _fake_execute_tool(_db, name, _args, user_id=None):
+    async def _fake_execute_tool(_db, name, _args, user_id=None,
+                                 local_ctx=None):
+        # local_ctx is the ORA Dot P0 GitHub wiring (2026-11-29) turn
+        # scope — the engine passes it on every tool call; this fake
+        # ignores it (web_verify is not a repo tool).
         assert name == "web_verify"
         return {"verdict": "degraded", "browser_available": False,
                 "fail_reason": "browser_unavailable", "checks": []}

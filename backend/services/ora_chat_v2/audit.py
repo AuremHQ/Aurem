@@ -16,10 +16,19 @@ async def log_event(db, *, admin_id: str, action_id: str, params: dict,
                      proposal_id: str | None = None,
                      approved_ts: float | None = None,
                      result: dict | None = None,
-                     error: str | None = None) -> str:
-    """event_type in (proposed, approved, rejected, executed, failed)."""
+                     error: str | None = None,
+                     project_id: str | None = None) -> str:
+    """event_type in (proposed, approved, rejected, executed, failed).
+
+    2026-11-29 ORA Dot P0 GitHub wiring — `project_id` is stored on
+    the row when given (the proposal's session-pinned project) so the
+    approve endpoint can re-resolve the repo from the proposal
+    itself, never from model params. get_proposal merges rows by
+    taking rows[0] and only updating event_type from later rows, so
+    project_id set on the proposed row survives.
+    """
     proposal_id = proposal_id or uuid.uuid4().hex[:12]
-    await db.ora_chat_actions.insert_one({
+    doc = {
         "ts": time.time(),
         "admin_id": admin_id,
         "action_id": action_id,
@@ -30,7 +39,10 @@ async def log_event(db, *, admin_id: str, action_id: str, params: dict,
         "approved_ts": approved_ts,
         "result": result,
         "error": error,
-    })
+    }
+    if project_id:
+        doc["project_id"] = project_id
+    await db.ora_chat_actions.insert_one(doc)
     return proposal_id
 
 

@@ -104,6 +104,25 @@ async def get_session(session_id: str, user_id: str) -> Optional[dict]:
     return doc
 
 
+async def set_session_project(session_id: str, user_id: str,
+                              project_id: str | None) -> bool:
+    """Pin (or clear, with None/"") a cto_projects project to a
+    session — ORA Dot P0 GitHub wiring (2026-11-29). Every turn in
+    the session then acts on that project's repo; a session with no
+    pin has no repo scope and the github_* tools refuse. Ownership
+    is enforced by the session_id + user_id match, same as
+    get_session. Returns True when the session row was found."""
+    db = get_db()
+    if db is None:
+        return False
+    pid = (project_id or "").strip() or None
+    r = await db.ora_chat_sessions.update_one(
+        {"session_id": session_id, "user_id": user_id},
+        {"$set": {"project_id": pid, "updated_at": time.time()}},
+    )
+    return r.matched_count > 0
+
+
 async def list_sessions(user_id: str, limit: int = 30) -> list[dict]:
     """List a user's sessions, most-recent first, without full message
     bodies (for the sidebar picker)."""

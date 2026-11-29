@@ -7,6 +7,8 @@ Public surface:
     commit_files(...)  → push a multi-file commit atomically
     revert_commit(...) → push a revert commit (no force-push)
     fetch_file(...)    → read a file from a specific ref
+    create_branch(...) → create a branch at another branch's head
+    create_pull_request(...) → open a pull request (head → base)
 
 All operations preserve full git history. We use the Git Data API
 (blobs / trees / commits / refs) so a single multi-file change lands
@@ -572,6 +574,61 @@ async def check_branch_drift(
         "current_sha": current_sha,
         "expected_sha": expected_sha,
     }
+
+
+async def create_branch(
+    owner: str, repo: str, branch: str, base_branch: str, token: str,
+) -> dict:
+    """Create `branch` at `base_branch`'s current head (Git Refs API).
+
+    ORA Dot P0 (2026-11-29) — PR-first writes: the catalog helper
+    creates this branch, commits the approved change onto it via
+    commit_files, then opens a PR with create_pull_request. Nothing
+    ever commits straight to the base branch from that path.
+
+    Returns {"sha": base_head_sha}. Raises on HTTP error (422 when
+    the branch already exists — callers must use a unique branch
+    name, e.g. one derived from the approval's proposal_id).
+    """
+    head = await _get_branch_head(owner, repo, base_branch, token)
+    async with ext_client(
+        "github",
+        allowed_hosts={GITHUB_API_HOST},
+        timeout=_TIMEOUT,
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=20),
+    ) as client:
+        r = await client.post(
+            github_api_url(owner, repo, "git", "refs"),
+            headers=_headers(token),
+            json={"ref": f"refs/heads/{validate_branch(branch)}",
+                  "sha": head["sha"]},
+        )
+        _raise_for_status_logged(r, "create_branch")
+    return {"sha": head["sha"]}
+
+
+async def create_pull_request(
+    owner: str, repo: str, head: str, base: str,
+    title: str, body: str, token: str,
+) -> dict:
+    """Open a pull request `head` → `base`. Returns the GitHub PR
+    object (number, html_url, ...). Raises on HTTP error.
+
+    ORA Dot P0 (2026-11-29) — PR-first writes; see create_branch.
+    """
+    async with ext_client(
+        "github",
+        allowed_hosts={GITHUB_API_HOST},
+        timeout=_TIMEOUT,
+        limits=httpx.Limits(max_connections=20, max_keepalive_connections=20),
+    ) as client:
+        r = await client.post(
+            github_api_url(owner, repo, "pulls"),
+            headers=_headers(token),
+            json={"title": title, "head": head, "base": base, "body": body},
+        )
+        _raise_for_status_logged(r, "create_pull_request")
+        return r.json()
 
 
 async def revert_commit(

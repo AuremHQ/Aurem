@@ -136,6 +136,40 @@ async def get_session(session_id: str,
     return {"ok": True, "session": doc}
 
 
+class SetSessionProjectBody(BaseModel):
+    project_id: Optional[str] = None
+
+
+@router.post("/sessions/{session_id}/project")
+async def set_session_project_endpoint(
+        session_id: str, body: SetSessionProjectBody,
+        authorization: Optional[str] = Header(None)):
+    """Pin (or clear, with null / "" / "home") a cto_projects
+    project to a session — ORA Dot P0 GitHub wiring (2026-11-29).
+    Every turn in the session then acts on that project's repo; a
+    session with no pin has no repo scope and the github_* tools
+    refuse. A non-empty id is validated against cto_projects
+    (ownership + existence) so a bad pin is a 400 here, not a silent
+    failure at turn time. The frontend sends the id from the project
+    picker; no UI change ships with this endpoint."""
+    user = await require_admin(authorization)
+    pid = (body.project_id or "").strip() or None
+    if pid == "home":
+        pid = None
+    if pid:
+        from cto_services.db import get_db as _get_db_v2
+        db = _get_db_v2()
+        proj = await db.cto_projects.find_one(
+            {"project_id": pid, "user_id": user["user_id"]})
+        if not proj:
+            raise HTTPException(400, "project not found")
+    ok = await ora_session.set_session_project(session_id,
+                                               user["user_id"], pid)
+    if not ok:
+        raise HTTPException(404, "Session not found")
+    return {"ok": True, "session_id": session_id, "project_id": pid}
+
+
 # ── Slash command endpoint (deterministic path) ─────────────────────
 class SlashBody(BaseModel):
     command: str = Field(..., pattern=r"^/?[a-z][a-z0-9\-]*(?:\s.*)?$")
@@ -342,12 +376,26 @@ async def send_message(body: MessageBody,
         # visible error bubble — so no future failure anywhere in the
         # turn can go silent again.
         try:
+            # 2026-11-29 ORA Dot P0 GitHub wiring — resolve the
+            # session's pinned project to a turn ctx HERE (db is
+            # available inside the generator) and pass it to the
+            # engine: the github_* reads need it, and the state block
+            # names the repo so the model knows which repo it acts
+            # on. A missing/unresolvable project never fails the
+            # turn — resolve_turn_ctx returns (None, reason line) and
+            # the github_* tools refuse cleanly instead.
+            from services.ora_chat_v2 import repo_scope as _v2_repo_scope
+            local_ctx, repo_status = await _v2_repo_scope.resolve_turn_ctx(
+                db, admin_id=user["user_id"], session=sess or {})
+            if local_ctx is not None:
+                local_ctx["user_prompt"] = body.content
             async for evt in _v2_run_turn(
                     db, admin_id=user["user_id"], session=sess or {},
                     user_message=body.content, think_mode=body.think_mode,
                     advise_only=body.advise_only,
                     page_inspection=body.page_inspection,
-                    user_tz=user_tz):
+                    user_tz=user_tz, local_ctx=local_ctx,
+                    repo_status=repo_status):
                 if evt.get("type") == "final":
                     final_evt = evt
                 elif evt.get("type") == "error":
@@ -427,22 +475,29 @@ async def approve_action(body: ApproveActionBody,
         db, admin_id=user["user_id"], action_id=proposal["action_id"],
         params=proposal["params"], proposed_by=proposal["proposed_by"],
         event_type="approved", proposal_id=body.proposal_id,
-        approved_ts=time.time())
+        approved_ts=time.time(), project_id=proposal.get("project_id"))
 
     # R1 (2026-11-26) — thread the verified admin id through: the
     # house-rules actions write per-admin rows and fail closed
     # without it. The proposal was already verified above to belong
     # to this admin, so this is the same id, not a new trust input.
+    # 2026-11-29 ORA Dot P0 GitHub wiring — thread the STORED
+    # proposal's project_id + proposal_id through: the github_*
+    # helpers re-resolve the repo from the proposal (never from model
+    # params) and the proposal_id names the PR branch.
     result = await _v2_catalog.execute_action(
         db, proposal["action_id"], proposal["params"],
-        admin_id=user["user_id"])
+        admin_id=user["user_id"],
+        project_id=proposal.get("project_id"),
+        proposal_id=body.proposal_id)
     await _v2_audit.log_event(
         db, admin_id=user["user_id"], action_id=proposal["action_id"],
         params=proposal["params"], proposed_by=proposal["proposed_by"],
         event_type="executed" if result.get("ok") else "failed",
         proposal_id=body.proposal_id,
         result=result if result.get("ok") else None,
-        error=None if result.get("ok") else str(result.get("error")))
+        error=None if result.get("ok") else str(result.get("error")),
+        project_id=proposal.get("project_id"))
     return {"ok": result.get("ok"), "result": result}
 
 
