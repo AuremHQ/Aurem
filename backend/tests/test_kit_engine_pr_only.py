@@ -9,13 +9,15 @@ makes zero GitHub write calls and returns patches + unified diffs.
 Style follows tests/test_visibility_kit.py: plain pytest functions,
 AsyncMock/MagicMock, patch() on the module-under-test's imports.
 """
-from unittest.mock import AsyncMock, MagicMock, patch
+import json
+import re
 from contextlib import ExitStack, contextmanager
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from services.seo import kit_engine
-from services.seo.kit_engine import KitOptions, run_visibility_kit
+from services.seo.kit_engine import KitOptions, build_kit_files, run_visibility_kit
 
 PROJECT = {
     "project_id": "p1", "user_id": "u1",
@@ -143,3 +145,47 @@ async def test_pr_only_state_written_as_pr_created():
     app = db.visibility_applications.insert_one.call_args.args[0]
     assert app["status"] == "open"
     assert app["label"] == kit_engine.KIT_PR_LABEL
+
+
+# 41 words, carries numbers (12, 40, 5, 30, 2). Same fixture shape as
+# test_kit_answer_blocks.GOOD_ANSWER.
+GOOD_ANSWER = (
+    "Acme sells handmade leather wallets in 12 colours, ships to 40 "
+    "countries within 5 business days, and offers free returns for 30 "
+    "days after delivery, with each wallet carrying a 2 year warranty "
+    "against stitching faults and hardware defects, starting today."
+)
+
+
+@pytest.mark.asyncio
+async def test_faqpage_matches_visible_answers_section():
+    """FAQPage parity (Google: markup must match the visible page):
+    the JSON-LD FAQPage carries exactly the normalised FAQs the
+    visible <section id="ai-answers"> shows — a skipped FAQ appears
+    in neither, and a trimmed long answer is identical in both."""
+    faqs = [
+        {"question": "What does Acme sell?", "answer": GOOD_ANSWER},
+        {"question": "How long does an Acme wallet last?",
+         "answer": GOOD_ANSWER + " " + GOOD_ANSWER},  # 82 words: trimmed
+        {"question": "Is Acme fast?", "answer": "Yes, very fast."},  # skipped
+    ]
+    with patch("services.seo.kit_engine.fetch_file",
+               new=AsyncMock(side_effect=_fake_fetch)):
+        built = await build_kit_files(
+            project=PROJECT, requested_items=["structured_data", "answer_blocks"],
+            token="tok", scan_urls=[],
+            site_meta={"faqs": faqs}, bot_policy={},
+            options=KitOptions(), file_tree=["index.html"])
+    html_out = built["files"]["index.html"]
+    section = re.search(
+        r'<section id="ai-answers">(.*?)</section>', html_out, re.DOTALL).group(1)
+    visible = dict(re.findall(r"<h2>(.*?)</h2>\s*<p>(.*?)</p>", section, re.DOTALL))
+    scripts = re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>', html_out, re.DOTALL)
+    faq_block = next(json.loads(s) for s in scripts if '"FAQPage"' in s)
+    ld = {q["name"]: q["acceptedAnswer"]["text"]
+          for q in faq_block["mainEntity"]}
+    assert "Is Acme fast?" not in html_out  # skipped FAQ: in neither
+    assert set(ld) == set(visible) == {
+        "What does Acme sell?", "How long does an Acme wallet last?"}
+    assert ld == visible  # same answers, word for word, trimmed alike
