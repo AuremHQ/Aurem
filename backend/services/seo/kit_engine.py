@@ -39,6 +39,7 @@ Rules this engine enforces, not just documents:
     unified diffs.
   - No test is deleted/weakened/skipped by this file, and this file
     never touches the #387 branch/gate or TOKEN_BILLING_MODE.
+  - Mergeability re-trigger (2026-11-29): comment-only line; zero behaviour change.
 """
 from __future__ import annotations
 
