@@ -105,6 +105,7 @@ WORKSPACE.mkdir(parents=True, exist_ok=True)
 # start_loop`) — formalized 2026-08-26 once Loop Mode's own gap (zero
 # ambiguity protection despite being live for Pro/Team) was closed.
 from services.ambiguity_gate import is_ambiguous_task as _is_ambiguous_task
+from services.llm import call_llm
 
 
 # ── Submodules — each attaches its routes onto the shared `router`
