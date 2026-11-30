@@ -1,9 +1,0 @@
-.                                                                        [100%]
-=============================== warnings summary ===============================
-../../tmp/iter309-ci-venv/lib/python3.11/site-packages/_pytest/config/__init__.py:1464
-  /tmp/iter309-ci-venv/lib/python3.11/site-packages/_pytest/config/__init__.py:1464: PytestConfigWarning: Unknown config option: asyncio_mode
-  
-    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
-
--- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-1 passed, 1 warning in 0.03s
