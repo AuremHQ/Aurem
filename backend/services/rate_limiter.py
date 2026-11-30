@@ -125,7 +125,23 @@ def client_ip_from_request(request) -> str:
 # positions plus one from the end.
 # FIX 2, step 2b: count unchanged; if an edge appends a different
 # number of hops in another deployment, change this single constant.
-_TRUSTED_HOP_COUNT = 2
+# Hop-count fix (2026-11-30): the count is now the TRUSTED_HOP_COUNT
+# env var, default 2 (Emergent/Preview unchanged). Behind Caddy on
+# the VPS the edge appends NO hops — Caddy puts the real client IP
+# LAST — so the VPS sets TRUSTED_HOP_COUNT=0 in its own env at
+# deploy time. Invalid or negative values fall back to 2: a negative
+# count would index the chain from the front, the attacker-controlled
+# end, so it must never be honoured.
+def _trusted_hop_count_from_env() -> int:
+    raw = os.getenv("TRUSTED_HOP_COUNT", "2")
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 2
+    return value if value >= 0 else 2
+
+
+_TRUSTED_HOP_COUNT = _trusted_hop_count_from_env()
 
 
 def client_ip_trusted_from_request(request) -> str:
