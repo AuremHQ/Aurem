@@ -144,3 +144,21 @@ qa/simulated-user/node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/c
 backend/coverage*.json
 backend/cov_*.json
 backend/.coverage
+
+# iter415-compress (2026-11-30) — historical debug/QA-run output
+# dumped wholesale into the repo by the 2026-11-20 orphan restore
+# commit (49b256b): one-off e2e proof screenshots/logs and
+# accumulated test_reports/ output (470 files, ~12MB), none of it
+# read back by any test or script as a fixture (confirmed via
+# grep before removal — the few hits were comment references or
+# directories created fresh on demand, e.g. self_scan.py's own
+# `OUT_MD.parent.mkdir(exist_ok=True, parents=True)`). ~18.5MB
+# removed from the repo. Re-ignored here so future runs don't
+# recommit their own scratch output.
+test_reports/
+e2e-proof/
+e2e_prod_qa_final/
+e2e_iter280_logs/
+e2e_iter280_v2_logs/
+e2e_iter280_v3_logs/
+e2e_iter280_v4_logs/
