@@ -522,28 +522,99 @@ async def project_indexing_status(
     authorization: str = Header(None),
 ) -> dict:
     """Iter 212m-75 — poll endpoint for FE to track async indexing.
-    Returns: {status: "indexing"|"ready"|"error", error, indexed_at}.
+    Returns: {status: "indexing"|"ready"|"error"|"missing", error,
+    indexed_at, index_state, file_count, reindex_url}.
+
+    Iter 422 — Fix 5 (2026-11-29 retest): the old code defaulted
+    legacy rows with no indexing_status to "ready" — a lie for a
+    project whose indexing jobs never produced a derived doc (the
+    dashboard then showed "0 files"). The state now comes from
+    get_project_index_state, which treats the derived docs as the
+    truth; `reindex_url` names the working re-trigger.
     """
     me = await _pkg.current_dev(authorization)
     db = _pkg.require_db()
     proj = await db.cto_projects.find_one(
         {"project_id": project_id, "user_id": me["user_id"]},
-        {"_id": 0, "indexing_status": 1, "indexing_error": 1,
-         "indexed_at": 1, "indexing_started_at": 1, "name": 1},
+        {"_id": 0, "name": 1, "indexing_started_at": 1},
     )
     if not proj:
         raise HTTPException(404, "Project not found")
-    status = proj.get("indexing_status") or "ready"  # legacy rows = ready
+    from services.cto_projects_helpers import get_project_index_state
+    st = await get_project_index_state(db, project_id, me["user_id"])
     return {
         "ok":          True,
         "project_id":  project_id,
         "name":        proj.get("name"),
-        "status":      status,
-        "error":       proj.get("indexing_error"),
-        "indexed_at":  proj.get("indexed_at"),
+        "status":      st["index_state"],
+        "index_state": st["index_state"],
+        "error":       st["indexing_error"],
+        "indexed_at":  st["indexed_at"],
         "started_at":  proj.get("indexing_started_at"),
-        "ready":       status == "ready",
+        "ready":       st["index_state"] == "ready",
+        "has_brain":   st["has_brain"],
+        "has_graph":   st["has_graph"],
+        "has_codebase_index": st["has_codebase_index"],
+        "file_count":  st["file_count"],
+        "reindex_url": f"/api/aurem-dev/cto/projects/{project_id}/reindex",
     }
+
+
+@router.post("/projects/{project_id}/reindex")
+async def reindex_project(
+    project_id: str,
+    authorization: str = Header(None),
+) -> dict:
+    """Iter 422 — Fix 5: WORKING re-trigger for a missing/failed
+    index. Re-fires the same two project-add jobs — the brain build
+    (_run_project_indexing) and the graph build
+    (build_graph_guarded) — as background tasks, and flips the
+    project back to "indexing" so the FE poll endpoint tracks it.
+    Ownership-checked; a fresh reindex while one is already running
+    (<10 min) is refused instead of double-firing the jobs.
+    """
+    me = await _pkg.current_dev(authorization)
+    user_id = me["user_id"]
+    db = _pkg.require_db()
+    proj = await db.cto_projects.find_one(
+        {"project_id": project_id, "user_id": user_id},
+        {"_id": 0, "github_owner": 1, "github_repo": 1, "branch": 1,
+         "indexing_status": 1, "indexing_started_at": 1},
+    )
+    if not proj:
+        raise HTTPException(404, "Project not found")
+    started_at = proj.get("indexing_started_at") or 0
+    if (proj.get("indexing_status") == "indexing" and started_at
+            and (time.time() - started_at) < 600):
+        return {"ok": True, "already_indexing": True,
+                "message": "Indexing already in progress — please wait "
+                           "for it to finish before re-indexing."}
+    from services.pat_vault import get_repo_token_or_error
+    gh_token, _auth_err, _auth_detail = await get_repo_token_or_error(proj)
+    if _auth_err:
+        raise HTTPException(403, f"GitHub App auth failed ({_auth_err}): {_auth_detail}")
+    gh_owner = proj.get("github_owner") or ""
+    gh_repo = proj.get("github_repo") or ""
+    if not (gh_token and gh_owner and gh_repo):
+        raise HTTPException(400, "GitHub not connected")
+    branch = proj.get("branch") or "main"
+    await db.cto_projects.update_one(
+        {"project_id": project_id, "user_id": user_id},
+        {"$set": {"indexing_status": "indexing",
+                  "indexing_started_at": time.time(),
+                  "indexing_error": None}},
+    )
+    asyncio.create_task(_run_project_indexing(
+        db=db, project_id=project_id, user_id=user_id,
+        github_token=gh_token, github_owner=gh_owner,
+        github_repo=gh_repo, branch=branch,
+    ))
+    from services.graph_builder import build_graph_guarded
+    asyncio.create_task(build_graph_guarded(
+        db, project_id, user_id, gh_token, gh_owner, gh_repo,
+    ))
+    return {"ok": True, "index_state": "indexing",
+            "message": "Re-indexing started in background"}
 
 
 # ─────────────────────────────────────────────────────────────────────

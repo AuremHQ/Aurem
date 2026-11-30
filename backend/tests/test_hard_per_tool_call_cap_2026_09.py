@@ -55,14 +55,14 @@ async def test_hard_cap_trips_even_when_every_call_succeeds_with_different_args(
             "fallback_chain": ["test-provider"], "mode": "chat",
         }
 
-    def fake_extract_tool_calls(content):
+    def fake_extract_tool_calls(content, parse_errors=None):
         # A DIFFERENT query every time — never an exact repeat, so the
         # OLD debounce (_is_same_tool_call) never trips, and every
         # call is a distinct "useless" search_repo variant.
         n = call_n["n"]
         return [{"tool": "search_repo", "args": {"query": f"useless query {n}"}}]
 
-    async def fake_invoke_tool(tool_name, args, **kwargs):
+    async def fake_invoke_tool(tool_name, args, ctx=None, **kwargs):
         # Always succeeds — the existing consecutive-no-progress guard
         # would reset to 0 on every single one of these.
         return {"ok": True, "result": "0 matches", "error": None}
@@ -73,7 +73,7 @@ async def test_hard_cap_trips_even_when_every_call_succeeds_with_different_args(
     with patch("services.orchestrator.call_llm_with_meta", new=AsyncMock(side_effect=fake_llm)), \
          patch("services.orchestrator.list_tools", new=AsyncMock(side_effect=empty_upstream_list)), \
          patch("services.orchestrator.extract_tool_calls", side_effect=fake_extract_tool_calls), \
-         patch("services.orchestrator.invoke_tool", new=AsyncMock(side_effect=fake_invoke_tool)):
+         patch("services.orchestrator.invoke_local_tool", new=AsyncMock(side_effect=fake_invoke_tool)):
         result = await chat_with_tools(
             prompt="find every usage of foo() in the repo",
             jwt_token="fake", user_id="u1", project_id="p1",
@@ -112,13 +112,13 @@ async def test_cap_does_not_trip_below_the_threshold():
             "fallback_chain": ["test-provider"], "mode": "chat",
         }
 
-    def fake_extract_tool_calls(content):
+    def fake_extract_tool_calls(content, parse_errors=None):
         n = call_n["n"]
         if n <= 2:
             return [{"tool": "search_repo", "args": {"query": f"query {n}"}}]
         return []
 
-    async def fake_invoke_tool(tool_name, args, **kwargs):
+    async def fake_invoke_tool(tool_name, args, ctx=None, **kwargs):
         return {"ok": True, "result": "1 match", "error": None}
 
     async def empty_upstream_list(jwt):
@@ -127,7 +127,7 @@ async def test_cap_does_not_trip_below_the_threshold():
     with patch("services.orchestrator.call_llm_with_meta", new=AsyncMock(side_effect=fake_llm)), \
          patch("services.orchestrator.list_tools", new=AsyncMock(side_effect=empty_upstream_list)), \
          patch("services.orchestrator.extract_tool_calls", side_effect=fake_extract_tool_calls), \
-         patch("services.orchestrator.invoke_tool", new=AsyncMock(side_effect=fake_invoke_tool)):
+         patch("services.orchestrator.invoke_local_tool", new=AsyncMock(side_effect=fake_invoke_tool)):
         result = await chat_with_tools(
             prompt="find foo()",
             jwt_token="fake", user_id="u1", project_id="p1",

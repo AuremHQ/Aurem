@@ -125,7 +125,13 @@ def test_fix_pipeline_uses_live_file_content_not_the_stored_snippet():
         return {"content": f'API_KEY = os.environ.get("API_KEY")\n'}
 
     with patch("services.llm.call_llm_with_meta", new=AsyncMock(side_effect=_fake_llm)):
-        patched, err = asyncio.get_event_loop().run_until_complete(
+        # Iter 422 — `asyncio.get_event_loop().run_until_complete`
+        # breaks (RuntimeError: no current event loop) whenever ANY
+        # async test ran before this one in the same process
+        # (pytest-asyncio unsets the thread-local loop at teardown).
+        # `asyncio.run` always builds a fresh loop: same behaviour,
+        # no order dependence.
+        patched, err = asyncio.run(
             _generate_patched_content(
                 path="config.py", current_content=current_content,
                 finding=finding, user_id="pytest_user", db=None,

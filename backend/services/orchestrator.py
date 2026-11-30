@@ -443,6 +443,7 @@ def _synthesise_max_iters_summary(prompt: str, invocations: list[dict],
     web_search_content: list[str] = []
     file_content: list[tuple[str, str]] = []
     fetch_summaries: list[tuple[str, str]] = []
+    list_summaries: list[tuple] = []
     for inv in invocations or []:
         name = inv.get("tool") or ""
         if name and name not in seen_tools:
@@ -484,6 +485,20 @@ def _synthesise_max_iters_summary(prompt: str, invocations: list[dict],
             url  = args.get("url") or ""
             if body:
                 fetch_summaries.append((url[:80], str(body)[:1200]))
+        elif name == "list_repo_files" and result.get("ok") \
+                and isinstance(result.get("tree"), list):
+            # Iter 422 — Fix 1 (2026-11-29 retest): "List all the files
+            # in this repo and show the count" failed with the generic
+            # Case-3 text even though the turn had ALREADY run
+            # list_repo_files successfully — the synthesiser had no
+            # branch for this tool, so results in hand were hidden
+            # behind the turn limit. Only a successful list inlines;
+            # a failed one falls through to the honest Case-3 fallback.
+            list_summaries.append((
+                result.get("total"),
+                bool(result.get("truncated")),
+                result.get("tree") or [],
+            ))
 
     lines: list[str] = []
     # Case 1 — we have real file bodies to inline.
@@ -502,6 +517,21 @@ def _synthesise_max_iters_summary(prompt: str, invocations: list[dict],
     if fetch_summaries:
         for url, body in fetch_summaries[:2]:
             lines.append(f"**Fetched `{url}`:**\n{body}")
+    # Iter 422 — Fix 1: inline the file list + count when we have it.
+    if list_summaries:
+        for total, truncated, tree in list_summaries[:1]:
+            shown = [str(p) for p in (tree or [])[:10]]
+            total_txt = f"{total} total" if total is not None else "files"
+            trunc_txt = ", list truncated" if truncated else ""
+            lines.append(f"**Repository files ({total_txt}{trunc_txt}):**")
+            for p in shown:
+                lines.append(f"• `{p}`")
+            if total and len(tree or []) < total:
+                lines.append(
+                    f"_Showing {len(tree)} of {total} files — the list was "
+                    "truncated. Ask for a subdirectory or a file type to "
+                    "narrow it down._"
+                )
     # Case 3 — no substantive results.
     if not lines:
         if seen_paths:
@@ -551,6 +581,16 @@ def _is_same_tool_call(a: dict, b: dict) -> bool:
 # DIFFERENT queries each time, 0% success — same tool, genuinely no
 # progress, just varying args so the exact-match guard never trips.
 _MAX_CONSECUTIVE_SAME_TOOL_NO_PROGRESS = 4
+
+# Iter 422 — Fix 6 (2026-11-29 retest): a tool-driven plan that is
+# ACTIVELY succeeding died at the default 4-iteration budget ("paused
+# partway / next planned step" — skill creation needs explore → draft
+# → propose → approve → ship). Grant ONE bounded extension when the
+# turn reaches its last budgeted iteration with real progress. The
+# per-turn wall-clock budget guard and the tool-loop guard still bound
+# the turn; a stuck or failing plan gets nothing.
+_PLAN_EXTENSION_ITERS = 4
+_PLAN_EXTENSION_MAX_ITERS = 12
 
 # 2026-09-22 — Section 15.4 spec (P0 blueprint): a HARD per-tool call
 # cap, independent of the shared max_iters budget AND independent of
@@ -1555,7 +1595,7 @@ async def _chat_with_tools_finalize_output(content, prompt, invocations, explici
     return clean, _turn_state_mx, _max_iter_paths
 
 
-async def _chat_with_tools_parse_llm_response(iters, max_iters, _r10_llm_t0, use_code_model, llm_mode, meta, final_provider, fallback_chain):
+async def _chat_with_tools_parse_llm_response(iters, max_iters, _r10_llm_t0, use_code_model, llm_mode, meta, final_provider, fallback_chain, parse_errors=None):
     logger.info(
         "R10_TIMING llm_call iter=%d/%d dur=%.2fs use_code_model=%s "
         "llm_mode=%s provider=%s",
@@ -1568,7 +1608,9 @@ async def _chat_with_tools_parse_llm_response(iters, max_iters, _r10_llm_t0, use
         if p not in fallback_chain:
             fallback_chain.append(p)
 
-    calls = extract_tool_calls(content)
+    # Iter 422 — Fix 3: thread the parse-error out-param through so
+    # the caller can feed the EXACT error back to the model.
+    calls = extract_tool_calls(content, parse_errors=parse_errors)
     return content, final_provider, calls
 
 
@@ -1922,6 +1964,38 @@ async def chat_with_tools(
     # summary (if any) is ALWAYS included, so turns older than the
     # window aren't fully lost, just no longer verbatim.
     transcript, invocations, final_provider, iters, fallback_chain, use_code_model, token_budget, llm_mode, council_letter, _ORCH_BUDGET_S, _ORCH_FINAL_ROUND_RESERVE_S, _orch_started_at = await _chat_with_tools_init_loop_state(first_iter_system, prompt, history_lines, session_summary, live_invocations_ref, mode, task_type, tools, activity_hook, step_hook, local_ctx, jwt_token)
+    # Iter 422 — Fix 6: one plan extension per turn, granted below.
+    _plan_extension_granted = False
+
+    def _tool_loop_guard_response(hard_capped_tool):
+        # The tool-loop guard's exit shape, shared by the pre-batch
+        # guard and the post-batch cap check so both report the same
+        # partial + hard_tool_cap_tripped contract. Reads the current
+        # loop locals at call time.
+        clean = _synthesise_max_iters_summary(prompt, invocations, explicit_steps)
+        return {
+            "ok": True,
+            "content": clean,
+            "provider": final_provider,
+            "fallback_chain": fallback_chain,
+            "iterations": iters,
+            "tool_calls_run": len(invocations),
+            "tool_invocations": invocations,
+            "mode": llm_mode,
+            "council":   council_letter,
+            "task_type": task_type,
+            "tool_loop_break": True,
+            "hard_tool_cap_tripped": hard_capped_tool,
+            "web_sources": _dedupe_sources(
+                [s for inv in invocations for s in (inv.get("web_sources") or [])]
+            ),
+            # 2026-09-08 — Turn-Completion Contract: a stuck
+            # tool-loop synthesis is genuinely partial, never silent.
+            "turn_state": "partial",
+            "continue_available": True,
+            "tool_calls": invocations or local_ctx.get("tool_calls") or [],
+            "sequential_thoughts": local_ctx.get("sequential_thoughts") or [],
+        }
 
     while iters < max_iters:
         # Iter 157 — abort BEFORE starting another LLM call if we're
@@ -1983,7 +2057,22 @@ async def chat_with_tools(
         # routing even when the flag/hint doesn't apply cache_control.
         from services.llm._state import prompt_cache_context
         meta = await _chat_with_tools_call_llm(prompt_cache_context, session_id, iters, first_iter_system, max_iters, followup_iter_system, transcript, token_budget, llm_mode, user_id, mode, step_hook)
-        content, final_provider, calls = await _chat_with_tools_parse_llm_response(iters, max_iters, _r10_llm_t0, use_code_model, llm_mode, meta, final_provider, fallback_chain)
+        parse_errors: list[str] = []
+        content, final_provider, calls = await _chat_with_tools_parse_llm_response(iters, max_iters, _r10_llm_t0, use_code_model, llm_mode, meta, final_provider, fallback_chain, parse_errors)
+        # Iter 422 — Fix 3 (2026-11-29 retest): a malformed fence is no
+        # longer a silent drop — hand the EXACT parse error back to the
+        # model in the transcript so it can fix the JSON and retry
+        # instead of looping on "formatting trouble". Only while more
+        # iterations remain; on the last round there is no one left to
+        # read the note.
+        if parse_errors and iters < max_iters:
+            transcript += (
+                "\n\n=== TOOL-CALL FORMAT CORRECTION ===\n"
+                "Your last reply contained a tool_call fence with invalid JSON — "
+                "the call was NOT executed. Fix the JSON exactly as noted below "
+                "and re-emit the call; do not apologise, just correct it:\n"
+                + "\n".join(f"• {e}" for e in parse_errors)
+            )
 
         # Tool-loop guard. If the model is asking for the same tool
         # with the same args it already ran this turn, it's stuck —
@@ -2022,30 +2111,7 @@ async def chat_with_tools(
                     "(exact_repeat=%s same_tool_stuck=%s hard_capped_tool=%s) — synthesising summary",
                     iters, max_iters, exact_repeat, same_tool_stuck, hard_capped_tool,
                 )
-                clean = _synthesise_max_iters_summary(prompt, invocations, explicit_steps)
-                return {
-                    "ok": True,
-                    "content": clean,
-                    "provider": final_provider,
-                    "fallback_chain": fallback_chain,
-                    "iterations": iters,
-                    "tool_calls_run": len(invocations),
-                    "tool_invocations": invocations,
-                    "mode": llm_mode,
-                    "council":   council_letter,
-                    "task_type": task_type,
-                    "tool_loop_break": True,
-                    "hard_tool_cap_tripped": hard_capped_tool,
-                    "web_sources": _dedupe_sources(
-                        [s for inv in invocations for s in (inv.get("web_sources") or [])]
-                    ),
-                    # 2026-09-08 — Turn-Completion Contract: a stuck
-                    # tool-loop synthesis is genuinely partial, never silent.
-                    "turn_state": "partial",
-                    "continue_available": True,
-                    "tool_calls": invocations or local_ctx.get("tool_calls") or [],
-                    "sequential_thoughts": local_ctx.get("sequential_thoughts") or [],
-                }
+                return _tool_loop_guard_response(hard_capped_tool)
 
         if not calls:
             # Iter 35: scrub any trailing/orphan tool fences the LLM may
@@ -2467,6 +2533,12 @@ async def chat_with_tools(
                 "files":    (res.get("files")    if isinstance(res, dict) else None),
                 "sources":  (res.get("sources")  if isinstance(res, dict) else None),
                 "matches":  (res.get("matches")  if isinstance(res, dict) else None),
+                # Iter 422 — Fix 1: list_repo_files returns tree/total/
+                # truncated — without them the synthesiser can never
+                # inline a file list it already has in hand.
+                "tree":      (res.get("tree")      if isinstance(res, dict) else None),
+                "total":     (res.get("total")     if isinstance(res, dict) else None),
+                "truncated": bool(res.get("truncated")) if res else False,
                 "timed_out": bool(res.get("timed_out")) if res else False,
             }
             # Iter 119 — web sources for citation chip
@@ -2517,6 +2589,44 @@ async def chat_with_tools(
             return {"tool": tool_name, "result": res}
 
         await _chat_with_tools_run_tool_calls(calls, _run_one, iters, transcript)
+
+        # Iter 422 — Fix 6b: the per-tool cap is only checked when a NEW
+        # batch arrives (above), so a turn whose budget ends EXACTLY on
+        # the cap (max_iters == cap) closed via the generic max-iters
+        # synthesis with no cap signal — the hard-cap test's exact
+        # scenario. The cap is unconditional (success or failure), so
+        # trip here, right after the batch that reached it, instead of
+        # granting an extension to a turn that has already hit a hard stop.
+        _post_counts = _tool_call_counts(invocations)
+        _post_capped = next(
+            (t for t, n in _post_counts.items()
+             if n >= _MAX_CALLS_PER_TOOL_PER_TURN),
+            None,
+        )
+        if _post_capped:
+            logger.info(
+                "tool-loop guard tripped at iter %d/%d "
+                "(post-batch hard cap: %s) — synthesising summary",
+                iters, max_iters, _post_capped,
+            )
+            return _tool_loop_guard_response(_post_capped)
+
+        # Iter 422 — Fix 6: one bounded extension for a plan that is
+        # still moving. Only when this was the last budgeted iteration,
+        # no extension granted yet, the hard cap allows it, and at
+        # least one tool call this turn actually SUCCEEDED (real
+        # progress, not a stuck loop). The wall-clock guard at the top
+        # of the loop still bounds the turn.
+        if (iters >= max_iters and not _plan_extension_granted
+                and max_iters < _PLAN_EXTENSION_MAX_ITERS
+                and any(inv.get("ok") for inv in invocations)):
+            max_iters = min(max_iters + _PLAN_EXTENSION_ITERS,
+                            _PLAN_EXTENSION_MAX_ITERS)
+            _plan_extension_granted = True
+            logger.info(
+                "plan extension granted at iter %d — max_iters now %d",
+                iters, max_iters,
+            )
 
     # Hit max_iters. Two pathologies to handle at the ROOT here:
     #

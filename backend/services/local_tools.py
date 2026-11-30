@@ -2569,6 +2569,77 @@ async def save_finding(ctx: dict, args: dict) -> dict:
     }
 
 
+# Severity rank for worst-first ordering. Mongo string sort would order
+# alphabetically (critical, high, low, medium) — rank in Python instead.
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+
+
+async def list_findings(ctx: dict, args: dict) -> dict:
+    """List the project's OPEN, verified findings, worst first.
+
+    Iter 422 — Fix 2 (2026-11-29 retest): the dashboard chat had NO
+    way to read findings — only save_finding existed, and the findings
+    readers (get_backlog etc.) live only in the admin /ora chat — so
+    "Fix the top finding" could never name one and looped apologising
+    about "formatting trouble". Read-only: never writes, never touches
+    the write gates. Scope + verified-filter reuse
+    resolve_findings_scope / verified_only_filter — the same helpers
+    every other findings consumer uses — so a row from another project
+    or user can never leak across. The `severity` argument is validated
+    as a plain string against the known enum: a Mongo-operator payload
+    ({"$ne": ...}) is rejected, never run as a query.
+    """
+    rc = _repo_ctx_from(ctx)
+    if rc is None:
+        return _NO_BIN_CTX_ERROR
+
+    a = args or {}
+    severity = a.get("severity")
+    if severity is not None:
+        if not isinstance(severity, str) or severity.lower() not in _SEVERITY_RANK:
+            return {"ok": False,
+                    "error": "severity must be one of: critical, high, medium, low, info"}
+        severity = severity.lower()
+    try:
+        limit = int(a.get("limit") or 20)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "limit must be an integer"}
+    limit = max(1, min(limit, 100))
+
+    db = get_db()
+    if db is None:
+        return {"ok": False, "error": "database unavailable"}
+
+    from fastapi import HTTPException as _HTTPException
+
+    from services.finding_scope import (
+        _row_to_finding,
+        resolve_findings_scope,
+        verified_only_filter,
+    )
+    try:
+        scope = await resolve_findings_scope(
+            db, caller_user_id=rc["bin_id"], project_id=rc["pid"],
+            level="read",
+        )
+    except _HTTPException as e:
+        return {"ok": False, "error": e.detail, "status": e.status_code}
+
+    base = {"user_id": scope["user_id"], "project_id": scope["project_id"],
+            "status": "open", **verified_only_filter()}
+    query = dict(base)
+    if severity:
+        query["severity"] = severity
+    rows = await db.cto_open_findings.find(query, {"_id": 0}).to_list(limit)
+    rows.sort(key=lambda r: _SEVERITY_RANK.get(
+        str(r.get("severity", "")).lower(), 99))
+    findings = [_row_to_finding(r) for r in rows]
+    total_open = await db.cto_open_findings.count_documents(base)
+    return {"ok": True, "findings": findings,
+            "total_open": total_open,
+            "top": findings[0] if findings else None}
+
+
 # ── TOOL 8: execute_bash (read-only local pod filesystem) ────────────────────
 #
 # Iter 138 — closes the "ORA can't inspect /app/ files" gap that caused
@@ -3037,6 +3108,22 @@ _ALL_TOOL_SPECS: list[dict] = [
         },
     },
     {
+        "name": "list_findings",
+        "description": (
+            "List the project's OPEN, verified findings, worst first "
+            "(critical, then high, then medium, then low). Call this "
+            "FIRST whenever the user asks to fix, review, or prioritise "
+            "findings — e.g. 'fix the top finding' — so you name a REAL "
+            "finding (file + line + severity) instead of guessing. "
+            "Read-only: it never changes anything. Pass an optional "
+            "`severity` to narrow to one level."
+        ),
+        "args_spec": {
+            "severity": "string (optional) — one of: critical, high, medium, low, info",
+            "limit": "integer (optional) — max findings to return, default 20, max 100",
+        },
+    },
+    {
         "name": "execute_bash",
         "description": (
             "Run a READ-ONLY bash command on the LOCAL pod filesystem "
@@ -3099,6 +3186,7 @@ LOCAL_TOOLS: dict[str, callable] = {
     "get_commit_diff":      get_commit_diff,
     "get_repo_info":        get_repo_info,
     "save_finding":         save_finding,
+    "list_findings":        list_findings,
     "execute_bash":         execute_bash,
     "browser":              _browser_tool,
     **_WEB_TOOLS,
