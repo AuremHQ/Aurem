@@ -142,3 +142,86 @@ def test_client_ip_from_request_logs_sanitized_values(caplog):
     assert "\nINJECTED LINE" not in logged_text, (
         "a crafted header value reached the log as a literal newline "
         "— log injection not actually prevented")
+
+
+# ---- TRUSTED_HOP_COUNT env (VPS/Caddy) -----------------------------------
+# Behind Caddy on the VPS the edge appends NO hops of its own — Caddy
+# puts the real client IP LAST in X-Forwarded-For. The correct hop
+# count there is 0, not the Preview default 2. The count must come
+# from the TRUSTED_HOP_COUNT env var (default 2, Emergent unchanged);
+# the VPS sets TRUSTED_HOP_COUNT=0 in its own env at deploy time.
+# These tests reload services.rate_limiter with the env var set, so
+# they exercise the real import-time parsing, not a monkeypatched
+# global.
+def _reload_rate_limiter_with_env(monkeypatch, value: str | None):
+    """Set (or clear) TRUSTED_HOP_COUNT, reload the module, return it.
+
+    Caller MUST call _restore_rate_limiter() afterwards (the tests
+    below do it in a finally) so the module goes back to its default
+    hop count for the rest of the suite.
+    """
+    import importlib
+
+    import services.rate_limiter as rl
+
+    if value is None:
+        monkeypatch.delenv("TRUSTED_HOP_COUNT", raising=False)
+    else:
+        monkeypatch.setenv("TRUSTED_HOP_COUNT", value)
+    importlib.reload(rl)
+    return rl
+
+
+def _restore_rate_limiter(monkeypatch):
+    import importlib
+
+    import services.rate_limiter as rl
+
+    monkeypatch.delenv("TRUSTED_HOP_COUNT", raising=False)
+    importlib.reload(rl)
+
+
+def test_hop_count_zero_vps_caddy_spoofed_first_entry_ignored(monkeypatch):
+    """VPS/Caddy (TRUSTED_HOP_COUNT=0): a request with a spoofed
+    first X-Forwarded-For entry must resolve to the LAST entry — the
+    real client IP Caddy appended — never to the spoofed first one."""
+    rl = _reload_rate_limiter_with_env(monkeypatch, "0")
+    try:
+        assert rl._TRUSTED_HOP_COUNT == 0, (
+            f"TRUSTED_HOP_COUNT=0 did not take effect, "
+            f"module still uses {rl._TRUSTED_HOP_COUNT}")
+        req = _fake_request("1.2.3.4, 5.6.7.8")
+        assert rl.client_ip_trusted_from_request(req) == "5.6.7.8", (
+            "with hop count 0 the trusted IP must be the LAST chain "
+            "entry (Caddy-appended real client), not the spoofed first")
+        assert rl.client_ip_from_request(req) == "5.6.7.8"
+    finally:
+        _restore_rate_limiter(monkeypatch)
+
+
+def test_hop_count_env_value_controls_the_count(monkeypatch):
+    """The env var must actually drive the module value — a non-zero
+    setting (e.g. 1) changes which chain position is trusted."""
+    rl = _reload_rate_limiter_with_env(monkeypatch, "1")
+    try:
+        assert rl._TRUSTED_HOP_COUNT == 1
+        # Hop count 1: one appended hop at the end, real client at
+        # chain[-2]. Spoofed first entry must not move it.
+        assert rl.client_ip_trusted_from_request(
+            _fake_request("1.2.3.4, 5.6.7.8, 9.9.9.9")) == "5.6.7.8"
+    finally:
+        _restore_rate_limiter(monkeypatch)
+
+
+def test_hop_count_env_invalid_falls_back_to_default(monkeypatch):
+    """A garbage or negative TRUSTED_HOP_COUNT must never weaken the
+    default: fall back to 2. (A negative count would index the chain
+    from the front — the attacker-controlled end.)"""
+    for bad in ("bogus", "-1", "", "  "):
+        rl = _reload_rate_limiter_with_env(monkeypatch, bad)
+        try:
+            assert rl._TRUSTED_HOP_COUNT == 2, (
+                f"TRUSTED_HOP_COUNT={bad!r} gave "
+                f"{rl._TRUSTED_HOP_COUNT}, expected fallback to 2")
+        finally:
+            _restore_rate_limiter(monkeypatch)
