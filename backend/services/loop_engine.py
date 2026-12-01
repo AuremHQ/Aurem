@@ -104,6 +104,49 @@ def _strip_engine_leak_tokens(text: str) -> str:
         text = pattern.sub(replacement, text)
     return text
 
+# ─── SIM (Self-Improvement Memory) — 2026-12-01 ─────────────────────────
+#
+# Loop heals are attempts like any other fix: begin_attempt BEFORE
+# the healer runs (predicted fixed first), record_outcome AFTER
+# verification with the MEASURED numbers (re-scan / re-verify).
+# No block is enforced inside the engine — in-run retries are by
+# design (MAX_SELF_HEALS rounds); the block lives at the propose
+# doors (finding_fix_applier + fix_triage). All helpers are
+# best-effort and never raise.
+
+def _sim_begin(problem, change, rationale, predicted, proposal_id):
+    """begin_attempt, best-effort. Returns the entry or None."""
+    try:
+        from services import sim as _sim
+        return _sim.begin_attempt(problem, change, rationale, predicted,
+                                  proposal_id=proposal_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _sim_outcome(entry, observed, status):
+    """record_outcome, best-effort. Returns True when appended."""
+    if entry is None:
+        return False
+    try:
+        from services import sim as _sim
+        return bool(_sim.record_outcome(entry["id"], observed, status))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _sim_sig(text):
+    """Short stable hash of free text (proposal identity)."""
+    import hashlib as _hashlib
+    return _hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:12]
+
+
+def _sim_rule_code(error_text):
+    """First linter rule code in free text (E402, F841, ...) else
+    'lint' — the recurring-problem key for verify heals."""
+    match = re.search(r"\b([A-Z]\d{3})\b", error_text or "")
+    return match.group(1) if match else "lint"
+
 logger = logging.getLogger(__name__)
 
 # Phase budgets in seconds (G2). Iter 212m-131 — Re-balanced after deep
@@ -2599,6 +2642,10 @@ class LoopEngine:
             return
 
         per_file_attempt_history: dict[str, list[dict]] = {}
+        # SIM (2026-12-01) — per-file heal entries for this run,
+        # recorded with the subset re-verify's MEASURED numbers
+        # after each heal round (popped as they are recorded).
+        sim_heal_entries: dict[str, dict] = {}
         for heal_attempt in range(1, MAX_SELF_HEALS + 1):
             if self._cancelled:
                 return
@@ -2738,6 +2785,19 @@ class LoopEngine:
                         "score":  0.0,
                         "error":  last_err,
                     })
+                    # SIM (2026-12-01) — predicted-first record:
+                    # this file's heal is an attempt on the recurring
+                    # lint problem keyed by its rule code (E402,
+                    # F841, ...). The outcome is recorded after the
+                    # subset re-verify, with its measured numbers.
+                    _rule = _sim_rule_code(last_err)
+                    from services import sim as _sim
+                    sim_heal_entries[f["path"]] = _sim_begin(
+                        _sim.problem_group("loop-verify-heal", _rule),
+                        "self-heal %s in %s" % (_rule, f["path"]),
+                        last_err[:500] if last_err else _rule,
+                        "lint errors resolved; file passes re-verify",
+                        "lint-heal@%s#%s" % (f["path"], _rule))
                     heal_result = await asyncio.wait_for(
                         _parl.healer.heal(
                             task=heal_task,
@@ -2817,6 +2877,28 @@ class LoopEngine:
             self.context["verification_results"] = report
             self.state = LoopState.VERIFYING
             await _persist_session(self.db, self._doc())
+            # SIM (2026-12-01) — record each healed file's outcome
+            # with the subset re-verify's MEASURED numbers (kept
+            # when its re-verify passed, reverted otherwise).
+            for sub_i, full_i in enumerate(failing_indices):
+                _f = file_objs[full_i]
+                _entry = sim_heal_entries.pop(_f["path"], None)
+                if _entry is None:
+                    continue
+                _sub = subset_report["results"][sub_i]
+                if _sub.get("ok"):
+                    _sim_outcome(
+                        _entry,
+                        "verify passed after heal: 1/1 files ok, "
+                        "0 errors", "kept")
+                else:
+                    _detail = ((_sub.get("stdout") or "")
+                               + (_sub.get("stderr") or ""))[:200]
+                    _sim_outcome(
+                        _entry,
+                        "verify still failing after heal: %s"
+                        % (_detail or "lint errors remain"),
+                        "reverted")
             if report["ok"]:
                 self.context["self_heals_performed"].append({
                     "phase":   "verify",
@@ -3169,6 +3251,18 @@ class LoopEngine:
             self.context["full_scan_results"]["remaining_after_retry"] = (
                 sum(len(v) for v in remaining_files.values())
             )
+            # SIM — finalize this round's heal entries with the
+            # re-scan's MEASURED numbers: 0 findings left in a file
+            # = kept, otherwise reverted with the remaining count.
+            for _path, _entry in list(
+                    getattr(self, "_sim_scan_heal_entries", {}).items()):
+                _left = len(remaining_files.get(_path) or [])
+                _sim_outcome(
+                    _entry,
+                    "re-scan after heal: %d finding%s remain in %s"
+                    % (_left, "s" if _left != 1 else "", _path),
+                    "kept" if _left == 0 else "reverted")
+            self._sim_scan_heal_entries = {}
 
         if remaining_files:
             self.state = LoopState.PAUSED_FOR_USER
@@ -3319,6 +3413,20 @@ class LoopEngine:
                 + "\n".join(error_lines) +
                 "\n--- END FINDINGS ---"
             )
+            # SIM (2026-12-01) — predicted-first record for this
+            # file's heal; the caller finalizes it after the re-scan
+            # with the MEASURED remaining count. Stashed on self so
+            # the caller can read it back.
+            from services import sim as _sim
+            _rules = sorted({(h.get("rule_id") or "unknown") for h in hits})
+            if not hasattr(self, "_sim_scan_heal_entries"):
+                self._sim_scan_heal_entries = {}
+            self._sim_scan_heal_entries[path] = _sim_begin(
+                _sim.problem_group("loop-scan-heal", ",".join(_rules)),
+                "self-heal %s in %s" % (", ".join(_rules), path),
+                "\n".join(error_lines)[:500],
+                "all %d findings resolved; re-scan clean" % len(hits),
+                "scan-heal@%s#%s" % (path, _sim_sig("\n".join(error_lines))))
             try:
                 from core.parliament import Parliament as _P
                 _parl = _P(db=self.db)
@@ -3344,7 +3452,9 @@ class LoopEngine:
                 new_content = ""
                 if (heal_result or {}).get("status") == "retry":
                     new_content = heal_result.get("output") or ""
-                if new_content and new_content != target.get("content"):
+                changed = bool(new_content and
+                               new_content != target.get("content"))
+                if changed:
                     with contextlib.suppress(Exception):
                         await record_backup(
                             self.db, self.loop_id, path,
@@ -3352,6 +3462,22 @@ class LoopEngine:
                         )
                     target["content"] = new_content
                     healed_any = True
+                # SIM — provisional right after the heal (the caller
+                # finalizes with the re-scan's measured numbers);
+                # no usable change = reverted now.
+                _entry = self._sim_scan_heal_entries.get(path)
+                if changed:
+                    _sim_outcome(
+                        _entry,
+                        "healer rewrote %s (%d findings); awaiting "
+                        "re-scan verification" % (path, len(hits)),
+                        "provisional")
+                else:
+                    _sim_outcome(
+                        _entry,
+                        "healer produced no usable change for %s; "
+                        "%d findings remain" % (path, len(hits)),
+                        "reverted")
             except Exception as e:                      # noqa: BLE001
                 logger.warning(
                     "[full-scan-heal] Parliament healer failed on %s: %r",

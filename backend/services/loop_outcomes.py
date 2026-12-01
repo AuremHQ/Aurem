@@ -136,9 +136,17 @@ async def record_shipped_commit(db, *,
 
 async def mark_reverted(db, *,
                          commit_sha: str,
-                         reverted_by: Optional[str] = None) -> dict:
+                         reverted_by: Optional[str] = None,
+                         sim_path=None) -> dict:
     """Called when someone pushes a revert of `commit_sha`. Idempotent.
-    Returns {marked: bool, commit_sha, prior}. Never raises."""
+    Returns {marked: bool, commit_sha, prior}. Never raises.
+
+    SIM (2026-12-01): a reverted commit is a failed attempt — the
+    SIM entry behind it (looked up via the finding_fixes row for
+    this commit) is recorded as reverted with the measured reason,
+    so the same proposal is not re-proposed without a new reason.
+    `sim_path` points the record at a specific log (tests); None
+    means the default log."""
     if not commit_sha:
         return {"marked": False, "commit_sha": commit_sha,
                 "reason": "empty_sha"}
@@ -150,6 +158,20 @@ async def mark_reverted(db, *,
                        "reverted_at": now,
                        "reverted_by": reverted_by}},
         )
+        if prior:
+            try:
+                from services.ora_fix_learning import (
+                    sim_record_revert_for_commit,
+                )
+                await sim_record_revert_for_commit(
+                    db, commit_sha,
+                    "reverted commit %s%s"
+                    % (commit_sha[:7],
+                       (" by %s" % reverted_by) if reverted_by else ""),
+                    path=sim_path)
+            except Exception:                          # noqa: BLE001
+                logger.warning("mark_reverted SIM record failed for %s",
+                               commit_sha)
         return {
             "marked":     bool(prior),
             "commit_sha": commit_sha,

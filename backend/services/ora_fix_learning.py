@@ -99,6 +99,108 @@ _TERMINAL_ERROR_CODES: frozenset[str] = frozenset({
 })
 
 
+# ─── SIM (Self-Improvement Memory) gate — 2026-12-01 ─────────────────
+#
+# ORA's fix pipeline is the proposer/selector: before the LLM rewrites
+# a file for a finding, the caller MUST read the SIM log for that
+# rule's problem group (sim.read_group) and MUST NOT re-propose a
+# proposal id the log already reverted under the same model without a
+# new reason. The helpers below are the single place that rule lives —
+# finding_fix_applier, fix_triage and the rollback paths all call
+# them; nothing re-implements the read.
+#
+# Identity: the fix path knows no model (the LLM chain is chosen by
+# review_mode, not a single model name), so model/model_digest
+# default to "" (legacy match-all, per sim.identity_matches). Callers
+# that DO know the model should pass it so the cross-model guard
+# engages.
+#
+# Every helper is best-effort and never raises: a SIM failure means
+# "no block" / False, never a failed fix.
+
+def sim_problem_group(rule_id: str) -> str:
+    """The SIM group key for a rule's fixes: ``fix/<rule_id>``."""
+    from services import sim as _sim
+    return _sim.problem_group("fix", rule_id or "unknown")
+
+
+def sim_proposal_id(rule_id: str, file: str) -> str:
+    """The stable identity of one proposed fix: ``<rule_id>@<file>``.
+    The same rule failing again in the same file is the SAME
+    proposal — that is what the block keys on."""
+    return "%s@%s" % ((rule_id or "unknown"), (file or ""))
+
+
+def sim_read_group(rule_id: str, *, model: str = "",
+                   model_digest: str = "", path=None) -> dict:
+    """The mandatory read for ``rule_id``: the group's entries that
+    apply to this model identity, failed first, plus
+    blocked_proposal_ids. Never raises — empty lists on any SIM
+    failure."""
+    try:
+        from services import sim as _sim
+        return _sim.read_group(sim_problem_group(rule_id), model=model,
+                               model_digest=model_digest, path=path)
+    except Exception:  # noqa: BLE001
+        logger.warning("sim_read_group failed for %s", rule_id)
+        return {"entries": [], "failed": [], "blocked_proposal_ids": []}
+
+
+def sim_blocked(rule_id: str, file: str, *, model: str = "",
+                model_digest: str = "", path=None) -> bool:
+    """True when SIM already reverted this exact proposal under this
+    model identity — the caller must NOT re-propose it without a
+    new reason. False on any SIM failure (fail-open for the read;
+    the block itself is enforced by the caller)."""
+    try:
+        read = sim_read_group(rule_id, model=model,
+                              model_digest=model_digest, path=path)
+        return sim_proposal_id(rule_id, file) in (
+            read.get("blocked_proposal_ids") or [])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def sim_mark_reverted(rule_id: str, file: str, reason: str,
+                      *, path=None) -> bool:
+    """Record the latest entry for this proposal as reverted with the
+    measured ``reason``. Returns True when an outcome was appended,
+    False when no entry exists for the proposal or the log cannot be
+    written. Never raises."""
+    try:
+        from services import sim as _sim
+        entry = _sim.find_by_proposal_id(
+            _sim.read_entries(path), sim_proposal_id(rule_id, file))
+        if entry is None:
+            return False
+        return bool(_sim.record_outcome(
+            entry["id"], reason, "reverted", path=path))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def sim_record_revert_for_commit(db, commit_sha: str,
+                                       reason: str, *,
+                                       path=None) -> bool:
+    """Mark the SIM entry behind a reverted commit as reverted. The
+    commit's rule/file come from the finding_fixes row (the same
+    row the fix path wrote at commit time). Best-effort, never
+    raises — returns False when no row/entry matches."""
+    if db is None or not commit_sha:
+        return False
+    try:
+        fix = await db.finding_fixes.find_one(
+            {"commit_sha": commit_sha})
+        if not fix:
+            return False
+        return sim_mark_reverted(
+            fix.get("rule_id") or "unknown", fix.get("file") or "",
+            reason, path=path)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("sim_record_revert_for_commit failed: %r", e)
+        return False
+
+
 def _finding_category(finding: dict) -> tuple[str, str]:
     """Derive (category, scanner) from a finding dict.  Both default
     to "unknown" so the rows still aggregate cleanly.
