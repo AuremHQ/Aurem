@@ -472,6 +472,25 @@ async def test_apply_with_new_reason_bypasses_block(
     assert entries[1]["status"] == "kept"
 
 
+async def test_apply_whitespace_only_reason_does_not_bypass_block(
+        monkeypatch, log):
+    _seed_reverted(log)
+    db = _FakeDB()
+    commits, llm_calls = _setup_apply(
+        monkeypatch, db, llm_returns="GOOD\n",
+        still_present_after=False)
+    res = await ffa.apply_finding_fix(
+        db=db, user={"user_id": "u1"}, project_id="p1",
+        finding=_finding(), sim_path=log,
+        sim_new_reason=" \t\n ")
+    assert res["ok"] is False
+    assert res["error"] == "sim_blocked_reverted_proposal"
+    assert llm_calls == []  # LLM never called — still blocked
+    assert commits == []
+    # The block wrote NO new entry.
+    assert len(sim.read_entries(log)) == 1
+
+
 async def test_deterministic_failure_records_reverted(
         monkeypatch, log):
     db = _FakeDB()

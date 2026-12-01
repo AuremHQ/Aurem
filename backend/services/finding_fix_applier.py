@@ -524,7 +524,8 @@ async def apply_finding_fix(
     proposal was SIM-reverted before, passing a NEW reason lets the
     retry proceed (and records the reason in the entry's
     rationale); without it the retry is blocked, before any LLM
-    cost. See services/ora_fix_learning.sim_blocked.
+    cost. A blank or whitespace-only reason counts as no reason.
+    See services/ora_fix_learning.sim_blocked.
 
     Returns dict with keys:
       ok          : bool
@@ -641,6 +642,10 @@ async def apply_finding_fix(
     # the predicted outcome BEFORE the patch is evaluated, so the
     # measurement can never rewrite the prediction.
     sim_entry = None
+    # A whitespace-only reason is no reason at all (2026-12-01
+    # reviewer obs): " " is truthy and would bypass the block with
+    # a blank rationale. Treat it as absent so the block holds.
+    sim_new_reason = (sim_new_reason or "").strip() or None
     if not sim_new_reason:
         if _sim_is_blocked(rule_id, path, sim_path):
             logger.info(
