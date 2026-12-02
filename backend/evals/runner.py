@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -57,6 +58,69 @@ MAX_LLM_CALLS = int(os.getenv("EVALS_MAX_LLM_CALLS", "25"))
 # (tool fan-out, slow upstream) blocks the rest of the battery and made
 # the lifespan task hang for ~45 minutes on first prod fire.
 PROMPT_TIMEOUT_S = float(os.getenv("EVAL_PROMPT_TIMEOUT_S", "30"))
+
+
+# ── SIM (Self-Improvement Memory) — prompt hash — 2026-12-01 ──────────
+#
+# Teji's Dec 1 decision: eval runs save the PROMPT HASH with every
+# run. A SIM entry for a prompt change MUST carry it, so a later
+# read can tell exactly which prompt the measured numbers belong
+# to. The hash covers the ORA system-prompt files (backend/prompts/,
+# override with ORA_PROMPTS_DIR — tests point it at a temp dir).
+
+def _prompts_dir() -> Path:
+    override = os.environ.get("ORA_PROMPTS_DIR")
+    if override:
+        return Path(override)
+    return _BACKEND / "prompts"
+
+
+def compute_prompt_hash(prompts_dir=None) -> str:
+    """``sha256:<hex>`` over the prompt files (relative path + bytes,
+    sorted). Empty string when the dir is missing/unreadable —
+    fail-open: a missing hash never fails the eval gate."""
+    try:
+        base = Path(prompts_dir) if prompts_dir is not None \
+            else _prompts_dir()
+        if not base.is_dir():
+            return ""
+        h = hashlib.sha256()
+        for path in sorted(base.rglob("*")):
+            if path.is_file():
+                h.update(str(path.relative_to(base)).encode("utf-8"))
+                h.update(b"\0")
+                h.update(path.read_bytes())
+                h.update(b"\0")
+        return "sha256:" + h.hexdigest()
+    except Exception:
+        return ""
+
+
+def sim_record_eval_outcome(entry_id, report, *, path=None) -> bool:
+    """Feed a finished eval run's MEASURED numbers into a SIM
+    entry's observed field. Status kept when the run passed (ok
+    and no hard fails), reverted otherwise. Returns True when the
+    outcome was appended, False when the entry is unknown. Never
+    raises."""
+    try:
+        from services import sim as _sim
+        summary = (report or {}).get("summary") or {}
+        total = summary.get("total", 0)
+        passed = summary.get("passed", 0)
+        hard = summary.get("hard_fails", 0)
+        soft = summary.get("soft_fails", 0)
+        ok = bool((report or {}).get("ok")) and not hard
+        prompt_hash = (report or {}).get("prompt_hash") or ""
+        observed = (
+            "eval %s — %s/%s passed, hard_fails=%s, soft_fails=%s, "
+            "llm_calls=%s%s"
+            % ("PASSED" if ok else "FAILED", passed, total, hard, soft,
+               summary.get("llm_calls_used", "?"),
+               ("; prompt_hash=%s" % prompt_hash) if prompt_hash else ""))
+        return bool(_sim.record_outcome(
+            entry_id, observed, "kept" if ok else "reverted", path=path))
+    except Exception:
+        return False
 
 
 # ── Scorer dispatcher ───────────────────────────────────────────────────
@@ -555,6 +619,11 @@ async def run(quick: bool = False) -> dict:
         "input_normalizer": None,
         "knowledge_approval": None,
     }
+    # SIM (2026-12-01) — Teji's Dec 1 decision: every eval run saves
+    # the prompt hash, so a later SIM entry can be tied to the exact
+    # prompt it measured. Set once here; both return paths (keyless
+    # early return + full run) carry it.
+    report["prompt_hash"] = compute_prompt_hash()
 
     # Bootstrap Mongo for script context — main.py's lifespan never runs
     # when we invoke the runner directly, so cto_services.db._db is None

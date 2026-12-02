@@ -337,13 +337,22 @@ def _detect_template_pattern(f: dict, all_findings: list[dict]) -> Optional[str]
 # ── Public helper for the loop_engine -------------------------------
 def apply_triage_before_heal(findings: list[dict],
                              file_contents: dict[str, str],
-                             *, feedback_callback=None) -> tuple[list[dict], TriageReport]:
+                             *, feedback_callback=None, sim_path=None,
+                             sim_check: bool = True) -> tuple[list[dict], TriageReport]:
     """Convenience wrapper used by `loop_engine._heal_full_scan_findings`.
     Runs the triage, invokes `feedback_callback(fps)` if provided (to
     POST false positives to the scanner-feedback endpoint), and returns
     ONLY the real_bugs list that the healer should process.
 
     Everything else is logged and skipped — no LLM cost, no rewrite risk.
+
+    SIM (2026-12-01) — the mandatory read: when `sim_check` is on
+    (default), a real-bug finding whose proposal SIM already reverted
+    under this model is dropped here too, so it never reaches the
+    healer a second time without a new reason. `sim_path` points the
+    read at a specific log (tests); None means the default log
+    (repo-root SIM.md, or ORA_SIM_PATH). A SIM failure never blocks
+    triage — the check is best-effort and fails open.
     """
     report = triage_findings(findings, file_contents=file_contents)
     summary = report.summary()
@@ -361,7 +370,24 @@ def apply_triage_before_heal(findings: list[dict],
             logger.warning("[fix-triage] feedback_callback failed: %r", e)
 
     # Only real bugs go to the LLM healer.
-    return [tf.finding for tf in report.real_bugs], report
+    real = [tf.finding for tf in report.real_bugs]
+    if sim_check and real:
+        try:
+            from services.ora_fix_learning import sim_blocked
+            blocked = [f for f in real if sim_blocked(
+                f.get("rule_id") or "unknown",
+                f.get("file") or "", path=sim_path)]
+            if blocked:
+                for f in blocked:
+                    logger.info(
+                        "[fix-triage] SIM-blocked, not healing: %s @ %s "
+                        "(reverted before — needs a new reason)",
+                        f.get("rule_id"), f.get("file"))
+                real = [f for f in real if f not in blocked]
+        except Exception as e:                          # noqa: BLE001
+            logger.warning("[fix-triage] SIM check failed, "
+                           "healing unfiltered: %r", e)
+    return real, report
 
 
 __all__ = [

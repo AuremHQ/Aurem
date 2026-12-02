@@ -28,6 +28,7 @@ Security:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -55,6 +56,59 @@ def _review_mode_for_user(user: dict | None) -> str:
     from services.subscription_tiers import allowed_modes_for_tier
     modes = allowed_modes_for_tier((user or {}).get("tier"))
     return "pro" if "pro" in modes else "swift"
+
+
+# ─── SIM (Self-Improvement Memory) — 2026-12-01 ─────────────────────────
+#
+# The fix pipeline is the proposer: every fix attempt is one SIM
+# entry (predicted BEFORE the patch is evaluated, measured outcome
+# AFTER), and a proposal SIM already reverted is NOT re-proposed
+# without a new reason. All four helpers are best-effort and never
+# raise — a SIM failure must never fail a real fix.
+
+def _sim_begin_fix(problem, change, rationale, predicted, proposal_id,
+                   sim_path):
+    """begin_attempt, best-effort. Returns the entry or None."""
+    try:
+        from services import sim as _sim
+        return _sim.begin_attempt(problem, change, rationale, predicted,
+                                  proposal_id=proposal_id, path=sim_path)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _sim_record(entry, observed, status, sim_path):
+    """record_outcome, best-effort. Returns True when appended."""
+    if entry is None:
+        return False
+    try:
+        from services import sim as _sim
+        return bool(_sim.record_outcome(entry["id"], observed, status,
+                                        path=sim_path))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _sim_is_blocked(rule_id, file, sim_path):
+    """True when SIM already reverted this proposal. Never raises
+    (a SIM failure reads as 'not blocked' — the harness rule)."""
+    try:
+        from services.ora_fix_learning import sim_blocked
+        return bool(sim_blocked(rule_id, file, path=sim_path))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _sim_record_reverted_for_fix(fix, reason, sim_path):
+    """Mark the SIM entry for one fix row's proposal as reverted.
+    Best-effort, never raises. Returns True when recorded."""
+    try:
+        from services.ora_fix_learning import sim_mark_reverted
+        return bool(sim_mark_reverted(
+            fix.get("rule_id") or "unknown", fix.get("file") or "",
+            reason, path=sim_path))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 async def _mark_finding_resolved_if_tracked(
@@ -459,8 +513,19 @@ async def apply_finding_fix(
     user: dict,
     project_id: str,
     finding: dict,
+    sim_path=None,
+    sim_new_reason=None,
 ) -> dict:
     """Full pipeline. Caller (router) handles token deduction + auth.
+
+    SIM (2026-12-01): `sim_path` points the log at a specific file
+    (tests); None means the default log (repo-root SIM.md, or
+    ORA_SIM_PATH). `sim_new_reason` is the escape hatch — when a
+    proposal was SIM-reverted before, passing a NEW reason lets the
+    retry proceed (and records the reason in the entry's
+    rationale); without it the retry is blocked, before any LLM
+    cost. A blank or whitespace-only reason counts as no reason.
+    See services/ora_fix_learning.sim_blocked.
 
     Returns dict with keys:
       ok          : bool
@@ -570,6 +635,46 @@ async def apply_finding_fix(
             "message": f"{path} no longer has this issue — nothing to fix.",
         }
 
+    # SIM (2026-12-01) — the mandatory read + predicted-first record.
+    # A proposal SIM already reverted under this model is NOT
+    # re-proposed without a new reason (sim_new_reason); the block
+    # is enforced HERE, before any LLM cost. begin_attempt fixes
+    # the predicted outcome BEFORE the patch is evaluated, so the
+    # measurement can never rewrite the prediction.
+    sim_entry = None
+    # A whitespace-only reason is no reason at all (2026-12-01
+    # reviewer obs): " " is truthy and would bypass the block with
+    # a blank rationale. Treat it as absent so the block holds.
+    sim_new_reason = (sim_new_reason or "").strip() or None
+    if not sim_new_reason:
+        if _sim_is_blocked(rule_id, path, sim_path):
+            logger.info(
+                "SIM-blocked, not fixing: %s @ %s "
+                "(reverted before — needs a new reason)",
+                rule_id, path)
+            return {"ok": False, "error": "sim_blocked_reverted_proposal",
+                    "file": path, "rule_id": rule_id, "retryable": False}
+    _rationale = (finding.get("title") or finding.get("message")
+                  or rule_id or "fix")
+    if sim_new_reason:
+        _rationale = "%s [retry with new reason: %s]" % (
+            _rationale, sim_new_reason)
+    try:
+        from services import sim as _sim
+        from services.ora_fix_learning import (
+            sim_problem_group, sim_proposal_id,
+        )
+        sim_entry = _sim.begin_attempt(
+            sim_problem_group(rule_id),
+            "fix %s in %s" % (rule_id, path),
+            _rationale,
+            "finding no longer triggers; fix committed on the "
+            "batch branch",
+            proposal_id=sim_proposal_id(rule_id, path),
+            path=sim_path)
+    except Exception:  # noqa: BLE001
+        sim_entry = None
+
     # Step 2: LLM patch (with Phase-2 recall — past successful fixes
     # for this rule are injected as precedent if `db` is available).
     # Leak-close #6 — review_mode comes from the caller's plan.
@@ -597,6 +702,13 @@ async def apply_finding_fix(
             "finding confirmed present: rule=%s file=%s",
             rule_id, path,
         )
+        # SIM — deterministic failure: the LLM refused a finding we
+        # confirmed present, so the attempt is reverted (and the next
+        # retry of this proposal is blocked without a new reason).
+        _sim_record(sim_entry,
+                    "llm_made_no_change: llm echoed input unchanged "
+                    "while finding confirmed present; no commit",
+                    "reverted", sim_path)
         return {
             "ok": False, "error": "llm_made_no_change", "file": path,
             "rule_id": rule_id, "retryable": True,
@@ -611,6 +723,16 @@ async def apply_finding_fix(
             "fix REJECTED — finding still present after patch: "
             "rule=%s file=%s", finding.get("rule_id"), path,
         )
+        # SIM — deterministic failure, measured by re-validation:
+        # the patch did not resolve the finding, so the attempt is
+        # reverted (and the next retry is blocked without a new
+        # reason). Transient failures (fetch/LLM/push) record
+        # NOTHING — an untested change is inconclusive, not failed.
+        _sim_record(sim_entry,
+                    "patch_did_not_resolve_finding: patch did not "
+                    "resolve finding; re-validation failed (finding "
+                    "still triggers); no commit",
+                    "reverted", sim_path)
         return {
             "ok":    False,
             "error": "patch_did_not_resolve_finding",
@@ -814,6 +936,13 @@ async def apply_finding_fix(
             user_id, project_id, rule_id, path, short_sha,
             batch["batch_id"], commit_target, batch.get("pr_url") or "-",
         )
+        # SIM — measured outcome: committed AND re-validated (the
+        # finding no longer triggers on the patched content).
+        _sim_record(sim_entry,
+                    "fix committed %s; finding re-validated absent "
+                    "(no longer triggers on patched content)"
+                    % short_sha,
+                    "kept", sim_path)
         return {
             "ok":         True,
             "commit_sha": short_sha,
@@ -842,6 +971,7 @@ async def apply_finding_fix(
 # ─── Part 2b F2 — real per-file fix ────────────────────────────────────
 async def apply_file_fixes(
     *, db, user: dict, project_id: str, file: str, findings: list[dict],
+    sim_path=None,
 ) -> dict:
     """ONE LLM call covering every finding in `file`, ONE commit on
     the shared batch branch — the real per-file fix the robot's "Fix
@@ -921,6 +1051,28 @@ async def apply_file_fixes(
                 "pr_url": batch.get("pr_url"), "batch_id": batch["batch_id"],
                 "results": results}
 
+    # SIM (2026-12-01) — blocked proposals never reach the LLM.
+    if active:
+        still_active = []
+        for f in active:
+            rid = (f.get("rule_id") or f.get("rule") or "").strip()
+            if rid and _sim_is_blocked(rid, file, sim_path):
+                logger.info(
+                    "SIM-blocked, not fixing: %s @ %s "
+                    "(reverted before — needs a new reason)",
+                    rid, file)
+                results.append({"finding_id": _fid(f), "rule_id": rid,
+                                "file": file, "status": "error",
+                                "error": "sim_blocked_reverted_proposal"})
+            else:
+                still_active.append(f)
+        active = still_active
+
+    if not active:
+        return {"ok": True, "file": file, "branch": commit_target,
+                "pr_url": batch.get("pr_url"), "batch_id": batch["batch_id"],
+                "results": results}
+
     from services.vanguard_scanner import scan_text
     try:
         before_categories = {
@@ -929,6 +1081,25 @@ async def apply_file_fixes(
         }
     except Exception:                                      # noqa: BLE001
         before_categories = set()
+
+    # SIM — one entry for this file attempt (predicted first). The
+    # proposal id keys on the file + the sorted rule set, so a retry
+    # of the SAME rules in the SAME file is the same proposal.
+    from services import sim as _sim
+    _multi_rule_ids = sorted({
+        (f.get("rule_id") or f.get("rule") or "unknown")
+        for f in active})
+    _multi_sig = hashlib.sha256(
+        ",".join(_multi_rule_ids).encode("utf-8")).hexdigest()[:12]
+    sim_entry = _sim_begin_fix(
+        _sim.problem_group("fix-multi", ",".join(_multi_rule_ids)),
+        "fix %d issue(s) in %s (%s)"
+        % (len(active), file, ", ".join(_multi_rule_ids)),
+        "per-file batch fix",
+        "%d/%d findings resolved; commit lands"
+        % (len(active), len(active)),
+        "multi@%s#%s" % (file, _multi_sig),
+        sim_path)
 
     patched, llm_err = await _generate_patched_content_multi(
         path=file, current_content=content, findings=active,
@@ -940,6 +1111,14 @@ async def apply_file_fixes(
         # finding is an error, nothing committed.
         status = "error"
         err_code = "llm_made_no_change" if llm_err == "llm_no_change" else llm_err
+        # SIM — llm_no_change with findings confirmed present is a
+        # deterministic failure (reverted); any other LLM error is
+        # transient/inconclusive and records nothing.
+        if llm_err == "llm_no_change":
+            _sim_record(sim_entry,
+                        "llm echoed input unchanged while findings "
+                        "confirmed present; no commit",
+                        "reverted", sim_path)
         for f in active:
             rid = (f.get("rule_id") or f.get("rule") or "").strip()
             results.append({"finding_id": _fid(f), "rule_id": rid, "file": file,
@@ -957,6 +1136,12 @@ async def apply_file_fixes(
             resolved.append(f)
 
     if not resolved:
+        # SIM — deterministic failure, measured by re-validation:
+        # 0 findings resolved, nothing committed.
+        _sim_record(sim_entry,
+                    "0/%d findings resolved after patch; no commit"
+                    % len(active),
+                    "reverted", sim_path)
         for f in active:
             rid = (f.get("rule_id") or f.get("rule") or "").strip()
             results.append({"finding_id": _fid(f), "rule_id": rid, "file": file,
@@ -981,6 +1166,12 @@ async def apply_file_fixes(
             "apply_file_fixes REJECTED — patch introduced new "
             "scanner categories %s for file=%s", new_categories, file,
         )
+        # SIM — deterministic failure, measured by the regression
+        # gate: the patch traded one issue for a new one.
+        _sim_record(sim_entry,
+                    "patch introduced new scanner categories %s; "
+                    "no commit" % sorted(new_categories),
+                    "reverted", sim_path)
         for f in active:
             rid = (f.get("rule_id") or f.get("rule") or "").strip()
             results.append({"finding_id": _fid(f), "rule_id": rid, "file": file,
@@ -1188,6 +1379,15 @@ async def apply_file_fixes(
             user_id, project_id, file, len(resolved), len(remaining),
             short_sha, batch["batch_id"],
         )
+        # SIM — measured outcome: committed with N/M findings
+        # resolved. Fully resolved = kept; partial = provisional
+        # (follow-up still owed for the rest).
+        _sim_record(sim_entry,
+                    "fix committed %s; %d/%d findings resolved, %d "
+                    "remaining" % (short_sha, len(resolved),
+                                   len(active), len(remaining)),
+                    "kept" if not remaining else "provisional",
+                    sim_path)
         return {
             "ok": True, "file": file, "commit_sha": short_sha, "full_sha": full_sha,
             "html_url": html_url, "pr_url": batch.get("pr_url"),
@@ -1217,6 +1417,7 @@ async def apply_file_fixes(
 async def revert_finding_fix(
     db, *, fix_id: str, token: str,
     user_id: str = "", project_id: str = "",
+    sim_path=None,
 ) -> dict:
     """Part 2b R6 — ownership check moved INSIDE this function
     (defense in depth — never rely solely on the router layer).
@@ -1246,6 +1447,17 @@ async def revert_finding_fix(
             # same operation, never just the one the caller named.
             for sibling in result.get("siblings_reverted") or [fix]:
                 await _reopen_finding_after_revert(db, fix=sibling)
+            # SIM (2026-12-01) — a reverted fix is a failed attempt:
+            # its proposal must not be re-proposed without a new
+            # reason. Record every reverted sibling, not just the
+            # one the caller named (same commit, same undo).
+            for sibling in result.get("siblings_reverted") or [fix]:
+                _sim_record_reverted_for_fix(
+                    sibling,
+                    "reverted %s (revert commit %s)"
+                    % (sibling.get("fix_id") or "",
+                       (result.get("full_sha") or "")[:7]),
+                    sim_path)
         return result
 
     # Legacy per-fix row (no batch_id) — old close_and_retract
@@ -1273,6 +1485,10 @@ async def revert_finding_fix(
         {"$set": {"reverted": True, "revert_result": result}},
     )
     await _reopen_finding_after_revert(db, fix=fix)
+    # SIM (2026-12-01) — the reverted fix's proposal is blocked
+    # from re-proposal without a new reason.
+    _sim_record_reverted_for_fix(
+        fix, "reverted %s" % (fix_id,), sim_path)
     return {"ok": True, **result}
 
 
@@ -1426,7 +1642,8 @@ async def _revert_single_fix_on_batch(db, *, fix: dict, token: str) -> dict:
     }
 
 
-async def revert_batch(db, *, batch_id: str, user_id: str, project_id: str, token: str) -> dict:
+async def revert_batch(db, *, batch_id: str, user_id: str, project_id: str, token: str,
+                       sim_path=None) -> dict:
     """H3, explicit and separate — closes AND retracts the WHOLE
     batch's shared PR (the pre-existing finding_fix_applier close_
     and_retract behavior), only ever reachable through this named
@@ -1475,4 +1692,8 @@ async def revert_batch(db, *, batch_id: str, user_id: str, project_id: str, toke
         ).to_list(1000)
     for fix in batch_fixes:
         await _reopen_finding_after_revert(db, fix=fix)
+        # SIM (2026-12-01) — every fix in the reverted batch is a
+        # failed attempt; block each proposal without a new reason.
+        _sim_record_reverted_for_fix(
+            fix, "reverted as part of batch %s" % batch_id, sim_path)
     return {"ok": True, **result}

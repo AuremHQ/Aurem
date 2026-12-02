@@ -365,6 +365,21 @@ async def run_rollback(
         # point a revert is actually CONFIRMED landed, rather than
         # building any new rollback logic. Best-effort, never raises.
         await mark_rolled_back(db, loop_id=loop_id)
+        # SIM (2026-12-01) — the rolled-back fix is a failed attempt:
+        # record the SIM entry behind the reverted commit as
+        # reverted, so the same proposal is not re-proposed without
+        # a new reason. Best-effort, never raises.
+        try:
+            from services.ora_fix_learning import (
+                sim_record_revert_for_commit,
+            )
+            await sim_record_revert_for_commit(
+                db, commit_sha,
+                "rollback of %s completed (revert commit %s)"
+                % (commit_sha[:7], (rb_sha or "")[:7]))
+        except Exception as e:                              # noqa: BLE001
+            logger.debug("[loop-rollback %s] SIM record skipped: %r",
+                         loop_id, e)
         await _prog(f"reverted → {(rb_sha or '')[:7]}", "success")
         await _ledger_final("success", restored_commit_sha=rb_sha)
         # ORA Brain Part 4, F2 — objective outcome signal: a completed

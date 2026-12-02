@@ -27,6 +27,47 @@ from .session_pattern_extractors import (  # noqa: F401 — re-exported for back
 logger = logging.getLogger(__name__)
 
 
+# ─── SIM (Self-Improvement Memory) read — 2026-12-01 ──────────────────
+#
+# The chat-side learning module exposes the SAME mandatory read the
+# fix pipeline enforces: before proposing a change for a problem
+# group, read the group's SIM entries (failed first) and do NOT
+# re-propose a proposal id SIM already reverted under the same model
+# without a new reason. The rule itself lives in
+# services/ora_fix_learning.py (sim_read_group / sim_blocked); these
+# are thin wrappers so proposers importing from EITHER learning
+# module get the same gate. Best-effort, never raises.
+
+def sim_read_group(problem: str, *, model: str = "",
+                   model_digest: str = "", path=None) -> dict:
+    """The mandatory SIM read for ``problem`` (e.g.
+    ``"fix/sql_injection"``). Returns {"entries", "failed",
+    "blocked_proposal_ids"}. Empty lists on any SIM failure."""
+    try:
+        from services import sim as _sim
+        return _sim.read_group(problem, model=model,
+                               model_digest=model_digest, path=path)
+    except Exception:  # noqa: BLE001
+        logger.debug("sim_read_group failed for %s", problem)
+        return {"entries": [], "failed": [], "blocked_proposal_ids": []}
+
+
+def sim_proposal_blocked(proposal_id: str, problem: str, *,
+                         model: str = "", model_digest: str = "",
+                         path=None) -> bool:
+    """True when SIM already reverted ``proposal_id`` for ``problem``
+    under this model identity — do not re-propose it without a new
+    reason. False on any SIM failure."""
+    try:
+        read = sim_read_group(problem, model=model,
+                              model_digest=model_digest, path=path)
+        return (proposal_id or "") in (
+            read.get("blocked_proposal_ids") or [])
+    except Exception:  # noqa: BLE001
+        return False
+
+
+
 # Phrases AUREM emits when it lacks confidence. Lowercased for substr match.
 _LOW_CONFIDENCE_PATTERNS: tuple[str, ...] = (
     "i'm not sure",
@@ -283,4 +324,6 @@ __all__ = [
     "maybe_log_ora_escalation",
     "extract_session_patterns",
     "load_user_patterns",
+    "sim_read_group",
+    "sim_proposal_blocked",
 ]
