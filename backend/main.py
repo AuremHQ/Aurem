@@ -1076,6 +1076,22 @@ async def lifespan(app: FastAPI):
             logger.warning("harness_telemetry index failed: %r", e)
     _asyncio.create_task(_ensure_harness_telemetry_indexes())
 
+    # Harness link approvals: unique nonce_hash + (user_id,
+    # expires_at) lookup index. No TTL index — expires_at is an
+    # epoch float, which Mongo TTL cannot consume; expiry is
+    # enforced in Python by services.harness_link.check_approval.
+    async def _ensure_harness_link_indexes():
+        try:
+            if app.state.db is None:
+                return
+            await _asyncio.sleep(45)
+            from services.harness_link import ensure_indexes as _hl_idx
+            await _hl_idx(app.state.db)
+            logger.info("📚 harness_link_approvals index ensured")
+        except Exception as e:                                # noqa: BLE001
+            logger.warning("harness_link_approvals index failed: %r", e)
+    _asyncio.create_task(_ensure_harness_link_indexes())
+
     # Iter 272 — held-out verification + outcomes indexes.
     async def _ensure_iter272_indexes():
         try:

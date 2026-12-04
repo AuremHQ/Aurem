@@ -14,7 +14,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 vi.mock("../../lib/api", () => ({
-  healthApi: { get: vi.fn() },
+  healthApi: { get: vi.fn(), post: vi.fn() },
   api: { get: vi.fn(), post: vi.fn() },
   getToken: vi.fn(() => null),
   setToken: vi.fn(),
@@ -431,6 +431,136 @@ describe("HarnessPage — sign out and show the form again", () => {
     fireEvent.click(screen.getByTestId("harness-signout-again"));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/auth/logout", {}, { headers: { Authorization: "Bearer existing-jwt" } }));
     await waitFor(() => expect(screen.getByTestId("harness-signin-submit")).toBeInTheDocument());
+  });
+});
+
+describe("HarnessPage — harness link flow (?link= & ?return=)", () => {
+  const NONCE = "abc123nonce";
+  const LOOPBACK_RETURN = `http://127.0.0.1:8899/auth-link?nonce=${NONCE}`;
+  const linkEntry = (returnUrl) =>
+    `/harness?link=${NONCE}&return=${encodeURIComponent(returnUrl)}`;
+
+  function renderSignedInLinkPage(returnUrl = LOOPBACK_RETURN) {
+    getToken.mockReturnValue("existing-jwt");
+    mockEndpoints({ flag: true, release: { available: false } });
+    api.get.mockResolvedValue({ data: { user: { name: "Ada Lovelace", email: "ada@example.com" } } });
+    renderPage(linkEntry(returnUrl));
+  }
+
+  // Redirects assign window.location.href, which jsdom cannot navigate —
+  // stub it with a plain object, same pattern as the OAuth tests above.
+  function stubLocation() {
+    const originalLocation = window.location;
+    delete window.location;
+    window.location = { href: "", origin: "http://localhost:3000" };
+    return originalLocation;
+  }
+
+  it("shows the Connect this PC card with the signed-in account, and does NOT approve on render", async () => {
+    renderSignedInLinkPage();
+    await waitFor(() => expect(screen.getByTestId("harness-link-card")).toBeInTheDocument());
+    expect(screen.getByTestId("harness-link-card")).toHaveTextContent(
+      "Sign in to use Aurem Loop. Connect your ORA account once. Your projects and model stay on this PC.",
+    );
+    expect(screen.getByTestId("harness-link-account")).toHaveTextContent("ada@example.com");
+    expect(screen.getByTestId("harness-link-connect")).toBeInTheDocument();
+    expect(healthApi.post).not.toHaveBeenCalled();
+  });
+
+  it("clicking Connect approves via healthApi (not api) with the nonce + Bearer header, then returns to the PC", async () => {
+    healthApi.post.mockResolvedValue({ data: { ok: true } });
+    renderSignedInLinkPage();
+    await waitFor(() => expect(screen.getByTestId("harness-link-connect")).toBeInTheDocument());
+    const originalLocation = stubLocation();
+    try {
+      fireEvent.click(screen.getByTestId("harness-link-connect"));
+      await waitFor(() => expect(healthApi.post).toHaveBeenCalledWith(
+        "/harness/link-approve",
+        { nonce: NONCE },
+        { headers: { Authorization: "Bearer existing-jwt" } },
+      ));
+      expect(api.post).not.toHaveBeenCalled();
+      await waitFor(() => expect(window.location.href).toBe(LOOPBACK_RETURN));
+    } finally {
+      window.location = originalLocation;
+    }
+  });
+
+  it("does NOT call link-approve and shows an error for a non-loopback return URL", async () => {
+    renderSignedInLinkPage("https://evil.example.com/callback");
+    await waitFor(() => expect(screen.getByTestId("harness-link-connect")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("harness-link-connect"));
+    await waitFor(() => expect(screen.getByTestId("harness-link-error")).toHaveTextContent(
+      "This link did not come from your PC — it was not approved.",
+    ));
+    expect(healthApi.post).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("harness-link-retry")).not.toBeInTheDocument();
+  });
+
+  it("does NOT call link-approve and shows an error when the return URL is missing", async () => {
+    getToken.mockReturnValue("existing-jwt");
+    mockEndpoints({ flag: true, release: { available: false } });
+    api.get.mockResolvedValue({ data: { user: { name: "Ada Lovelace", email: "ada@example.com" } } });
+    renderPage(`/harness?link=${NONCE}`);
+    await waitFor(() => expect(screen.getByTestId("harness-link-connect")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("harness-link-connect"));
+    await waitFor(() => expect(screen.getByTestId("harness-link-error")).toHaveTextContent(
+      "This link did not come from your PC — it was not approved.",
+    ));
+    expect(healthApi.post).not.toHaveBeenCalled();
+  });
+
+  it("shows the sign-in form first when not signed in, with no Connect button until sign-in", async () => {
+    mockEndpoints({ flag: true, release: { available: false } });
+    renderPage(linkEntry(LOOPBACK_RETURN));
+    await waitFor(() => expect(screen.getByTestId("harness-link-card")).toBeInTheDocument());
+    expect(screen.getByTestId("harness-signin-submit")).toBeInTheDocument();
+    expect(screen.getByTestId("harness-link-signin-note")).toBeInTheDocument();
+    expect(screen.queryByTestId("harness-link-connect")).not.toBeInTheDocument();
+    expect(healthApi.post).not.toHaveBeenCalled();
+  });
+
+  it("shows the Connect card after signing in from the link flow (no auto-approve)", async () => {
+    mockEndpoints({ flag: true, release: { available: false } });
+    api.post.mockResolvedValue({ data: { token: "jwt", user_id: "u1", email: "ada@example.com", name: "Ada Lovelace", tier: "free" } });
+    renderPage(linkEntry(LOOPBACK_RETURN));
+    await waitFor(() => expect(screen.getByTestId("harness-signin-submit")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("harness-signin-email"), { target: { value: "ada@example.com" } });
+    fireEvent.change(screen.getByTestId("harness-signin-password"), { target: { value: "whatever" } });
+    fireEvent.click(screen.getByTestId("harness-signin-submit"));
+    await waitFor(() => expect(screen.getByTestId("harness-link-connect")).toBeInTheDocument());
+    expect(screen.getByTestId("harness-link-account")).toHaveTextContent("ada@example.com");
+    expect(healthApi.post).not.toHaveBeenCalled();
+  });
+
+  it("on an approve failure shows the reason + Try again, and retrying succeeds", async () => {
+    healthApi.post
+      .mockRejectedValueOnce({ response: { status: 401 } })
+      .mockResolvedValue({ data: { ok: true } });
+    renderSignedInLinkPage();
+    await waitFor(() => expect(screen.getByTestId("harness-link-connect")).toBeInTheDocument());
+    const originalLocation = stubLocation();
+    try {
+      fireEvent.click(screen.getByTestId("harness-link-connect"));
+      await waitFor(() => expect(screen.getByTestId("harness-link-error")).toHaveTextContent(
+        "Your sign-in has expired",
+      ));
+      expect(screen.getByTestId("harness-link-retry")).toBeInTheDocument();
+      expect(window.location.href).toBe("");
+      fireEvent.click(screen.getByTestId("harness-link-retry"));
+      await waitFor(() => expect(healthApi.post).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(window.location.href).toBe(LOOPBACK_RETURN));
+    } finally {
+      window.location = originalLocation;
+    }
+  });
+
+  it("shows no link card at all when there is no ?link= param", async () => {
+    mockEndpoints({ flag: true, release: { available: false } });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("harness-page")).toBeInTheDocument());
+    expect(screen.queryByTestId("harness-link-card")).not.toBeInTheDocument();
+    expect(screen.getByTestId("harness-signup-submit")).toBeInTheDocument();
   });
 });
 

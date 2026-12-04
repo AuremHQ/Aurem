@@ -31,14 +31,16 @@ import logging
 import re
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from cto_services.auth import current_dev
 from cto_services.db import require_db
 from services.feature_flags import is_enabled
-from services.harness_auth import verify_harness_identity
+from services.harness_auth import check_harness_token, verify_harness_identity
 from services.harness_content_repo import fetch_harness_page_content
+from services.harness_link import check_approval, record_approval
 from services.harness_releases import get_latest_release, get_release_artifact_bytes
 from services.rate_limiter import check_rate_limit_async, client_ip_from_request
 from services.wsp_kit_stats import fetch_wsp_kit_live_stats
@@ -48,6 +50,13 @@ logger = logging.getLogger("aurem-dev.harness")
 router = APIRouter()
 
 _VERIFY_RATE_LIMIT_PER_MINUTE = 10
+_LINK_STATUS_RATE_LIMIT_PER_MINUTE = 10
+_LINK_APPROVE_RATE_LIMIT_PER_MINUTE = 10
+# Nonces are URL-safe base64 (harness-minted, 24 random bytes):
+# letters, digits, "-" and "_" only. Validated in the handler, not
+# by pydantic, so an invalid nonce is a 400, not a 422.
+_NONCE_RX = re.compile(r"^[A-Za-z0-9_-]+$")
+_NONCE_MAX_LENGTH = 256
 _EMAIL_RX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Same ceiling routers/support.py's public ticket form uses — generous
 # for a real human, blocks scripted abuse of a zero-identity-proof form.
@@ -260,3 +269,82 @@ async def harness_verify(body: HarnessVerifyRequest) -> HarnessVerifyResponse:
     db = require_db()
     result = await verify_harness_identity(db, bin=body.bin, token=body.token)
     return HarnessVerifyResponse(**result)
+
+
+class HarnessLinkStatusRequest(BaseModel):
+    bin: str = Field(..., min_length=1, max_length=256)
+    token: str = Field(..., min_length=1, max_length=512)
+    nonce: str | None = Field(None, max_length=256)
+
+
+class HarnessLinkStatusResponse(BaseModel):
+    approved: bool
+
+
+class HarnessLinkApproveRequest(BaseModel):
+    # Deliberately no pydantic length/pattern constraint: nonce
+    # validation lives in the handler so an invalid nonce is a 400.
+    nonce: str
+
+
+class HarnessLinkApproveResponse(BaseModel):
+    ok: bool
+
+
+# 2026-12-03 — "Sign in with ORA" link-status (server-to-server).
+# Called by the harness binary, which has no JWT — its credential is
+# the same {bin, token} pair /verify uses, checked by
+# check_harness_token (any valid identity, free or paid). Invalid
+# identity -> 401, which the harness treats as "not-approved" with
+# no oracle. With a nonce, only that nonce's approval counts;
+# without one, ANY unexpired approval for the user counts (the
+# harness's poll flow). Never logs the token or the raw nonce.
+@router.post("/harness/link-status", response_model=HarnessLinkStatusResponse)
+async def harness_link_status(body: HarnessLinkStatusRequest) -> HarnessLinkStatusResponse:
+    allowed = await check_rate_limit_async(
+        f"harness_link_status:{body.bin}", _LINK_STATUS_RATE_LIMIT_PER_MINUTE,
+    )
+    if not allowed:
+        raise HTTPException(429, "Too many link-status attempts, try again shortly")
+
+    db = require_db()
+    if not await check_harness_token(db, bin=body.bin, token=body.token):
+        raise HTTPException(401, "Invalid harness identity")
+
+    approved = await check_approval(db, user_id=body.bin, nonce=body.nonce)
+    return HarnessLinkStatusResponse(approved=approved)
+
+
+# 2026-12-03 — "Sign in with ORA" link-approve (browser user).
+# The signed-in user clicks "Connect this PC" on /harness; the
+# frontend then redirects to the harness's loopback return URL.
+# JWT via current_dev (same pattern as harness_downloads.py) — the
+# user proves account ownership, the nonce ties the approval to the
+# harness that minted it. Nonce: non-empty, max 256 chars, URL-safe
+# base64 chars only, else 400. Upsert is idempotent: re-approving
+# the same nonce refreshes the 10-minute expiry, never duplicates.
+# Rate-limited per user. Never logs the raw nonce.
+@router.post("/harness/link-approve", response_model=HarnessLinkApproveResponse)
+async def harness_link_approve(
+    body: HarnessLinkApproveRequest,
+    authorization: str | None = Header(None),
+) -> HarnessLinkApproveResponse:
+    user = await current_dev(authorization)
+    user_id = user["user_id"]
+
+    nonce = body.nonce or ""
+    if (
+        not nonce
+        or len(nonce) > _NONCE_MAX_LENGTH
+        or not _NONCE_RX.match(nonce)
+    ):
+        raise HTTPException(400, "Invalid nonce")
+
+    if not await check_rate_limit_async(
+        f"harness_link_approve:{user_id}", _LINK_APPROVE_RATE_LIMIT_PER_MINUTE,
+    ):
+        raise HTTPException(429, "Too many link-approve attempts, try again shortly")
+
+    db = require_db()
+    await record_approval(db, user_id=user_id, nonce=nonce)
+    return HarnessLinkApproveResponse(ok=True)
