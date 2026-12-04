@@ -147,6 +147,15 @@ const CSS = `
 .aurem-harness-v2 .form-msg.show { display: block; }
 .aurem-harness-v2 .form-msg.ok { background: var(--ok-bg); color: var(--ok-ink); }
 .aurem-harness-v2 .form-msg.bad { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid var(--warn-line); }
+.aurem-harness-v2 .link-card { background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--accent); border-radius: var(--radius); padding: 20px 22px; margin-bottom: 28px; }
+.aurem-harness-v2 .link-card h2 { font-size: 1.4rem; margin: 0 0 6px; }
+.aurem-harness-v2 .link-card p { color: var(--ink-2); margin: 0 0 14px; }
+.aurem-harness-v2 .link-card p:last-child { margin-bottom: 0; }
+.aurem-harness-v2 .link-card .acct { color: var(--ink); font-weight: 600; }
+.aurem-harness-v2 .link-card .submit { width: auto; min-width: 220px; padding: 12px 22px; }
+.aurem-harness-v2 .link-card .again { background: none; border: 0; color: var(--accent-strong); font-weight: 600; cursor: pointer; padding: 8px 12px; margin-left: 10px; }
+.aurem-harness-v2 .link-card .again:disabled { opacity: 0.65; cursor: not-allowed; }
+.aurem-harness-v2 .link-card .form-msg { margin-bottom: 14px; }
 .aurem-harness-v2 .done .check { width: 52px; height: 52px; border-radius: 50%; background: var(--ok-bg); color: var(--ok-ink); display: grid; place-items: center; margin-bottom: 14px; }
 .aurem-harness-v2 .done h2 { font-size: 1.5rem; margin: 0 0 6px; }
 .aurem-harness-v2 .done p { color: var(--ink-2); margin: 0 0 16px; }
@@ -243,6 +252,19 @@ function FeatIcon({ iconHtml }) {
 
 function emailOk(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); }
 
+// Open-redirect guard for the harness link flow: the return URL must
+// point back at the user's own PC (loopback, plain http) — never an
+// arbitrary external URL.
+function isLoopbackReturnUrl(value) {
+  if (!value) return false;
+  try {
+    const u = new URL(value);
+    return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost");
+  } catch {
+    return false;
+  }
+}
+
 function fmtBytes(n) {
   if (!n) return null;
   return n.toLocaleString();
@@ -265,7 +287,16 @@ export default function HarnessPage() {
   const [authChecked, setAuthChecked] = useState(false);
 
   const [searchParams] = useSearchParams();
-const [view, setView] = useState(searchParams.get("tab") === "signin" ? "signin" : "signup"); // signup | signin | reset | done
+  // Harness link flow (?link=<nonce>&return=<return_url>): the Loop app on
+  // the user's PC sent them here to approve connecting this PC. No
+  // auto-approve — the user must click Connect this PC (see the card
+  // at the top of the page). With ?link= the sign-in form comes first.
+  const linkNonce = searchParams.get("link");
+  const linkReturnUrl = searchParams.get("return");
+  const [linkUser, setLinkUser] = useState(null); // signed-in account for the link card
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkError, setLinkError] = useState(null); // { text, badReturn }
+const [view, setView] = useState(linkNonce || searchParams.get("tab") === "signin" ? "signin" : "signup"); // signup | signin | reset | done
   const [formMsg, setFormMsg] = useState(null); // { text, kind }
   const [busy, setBusy] = useState(false);
 
@@ -322,6 +353,9 @@ const [view, setView] = useState(searchParams.get("tab") === "signin" ? "signin"
     api.get("/auth/me")
       .then((r) => {
         const u = r.data?.user;
+        // The link card shows the signed-in account; keep it in step
+        // with the session check, not with a stale cached user.
+        setLinkUser(u || null);
         // 2026-11-20 - the cached aurem_user must always be the account
       // this token belongs to. It used to be left untouched here, so
       // a previous account stayed cached - and displayed - after
@@ -348,6 +382,7 @@ const [view, setView] = useState(searchParams.get("tab") === "signin" ? "signin"
       .catch(() => {
       // No valid session - clear any cached user left over from a
       // previous account so the page never shows the wrong account.
+      setLinkUser(null);
       try {
         setUser(null);
       } catch {
@@ -393,6 +428,7 @@ const [view, setView] = useState(searchParams.get("tab") === "signin" ? "signin"
         tier: r.data.tier, tokens_remaining: r.data.tokens_remaining,
         created_at: r.data.created_at,
       });
+      setLinkUser({ user_id: r.data.user_id, email: r.data.email, name: r.data.name });
       const first = (r.data.name || "there").split(" ")[0];
       setDoneTitle(`Congratulations, ${first} — your account is ready.`);
       setDoneText("Your free account has been created in the ORA account system and your download is unlocked below. The same sign-in works across ORA and Aurem Loop.");
@@ -428,6 +464,7 @@ const [view, setView] = useState(searchParams.get("tab") === "signin" ? "signin"
         user_id: r.data.user_id, email: r.data.email, name: r.data.name,
         tier: r.data.tier, tokens_remaining: r.data.tokens_remaining,
       });
+      setLinkUser({ user_id: r.data.user_id, email: r.data.email, name: r.data.name });
       const first = (r.data.name || "").split(" ")[0];
       setDoneTitle(`Welcome back${first ? ", " + first : ""}!`);
       setDoneText("You are signed in and still on the same page — your download is unlocked below, exactly as it should be.");
@@ -452,6 +489,7 @@ const [view, setView] = useState(searchParams.get("tab") === "signin" ? "signin"
         user_id: r.data.user_id, email: r.data.email, name: r.data.name,
         tier: r.data.tier, tokens_remaining: r.data.tokens_remaining,
       });
+      setLinkUser({ user_id: r.data.user_id, email: r.data.email, name: r.data.name });
       const first = (r.data.name || "").split(" ")[0];
       setDoneTitle(`Welcome back${first ? ", " + first : ""}!`);
       setDoneText("You are signed in and still on the same page — your download is unlocked below, exactly as it should be.");
@@ -575,6 +613,8 @@ async function handleDownloadExe() {
   // fire-and-forget below, with the captured token in the header.
   setToken(null);
   setUser(null);
+  setLinkUser(null);
+  setLinkError(null);
   setDownloadSuccess(false);
   setDeliveredSha256(null);
   switchView("signin");
@@ -585,6 +625,44 @@ async function handleDownloadExe() {
       // best-effort — the local session is already cleared above.
     }
   }
+  }
+
+  // Harness link flow: approve this PC's nonce on the server, then send
+  // the browser back to the Loop app on the user's PC. The return URL
+  // is validated BEFORE the approve call — a non-loopback return is
+  // never approved and never redirected to (open-redirect protection).
+  // healthApi (baseURL "/api", no auth interceptor) is used with a
+  // manual Bearer header: api would wrongly hit
+  // /api/aurem-dev/harness/link-approve.
+  async function handleLinkConnect() {
+    if (!linkNonce || linkBusy) return;
+    if (!isLoopbackReturnUrl(linkReturnUrl)) {
+      setLinkError({ text: "This link did not come from your PC — it was not approved.", badReturn: true });
+      return;
+    }
+    const token = getToken();
+    if (!token) {
+      setLinkError({ text: "You are not signed in — please sign in and try again.", badReturn: false });
+      return;
+    }
+    setLinkBusy(true); setLinkError(null);
+    try {
+      const r = await healthApi.post("/harness/link-approve", { nonce: linkNonce }, { headers: { Authorization: `Bearer ${token}` } });
+      if (r?.data?.ok === true) {
+        window.location.href = linkReturnUrl;
+        return;
+      }
+      setLinkError({ text: "Could not connect this PC — try again.", badReturn: false });
+    } catch (err) {
+      const status = err?.response?.status;
+      let msg = err?.response?.data?.detail || "Could not connect this PC — try again.";
+      if (status === 401) msg = "Your sign-in has expired — sign in again, then try again.";
+      else if (status === 400) msg = "This link is no longer valid — ask Aurem Loop on your PC for a new one.";
+      else if (status === 429) msg = "Too many attempts — try again in a minute.";
+      setLinkError({ text: msg, badReturn: false });
+    } finally {
+      setLinkBusy(false);
+    }
   }
 
   function openCookiePreferences() {
@@ -612,6 +690,28 @@ async function handleDownloadExe() {
     <div className="aurem-harness-v2" data-testid="harness-page">
       <style>{CSS}</style>
       <div className="wrap">
+        {linkNonce && (
+          <div className="link-card" data-testid="harness-link-card">
+            <h2>Connect this PC</h2>
+            <p>Sign in to use Aurem Loop. Connect your ORA account once. Your projects and model stay on this PC.</p>
+            {linkUser ? (
+              <>
+                <p className="acct" data-testid="harness-link-account">Signed in as {linkUser.email || linkUser.name}.</p>
+                {linkError && (
+                  <div className="form-msg show bad" role="alert" data-testid="harness-link-error">{linkError.text}</div>
+                )}
+                <button type="button" className="submit" data-testid="harness-link-connect" onClick={handleLinkConnect} disabled={linkBusy}>
+                  {linkBusy ? "Connecting…" : "Connect this PC"}
+                </button>
+                {linkError && !linkError.badReturn && (
+                  <button type="button" className="again" data-testid="harness-link-retry" onClick={handleLinkConnect} disabled={linkBusy}>Try again</button>
+                )}
+              </>
+            ) : (
+              <p data-testid="harness-link-signin-note">Sign in below first — then tap Connect this PC.</p>
+            )}
+          </div>
+        )}
         <div className="split">
           <div>
             <p className="brand-line">{HERO.brandLine}</p>
