@@ -276,7 +276,7 @@ def test_fp_jwt_with_jti_skipped():
     assert "replay_jwt_no_jti" in {r["rule_id"] for r in found}
 
 
-def test_fp_lpdos_file_level_once_and_middleware_skip():
+def test_fp_lpdos_reports_each_endpoint_and_middleware_skip():
     deadline = time.monotonic() + 30
     two_endpoints = (
         "from fastapi import FastAPI\napp = FastAPI()\n"
@@ -284,7 +284,7 @@ def test_fp_lpdos_file_level_once_and_middleware_skip():
         '@app.post("/b")\ndef b(): pass\n'
     )
     found = _scan_round2_file("a.py", two_endpoints, deadline=deadline)
-    assert len(_by_name(found, "lpdos_no_body_limit_deep")) == 1
+    assert len(_by_name(found, "lpdos_no_body_limit_deep")) == 2
     with_limit = two_endpoints + (
         "app.add_middleware(ContentSizeLimit, max_content_length=1024)\n")
     found = _scan_round2_file("a.py", with_limit, deadline=deadline)
@@ -327,13 +327,13 @@ def test_fp_xxe_defusedxml_guard():
 
 # ── 4) Round 2 ─────────────────────────────────────────────────────
 
-def test_r2_max_3_hits_per_rule_per_file():
+def test_r2_reports_all_hits_per_rule_per_file():
     deadline = time.monotonic() + 30
     text = "\n".join(
         f'cursor.execute("SELECT * FROM u WHERE id=%s" % uid{i})'
         for i in range(5))
     found = _scan_round2_file("a.py", text + "\n", deadline=deadline)
-    assert len(_by_name(found, "sql_percent_format_deep")) == 3
+    assert len(_by_name(found, "sql_percent_format_deep")) == 5
 
 
 def test_r2_runs_on_medium_files_not_just_critical():
