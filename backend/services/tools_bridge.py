@@ -181,7 +181,7 @@ async def invoke_tool(name: str, args: dict, jwt_token: str) -> dict:
         return {"ok": False, "error": str(e), "tool": name}
 
 
-def extract_tool_calls(text: str) -> list[dict]:
+def extract_tool_calls(text: str, parse_errors=None) -> list[dict]:
     """
     Parse tool calls from LLM output. Supports 4 emission shapes:
       1. ```tool_call / ```json fenced JSON (primary — Groq llama-3.3)
@@ -194,6 +194,12 @@ def extract_tool_calls(text: str) -> list[dict]:
     iter 143 — added shape 4 to catch DeepSeek's occasional Python-style
     emissions like read_repo_file(path='x.py'); these were previously
     printed verbatim to the user instead of running the tool.
+    Iter 422 — Fix 3: `parse_errors` is an optional out-param. When
+    given, every fenced block that fails JSON parsing appends its
+    EXACT JSONDecodeError (plus the block snippet, so the tool name
+    is visible) instead of vanishing into a warning log — the
+    orchestrator feeds it back as a corrective note so the model can
+    fix and retry. Omitted by old callers: behaviour unchanged.
     """
     calls: list[dict] = []
     seen_blocks: set[str] = set()
@@ -209,8 +215,14 @@ def extract_tool_calls(text: str) -> list[dict]:
                     "tool": data["tool"],
                     "args": data.get("args", {})
                 })
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as e:
             logger.warning(f"Invalid JSON in tool_call block: {block[:100]}")
+            # Iter 422 — Fix 3 (2026-11-29 retest): a silently dropped
+            # fence taught the model nothing — it looped apologising
+            # about "the exact JSON fence format required" until the
+            # turn budget died. Report the exact error to the caller.
+            if parse_errors is not None:
+                parse_errors.append(f"{e} in tool_call block: {block[:100]}")
 
     if calls:
         return calls

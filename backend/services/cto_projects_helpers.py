@@ -124,6 +124,66 @@ async def _run_project_indexing(
         )
 
 
+async def get_project_index_state(db, project_id: str, user_id: str) -> dict:
+    """Iter 422 — Fix 5 (2026-11-29 retest): the HONEST index state.
+
+    File counts live ONLY in derived docs (project_brains_v2 /
+    project_graphs / cto_codebase_index) built by fire-and-forget jobs
+    at project-add time, and a failed job leaves no doc — yet every
+    consumer rendered absence as "0 files / CRITICAL RISK", and
+    `project_indexing_status` defaulted legacy rows with no
+    indexing_status to "ready". The derived docs are the truth; the
+    status field alone is not proof anything was ever built.
+
+    Returns {"index_state": "ready"|"indexing"|"error"|"missing",
+    "indexing_error", "has_brain", "has_graph",
+    "has_codebase_index", "file_count", "indexed_at",
+    "project_found"} — "missing" when no derived doc exists at all
+    (covers legacy rows AND all-jobs-failed), "ready" only with a
+    derived doc to prove it.
+    """
+    proj = await db.cto_projects.find_one(
+        {"project_id": project_id, "user_id": user_id},
+        {"_id": 0, "indexing_status": 1, "indexing_error": 1,
+         "indexed_at": 1},
+    )
+    if not proj:
+        return {"index_state": "missing", "indexing_error": None,
+                "has_brain": False, "has_graph": False,
+                "has_codebase_index": False, "file_count": None,
+                "indexed_at": None, "project_found": False}
+    brain = await db.project_brains_v2.find_one(
+        {"project_id": project_id, "user_id": user_id}, {"_id": 1})
+    graph = await db.project_graphs.find_one(
+        {"project_id": project_id, "user_id": user_id},
+        {"_id": 0, "file_count": 1, "files_total": 1})
+    index = await db.cto_codebase_index.find_one(
+        {"project_id": project_id, "user_id": user_id}, {"_id": 1})
+    has_brain = brain is not None
+    has_graph = graph is not None
+    has_index = index is not None
+    file_count = None
+    if graph is not None:
+        file_count = graph.get("file_count") or graph.get("files_total")
+    status = proj.get("indexing_status")
+    if status == "error":
+        state = "error"
+    elif status == "indexing":
+        state = "indexing"
+    elif has_brain or has_graph or has_index:
+        state = "ready"
+    else:
+        # Legacy row with no status, or a "ready" row with no derived
+        # doc to prove it — the status field lied; say so.
+        state = "missing"
+    return {"index_state": state,
+            "indexing_error": proj.get("indexing_error"),
+            "has_brain": has_brain, "has_graph": has_graph,
+            "has_codebase_index": has_index, "file_count": file_count,
+            "indexed_at": proj.get("indexed_at"),
+            "project_found": True}
+
+
 # Both endpoints scope to the project's connected GitHub PAT (decrypted
 # from Mongo) and the project's branch. They are read-only and never
 # touch the working tree on disk; everything goes through the GitHub
@@ -458,6 +518,31 @@ async def _retry(coro_factory, *, what: str, task_id: str,
             if i < attempts:
                 await asyncio.sleep(base_sleep * (2 ** (i - 1)))
     assert last_exc is not None
+    # Iter 422 — Fix 4 (ref ORA-670e14, 2026-11-29): the classified
+    # user_message alone is not diagnosable — the real cause
+    # (AttributeError: module 'routers.cto_projects' has no attribute
+    # 'call_llm') was invisible until a human read the source, because
+    # nothing anywhere recorded it. Log the RAW exception server-side
+    # and persist a SECRET-REDACTED copy on the task row (get_task
+    # returns the whole task doc, so support can see the cause) — the
+    # full raw text lives only in the server log, never on the row.
+    logger.error("retry exhausted for %s (task %s): %s: %s",
+                 what, task_id, type(last_exc).__name__, last_exc)
+    try:
+        from cto_services.db import get_db as _get_db
+        from services.secret_masking import redact_secrets_in_text
+        _detail = redact_secrets_in_text(
+            f"{type(last_exc).__name__}: {last_exc}")[:2000]
+        _db = _get_db()
+        if _db is not None:
+            await _db.cto_tasks.update_one(
+                {"task_id": task_id},
+                {"$set": {"last_error_detail": _detail}},
+            )
+    except Exception as _persist_err:  # noqa: BLE001
+        # Observability must never break the raise path — but a
+        # persistence failure is itself worth one log line, not silence.
+        logger.warning("retry error persistence failed: %r", _persist_err)
     raise last_exc
 
 

@@ -487,9 +487,32 @@ class TestListRemoveIndexingVerifyPat:
             "project_id": "p1", "user_id": "u1", "name": "Widgets",
             "indexing_status": "ready",
         })
+        # Iter 422 — Fix 5: "ready" is only honest with a derived doc
+        # to prove it — a status field alone used to lie for projects
+        # whose indexing jobs never produced anything.
+        fake_db.project_graphs.rows.append({
+            "project_id": "p1", "user_id": "u1",
+            "file_count": 47, "files_total": 47, "status": "ready",
+        })
         r = client.get("/api/aurem-dev/cto/projects/p1/indexing-status", headers=AUTH)
         assert r.status_code == 200
         assert r.json()["ready"] is True
+        assert r.json()["index_state"] == "ready"
+        assert r.json()["file_count"] == 47
+
+    def test_indexing_status_missing_without_derived_doc(self, client, fake_db):
+        # Iter 422 — Fix 5: a "ready" status with NO derived doc must
+        # report "missing", never "ready" — this is the lie that made
+        # the dashboard show "0 files" for a real repo.
+        fake_db.cto_projects.rows.append({
+            "project_id": "p2", "user_id": "u1", "name": "Widgets",
+            "indexing_status": "ready",
+        })
+        r = client.get("/api/aurem-dev/cto/projects/p2/indexing-status", headers=AUTH)
+        assert r.status_code == 200
+        assert r.json()["ready"] is False
+        assert r.json()["index_state"] == "missing"
+        assert "reindex" in r.json()["reindex_url"]
 
     def test_verify_pat_always_rejects(self, client):
         r = client.post("/api/aurem-dev/cto/projects/verify-pat", headers=AUTH, json={})
