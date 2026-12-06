@@ -973,7 +973,13 @@ from .orchestrator_persona import (
 )
 
 
-async def _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt):
+# Iter 422 — tiers a caller may hand in to widen the tool catalog. Exact
+# match only: anything else (wrong case, padding, non-str) is ignored so a
+# malformed value can never escalate the toolset.
+_CALLER_TIERS_THAT_NEED_EDIT_TOOLS = frozenset({"agentic", "clarify"})
+
+
+async def _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt, intent_tier=None):
     tools = list(tools or []) + list(LOCAL_TOOL_SPECS)
 
     # Iter 212m-168 — PRIVACY GATE.  `execute_bash` inspects the LOCAL
@@ -1031,6 +1037,12 @@ async def _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt):
             pick_group as _tool_router_group,
         )
         _intent_tier = (classify_heuristic_sync(prompt) or {}).get("tier", "agentic")
+        # Iter 422 — re-deriving the tier from the raw prompt dropped the
+        # pre-LLM offer-confirmation override: "Please continue..." / "yes"
+        # re-classified casual -> read-only group, so a confirmed fix could
+        # only read files. The caller's resolved tier can only upgrade.
+        if isinstance(intent_tier, str) and intent_tier in _CALLER_TIERS_THAT_NEED_EDIT_TOOLS:
+            _intent_tier = "agentic"
         # The router is wired downstream of the gateway's casual
         # short-circuit, so we only ever see query/agentic/clarify here.
         # `clarify` is treated as `agentic` because the user might still
@@ -1786,6 +1798,10 @@ async def chat_with_tools(
                                         # router; threaded into the base-system
                                         # clock block. None → env / Toronto
                                         # fallback inside build_runtime_context.
+    intent_tier: Optional[str] = None,  # Iter 422 — tier the router already
+                                        # resolved pre-LLM (a confirmed offer
+                                        # / Continue is promoted to agentic).
+                                        # Only ever UPGRADES the tool catalog.
 ) -> dict:
     """Run the LLM tool-call loop until final answer (no more tool calls)
     or `max_iters` cap is hit.  Every tool call goes through `tools_bridge`
@@ -1933,7 +1949,9 @@ async def chat_with_tools(
         logger.warning("list_tools upstream failed: %r", e)
         tools = []
     # Local tools are always available regardless of upstream state
-    tools, catalog_text = await _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt)
+    tools, catalog_text = await _chat_with_tools_setup_tools_catalog(
+        tools, is_founder, prompt, intent_tier=intent_tier,
+    )
 
     # Iter 130 — LAYERED PERSONA + TOOL HELP ONLY ON FIRST ITER.
     #
