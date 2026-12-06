@@ -142,7 +142,7 @@ def _str_or_none(value: Any, limit: int = 120) -> str | None:
     return value[:limit] if isinstance(value, str) and value else None
 
 
-def _stored_url(doc: dict) -> Optional[str]:
+def _stored_url(doc: dict) -> str | None:
     if not isinstance(doc.get("api_url"), str):
         return None
     try:
@@ -151,7 +151,7 @@ def _stored_url(doc: dict) -> Optional[str]:
         return None
 
 
-def _url_info(env_url: str, stored_url: Optional[str]) -> tuple[str, str]:
+def _url_info(env_url: str, stored_url: str | None) -> tuple[str, str]:
     """(effective url, where it came from)."""
     if env_url:
         return env_url, "env"
@@ -160,8 +160,8 @@ def _url_info(env_url: str, stored_url: Optional[str]) -> tuple[str, str]:
     return client.DEFAULT_BASE_URL, "default"
 
 
-def _snapshot(doc: dict, *, env_key: str, env_url: str, stored_key: Optional[str],
-              stored_url: Optional[str], enabled: bool) -> dict:
+def _snapshot(doc: dict, *, env_key: str, env_url: str, stored_key: str | None,
+              stored_url: str | None, enabled: bool) -> dict:
     source = "env" if env_key else ("admin" if stored_key else "none")
     api_url, url_source = _url_info(env_url, stored_url)
     enc = doc.get("api_key_enc")
