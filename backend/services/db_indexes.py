@@ -289,6 +289,13 @@ async def ensure_dedup_indexes(db) -> List[dict]:
     await _mk("project_versions", [("project_id", ASCENDING), ("n", ASCENDING)],
               "uniq_project_version_n", unique=True)
 
+    # 15) Aurem Deploy — one Ora record per deployer deploy id
+    # (services/aurem_deploy_service.py::start_deploy inserts it once, after
+    # the deployer accepted the trigger). Backstop against a double insert.
+    await _mk("aurem_deploys", [("deploy_id", ASCENDING)],
+              "uniq_deploy_id", unique=True,
+              partial={"deploy_id": {"$exists": True, "$type": "string"}})
+
     return results
 
 
@@ -318,6 +325,7 @@ async def get_dedup_index_report(db) -> dict:
         "fix_batches": ["uniq_open_fix_batch"],
         "cto_open_findings": ["uniq_user_project_finding"],
         "project_versions": ["uniq_project_merged_sha", "uniq_project_version_n"],
+        "aurem_deploys": ["uniq_deploy_id"],
     }
     present: dict[str, bool] = {}
     dup_counts: dict[str, int] = {}

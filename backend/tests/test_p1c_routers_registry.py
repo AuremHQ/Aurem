@@ -11,6 +11,9 @@ Proves the pure move preserved the route table exactly:
     same prefixes — including ask_router twice — and the Iter 309
     SSE-probe try/except path (probe module absent) degrades gracefully.
 
+Update 2026-12-06: Aurem Deploy added two more mounts (122 total); the original 120 are unchanged and
+in the same order.
+
 Run from backend/: python -m pytest tests/test_p1c_routers_registry.py
 """
 import ast
@@ -95,6 +98,11 @@ GOLDEN_MOUNTS = [
     ('shipwall_router', '/api/aurem-dev'),
     ('wrapped_router', '/api/aurem-dev'),
     ('hosted_deploy_router', '/api/aurem-dev'),
+    # 2026-12-06 — Aurem Deploy (routers/aurem_deploy.py) is mounted twice, like ask_router:
+    # /api/aurem-dev (the SPA's base) and /api (the public /api/projects/{id}/deploy contract).
+    # The golden list grew by these two entries; the original 120 are unchanged and in order.
+    ('aurem_deploy_router', '/api/aurem-dev'),
+    ('aurem_deploy_router', '/api'),
     ('codebase_router', '/api/aurem-dev'),
     ('scaffold_router', '/api/aurem-dev'),
     ('visual_bugfix_router', '/api/aurem-dev'),
@@ -180,7 +188,7 @@ def _imports_of(path):
 
 def test_registry_mounts_match_golden():
     mounts = _mounts_of(REGISTRY)
-    assert len(mounts) == 120, f"expected 120 mounts, got {len(mounts)}"
+    assert len(mounts) == 122, f"expected 122 mounts (120 + 2 Aurem Deploy), got {len(mounts)}"
     got = [(name, kw.get("prefix")) for name, kw in mounts]
     assert got == GOLDEN_MOUNTS
     # only kwarg ever passed is prefix
@@ -210,8 +218,9 @@ def test_every_imported_router_is_mounted_and_vice_versa():
     mounted = {name for name, _ in GOLDEN_MOUNTS}
     assert bound == mounted, (
         f"imported-not-mounted={bound - mounted} mounted-not-imported={mounted - bound}")
-    assert len(mounted) == 119  # ask_router is mounted twice
+    assert len(mounted) == 120  # ask_router and aurem_deploy_router are each mounted twice
     assert [n for n, _ in GOLDEN_MOUNTS].count("ask_router") == 2
+    assert [n for n, _ in GOLDEN_MOUNTS].count("aurem_deploy_router") == 2
 
 
 def _install_router_stubs(include_probe):
@@ -291,7 +300,7 @@ def test_register_routers_mounts_identical_routes_runtime(include_probe):
                              if n == "_iter309_probe_router")
             expected = expected[:probe_idx] + expected[probe_idx + 1:]
         assert paths == expected
-        assert len(paths) == (120 if include_probe else 119)
+        assert len(paths) == (122 if include_probe else 121)
         # ask_router mounted twice, at its two golden positions — bare
         # (NLWeb /ask) and under /api (nginx only proxies /api/*)
         ask_positions = [i for i, (n, _) in enumerate(GOLDEN_MOUNTS)
