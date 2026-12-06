@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="theme-color" content="#0A0A0A" />
-    <meta name="color-scheme" content="dark" />
 
-    <!-- 2026-09 mobile PageSpeed round 2 — shared helper so both Meta
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" name="viewport"/>
+<meta content="yes" name="apple-mobile-web-app-capable"/>
+<meta content="black-translucent" name="apple-mobile-web-app-status-bar-style"/>
+<meta content="#0A0A0A" name="theme-color"/>
+<meta content="dark" name="color-scheme"/>
+<!-- 2026-09 mobile PageSpeed round 2 — shared helper so both Meta
          Pixel and Google Ads gtag (the two biggest JS payloads on the
          page, ~650 KiB combined) fire on the FIRST real user signal
          (scroll/tap/keypress) instead of a fixed short timer, with an
@@ -35,7 +35,7 @@
          real visitor who scrolls/taps still fires it instantly), only
          the "nobody interacted" path now genuinely waits the full
          idleTimeoutMs instead of firing on the next idle tick. -->
-    <script>
+<script>
     window.__auremDeferThirdParty = function(fn, idleTimeoutMs) {
       var fired = false;
       var events = ['scroll', 'pointerdown', 'touchstart', 'keydown', 'mousemove'];
@@ -51,8 +51,7 @@
       setTimeout(run, idleTimeoutMs);
     };
     </script>
-
-    <!-- Meta Pixel Code — Iter 388-ag (2026-02-14) · consent gate
+<!-- Meta Pixel Code — Iter 388-ag (2026-02-14) · consent gate
          REMOVED per founder decision. The pixel now fires for EVERY
          visitor regardless of consent state or jurisdiction.
 
@@ -71,7 +70,7 @@
          below in `if (canLoad) { … }` where `canLoad` reads
          `aurem_consent.cats.marketing` from localStorage and
          checks `navigator.globalPrivacyControl`. -->
-    <script>
+<script>
     // Iter 391 · Deferred Meta Pixel bootstrap.
     // -----------------------------------------
     // We used to run the fbevents.js loader + fbq('init') + PageView
@@ -100,14 +99,13 @@
       window.__auremDeferThirdParty(boot, 4500);
     }(window, document,'script','https://connect.facebook.net/en_US/fbevents.js');
     </script>
-    <!-- Note: <noscript> fallback for the pixel lives at the very top of
+<!-- Note: <noscript> fallback for the pixel lives at the very top of
          <body> (HTML5 spec disallows <img> inside <head><noscript>). -->
-    <!-- End Meta Pixel Code -->
-
-    <!-- =============================================================== -->
-    <!-- OpenAI (ChatGPT) Ads Measurement Pixel — 2026-09                -->
-    <!-- =============================================================== -->
-    <!--
+<!-- End Meta Pixel Code -->
+<!-- =============================================================== -->
+<!-- OpenAI (ChatGPT) Ads Measurement Pixel — 2026-09                -->
+<!-- =============================================================== -->
+<!--
       Loads OpenAI's Ads conversion-measurement SDK for Pixel ID
       NgbBMUb16VNBMyxu1kJ7Rn. Deferred with the same
       __auremDeferThirdParty helper used for Google Ads gtag + Meta
@@ -124,7 +122,7 @@
       real visitors). Append ?oaiq_debug=1 to any URL while verifying
       the integration to see oaiq's console diagnostics.
     -->
-    <script>
+<script>
     (function (w, d, s, u) {
       if (w.oaiq) return;
       var q = function () { q.q.push(arguments); };
@@ -145,149 +143,117 @@
       window.__auremDeferThirdParty(boot, 4500);
     })(window, document, "script", "https://bzrcdn.openai.com/sdk/oaiq.min.js");
     </script>
-    <!-- End OpenAI Ads Pixel -->
-
-    <!-- =============================================================== -->
-    <!-- PRIMARY SEO  (Iter 212m-68 — SEO + GEO + AEO overhaul)          -->
-    <!-- =============================================================== -->
-    <title>ORA by Aurem — The AI Engineer That Actually Commits | $9/mo</title>
-    <meta name="title" content="ORA by Aurem — The AI Engineer That Actually Commits | $9/mo" />
-    <meta
-      name="description"
-      content="ORA by Aurem is the AI engineer that actually commits — real fixes to your GitHub repo, security-first. Token pricing from $9/month: Starter 900 tokens, Pro 1,900, Team 4,900. Free tier: 10 tasks/month, no card required."
-    />
-    <meta
-      name="keywords"
-      content="AI coding assistant, AI software engineer, autonomous AI engineer, GitHub AI, automated code commits, Vanguard security scan, ORA AI, Aurem, AI developer tool, code review AI, alternative to Cursor, alternative to GitHub Copilot, alternative to Devin, alternative to Lovable, AI engineer $9, ai pair programmer, autonomous coding agent, devin alternative, replit agent alternative, claude sonnet code review, deepseek coding, openrouter ai, model agnostic ai engineer, mcp 2.4, ai pull request, direct github commit, project brain memory, two-round security scan, ai remediation report"
-    />
-    <meta name="author" content="Aurem" />
-    <meta name="application-name" content="ORA by Aurem" />
-    <meta name="generator" content="ORA by Aurem" />
-    <meta name="language" content="English" />
-    <meta name="revisit-after" content="7 days" />
-    <meta name="rating" content="general" />
-    <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <link rel="canonical" href="https://auremcto.com/" />
-    <link rel="alternate" hreflang="en" href="https://auremcto.com/" />
-    <link rel="alternate" hreflang="x-default" href="https://auremcto.com/" />
-    <link rel="describedby" href="/llms.txt" />
-    <link rel="describedby" type="application/json" href="/openapi.json" />
-    <link rel="alternate" type="text/markdown" href="/index.md" />
-
-    <!-- Crawler directives — explicit allow-listing for AI search engines -->
-    <meta
-      name="robots"
-      content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
-    />
-    <meta name="googlebot" content="index, follow, max-snippet:-1, max-image-preview:large" />
-    <meta name="bingbot" content="index, follow" />
-
-    <!-- AEO/GEO: explicit signals for LLM crawlers -->
-    <meta name="GPTBot" content="index, follow" />
-    <meta name="ChatGPT-User" content="index, follow" />
-    <meta name="OAI-SearchBot" content="index, follow" />
-    <meta name="PerplexityBot" content="index, follow" />
-    <meta name="ClaudeBot" content="index, follow" />
-    <meta name="anthropic-ai" content="index, follow" />
-    <meta name="Google-Extended" content="index, follow" />
-    <meta name="Applebot-Extended" content="index, follow" />
-    <meta name="Bytespider" content="index, follow" />
-    <meta name="CCBot" content="index, follow" />
-
-    <!-- GEO: AI-crawler content declarations + Google-Scholar style
+<!-- End OpenAI Ads Pixel -->
+<!-- =============================================================== -->
+<!-- PRIMARY SEO  (Iter 212m-68 — SEO + GEO + AEO overhaul)          -->
+<!-- =============================================================== -->
+<title>ORA by Aurem — The AI Engineer That Actually Commits | $9/mo</title>
+<meta content="ORA by Aurem — The AI Engineer That Actually Commits | $9/mo" name="title"/>
+<meta content="ORA by Aurem is the AI engineer that actually commits — real fixes to your GitHub repo, security-first. Token pricing from $9/month: Starter 900 tokens, Pro 1,900, Team 4,900. Free tier: 10 tasks/month, no card required." name="description"/>
+<meta content="AI coding assistant, AI software engineer, autonomous AI engineer, GitHub AI, automated code commits, Vanguard security scan, ORA AI, Aurem, AI developer tool, code review AI, alternative to Cursor, alternative to GitHub Copilot, alternative to Devin, alternative to Lovable, AI engineer $9, ai pair programmer, autonomous coding agent, devin alternative, replit agent alternative, claude sonnet code review, deepseek coding, openrouter ai, model agnostic ai engineer, mcp 2.4, ai pull request, direct github commit, project brain memory, two-round security scan, ai remediation report" name="keywords"/>
+<meta content="Aurem" name="author"/>
+<meta content="ORA by Aurem" name="application-name"/>
+<meta content="ORA by Aurem" name="generator"/>
+<meta content="English" name="language"/>
+<meta content="7 days" name="revisit-after"/>
+<meta content="general" name="rating"/>
+<meta content="strict-origin-when-cross-origin" name="referrer"/>
+<link href="https://auremcto.com/" rel="canonical"/>
+<link href="https://auremcto.com/" hreflang="en" rel="alternate"/>
+<link href="https://auremcto.com/" hreflang="x-default" rel="alternate"/>
+<link href="/llms.txt" rel="describedby"/>
+<link href="/openapi.json" rel="describedby" type="application/json"/>
+<link href="/index.md" rel="alternate" type="text/markdown"/>
+<!-- Crawler directives — explicit allow-listing for AI search engines -->
+<meta content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1" name="robots"/>
+<meta content="index, follow, max-snippet:-1, max-image-preview:large" name="googlebot"/>
+<meta content="index, follow" name="bingbot"/>
+<!-- AEO/GEO: explicit signals for LLM crawlers -->
+<meta content="index, follow" name="GPTBot"/>
+<meta content="index, follow" name="ChatGPT-User"/>
+<meta content="index, follow" name="OAI-SearchBot"/>
+<meta content="index, follow" name="PerplexityBot"/>
+<meta content="index, follow" name="ClaudeBot"/>
+<meta content="index, follow" name="anthropic-ai"/>
+<meta content="index, follow" name="Google-Extended"/>
+<meta content="index, follow" name="Applebot-Extended"/>
+<meta content="index, follow" name="Bytespider"/>
+<meta content="index, follow" name="CCBot"/>
+<!-- GEO: AI-crawler content declarations + Google-Scholar style
          citation hints. LLM crawlers (Perplexity, Gemini, Claude Web,
          ChatGPT Search) prioritise pages that self-identify the kind
          of claims they're making. -->
-    <meta name="ai-content-declarations" content="human-verified, product-information, comparison-data, pricing-data" />
-    <meta name="citation_title" content="ORA by Aurem — AI Software Engineer" />
-    <meta name="citation_author" content="Aurem" />
-    <meta name="citation_publisher" content="Aurem" />
-    <meta name="citation_public_url" content="https://auremcto.com" />
-    <meta name="citation_year" content="2026" />
-
-    <!-- =============================================================== -->
-    <!-- OPEN GRAPH (Facebook, LinkedIn, WhatsApp, Slack, Discord, …)    -->
-    <!-- =============================================================== -->
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Aurem" />
-    <meta property="og:url" content="https://auremcto.com/" />
-    <meta property="og:title" content="ORA by Aurem — The AI Engineer That Actually Commits Code to GitHub" />
-    <meta
-      property="og:description"
-      content="ORA by Aurem — the AI engineer that actually commits code to GitHub. Security-first, token pricing from $9/month. Free tier: 10 tasks/month."
-    />
-    <meta property="og:image" content="https://auremcto.com/og-image.png" />
-    <meta property="og:image:secure_url" content="https://auremcto.com/og-image.png" />
-    <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="ORA by Aurem — AI Engineer that commits to GitHub" />
-    <meta property="og:locale" content="en_US" />
-
-    <!-- =============================================================== -->
-    <!-- TWITTER / X                                                     -->
-    <!-- =============================================================== -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:site" content="@aurem_live" />
-    <meta name="twitter:creator" content="@aurem_live" />
-    <meta name="twitter:title" content="ORA by Aurem — AI Engineer That Commits Code. $9/mo." />
-    <meta
-      name="twitter:description"
-      content="ORA by Aurem — the AI engineer that actually commits code to GitHub. Security-first, token pricing from $9/month. Free tier: 10 tasks/month."
-    />
-    <meta name="twitter:image" content="https://auremcto.com/og-image.png" />
-    <meta name="twitter:image:alt" content="ORA by Aurem" />
-
-    <!-- =============================================================== -->
-    <!-- ICONS & PWA                                                     -->
-    <!-- =============================================================== -->
-    <!-- Iter 183 — ORA favicon (multi-size, ICO-first for crawlers) -->
-    <!-- Google's crawler picks favicon.ico if present; explicit PNG
+<meta content="human-verified, product-information, comparison-data, pricing-data" name="ai-content-declarations"/>
+<meta content="ORA by Aurem — AI Software Engineer" name="citation_title"/>
+<meta content="Aurem" name="citation_author"/>
+<meta content="Aurem" name="citation_publisher"/>
+<meta content="https://auremcto.com" name="citation_public_url"/>
+<meta content="2026" name="citation_year"/>
+<!-- =============================================================== -->
+<!-- OPEN GRAPH (Facebook, LinkedIn, WhatsApp, Slack, Discord, …)    -->
+<!-- =============================================================== -->
+<meta content="website" property="og:type"/>
+<meta content="Aurem" property="og:site_name"/>
+<meta content="https://auremcto.com/" property="og:url"/>
+<meta content="ORA by Aurem — The AI Engineer That Actually Commits Code to GitHub" property="og:title"/>
+<meta content="ORA by Aurem — the AI engineer that actually commits code to GitHub. Security-first, token pricing from $9/month. Free tier: 10 tasks/month." property="og:description"/>
+<meta content="https://auremcto.com/og-image.png" property="og:image"/>
+<meta content="https://auremcto.com/og-image.png" property="og:image:secure_url"/>
+<meta content="image/png" property="og:image:type"/>
+<meta content="1200" property="og:image:width"/>
+<meta content="630" property="og:image:height"/>
+<meta content="ORA by Aurem — AI Engineer that commits to GitHub" property="og:image:alt"/>
+<meta content="en_US" property="og:locale"/>
+<!-- =============================================================== -->
+<!-- TWITTER / X                                                     -->
+<!-- =============================================================== -->
+<meta content="summary_large_image" name="twitter:card"/>
+<meta content="@aurem_live" name="twitter:site"/>
+<meta content="@aurem_live" name="twitter:creator"/>
+<meta content="ORA by Aurem — AI Engineer That Commits Code. $9/mo." name="twitter:title"/>
+<meta content="ORA by Aurem — the AI engineer that actually commits code to GitHub. Security-first, token pricing from $9/month. Free tier: 10 tasks/month." name="twitter:description"/>
+<meta content="https://auremcto.com/og-image.png" name="twitter:image"/>
+<meta content="ORA by Aurem" name="twitter:image:alt"/>
+<!-- =============================================================== -->
+<!-- ICONS & PWA                                                     -->
+<!-- =============================================================== -->
+<!-- Iter 183 — ORA favicon (multi-size, ICO-first for crawlers) -->
+<!-- Google's crawler picks favicon.ico if present; explicit PNG
          sizes help modern browsers and dark-mode hints. The giant
          /ora-icon.png is intentionally NOT the primary <link rel=icon>
          anymore — it confused crawlers into downsampling 1024×1024 →
          16×16 and produced a muddy result on Google search. -->
-    <link rel="icon" href="/favicon.ico?v=iter183" sizes="any" />
-    <link rel="icon" type="image/png" sizes="16x16"  href="/favicon-16.png?v=iter183" />
-    <link rel="icon" type="image/png" sizes="32x32"  href="/favicon-32.png?v=iter183" />
-    <link rel="icon" type="image/png" sizes="48x48"  href="/favicon-48.png?v=iter183" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=iter183" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png?v=iter183" />
-    <link rel="icon" type="image/svg+xml" href="/ora-logo.svg?v=iter183" />
-    <link rel="apple-touch-icon" sizes="192x192" href="/favicon-192.png?v=iter183" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=molten" />
-    <link rel="manifest" href="/site.webmanifest" />
-
-    <!-- =============================================================== -->
-    <!-- PERFORMANCE — preload the landing background image              -->
-    <!-- =============================================================== -->
-    <!-- Iter 152 — preconnect hints. Saves ~320ms on the public-stats
+<link href="/favicon.ico?v=iter183" rel="icon" sizes="any"/>
+<link href="/favicon-16.png?v=iter183" rel="icon" sizes="16x16" type="image/png"/>
+<link href="/favicon-32.png?v=iter183" rel="icon" sizes="32x32" type="image/png"/>
+<link href="/favicon-48.png?v=iter183" rel="icon" sizes="48x48" type="image/png"/>
+<link href="/favicon-192.png?v=iter183" rel="icon" sizes="192x192" type="image/png"/>
+<link href="/favicon-512.png?v=iter183" rel="icon" sizes="512x512" type="image/png"/>
+<link href="/ora-logo.svg?v=iter183" rel="icon" type="image/svg+xml"/>
+<link href="/favicon-192.png?v=iter183" rel="apple-touch-icon" sizes="192x192"/>
+<link href="/apple-touch-icon.png?v=molten" rel="apple-touch-icon" sizes="180x180"/>
+<link href="/site.webmanifest" rel="manifest"/>
+<!-- =============================================================== -->
+<!-- PERFORMANCE — preload the landing background image              -->
+<!-- =============================================================== -->
+<!-- Iter 152 — preconnect hints. Saves ~320ms on the public-stats
          call (LCP path) per PageSpeed report, plus parallel TLS handshake
          for Google Fonts CDN. dns-prefetch is a fallback for older UAs. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preconnect" href="https://launch-pad-237.emergent.host" crossorigin />
-    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
-    <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
-    <link rel="dns-prefetch" href="https://launch-pad-237.emergent.host" />
-
-    <link rel="preload" as="image" href="/aurem-bg.webp" media="(min-width: 769px)" fetchpriority="high" />
-    <link rel="preload" as="image" href="/aurem-bg-mobile.webp" media="(max-width: 768px)" fetchpriority="high" />
-
-    <!-- Iter 391 · preload critical Jost woff2 so the hero text
+<link crossorigin="" href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link crossorigin="" href="https://launch-pad-237.emergent.host" rel="preconnect"/>
+<link href="https://fonts.googleapis.com" rel="dns-prefetch"/>
+<link href="https://fonts.gstatic.com" rel="dns-prefetch"/>
+<link href="https://launch-pad-237.emergent.host" rel="dns-prefetch"/>
+<link as="image" fetchpriority="high" href="/aurem-bg.webp" media="(min-width: 769px)" rel="preload"/>
+<link as="image" fetchpriority="high" href="/aurem-bg-mobile.webp" media="(max-width: 768px)" rel="preload"/>
+<!-- Iter 391 · preload critical Jost woff2 so the hero text
          doesn't wait 1.1 s for Google Fonts CSS → discover → fetch
          chain (per PageSpeed Mobile audit). Jost 400 is the primary
          body-text weight; other weights land via the normal
          font-display:swap flow with FOFT-style progressive swap. -->
-    <link
-      rel="preload"
-      as="font"
-      type="font/woff2"
-      href="https://fonts.gstatic.com/s/jost/v20/92zatBhPNqw73oTd4jQmfxI.woff2"
-      crossorigin="anonymous"
-    />
-
-    <!-- 2026-09-09 — the rest of the font family (Cinzel, JetBrains
+<link as="font" crossorigin="anonymous" href="https://fonts.gstatic.com/s/jost/v20/92zatBhPNqw73oTd4jQmfxI.woff2" rel="preload" type="font/woff2"/>
+<!-- 2026-09-09 — the rest of the font family (Cinzel, JetBrains
          Mono, and Jost's other weights) used to load via an `@import`
          inside index.css, which is ALWAYS render-blocking and sat
          serialized behind the main CSS bundle on the critical path
@@ -295,29 +261,20 @@
          Standard async-CSS pattern: preload as a stylesheet (fetches
          in parallel, non-blocking), then flip `rel` to `stylesheet`
          on load. `<noscript>` covers non-JS clients. -->
-    <link
-      rel="preload"
-      as="style"
-      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=JetBrains+Mono:wght@400;500&family=Jost:wght@300;400;500;600&display=swap"
-      onload="this.onload=null;this.rel='stylesheet'"
-    />
-    <noscript>
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=JetBrains+Mono:wght@400;500&family=Jost:wght@300;400;500;600&display=swap"
-      />
-    </noscript>
-
-    <!-- =============================================================== -->
-    <!-- STRUCTURED DATA (Schema.org JSON-LD)                            -->
-    <!--   Iter 212m-68 — SEO + GEO + AEO overhaul.                      -->
-    <!--   Four blocks split for crawler-friendliness:                    -->
-    <!--   • Organization     — brand entity for Knowledge Graph         -->
-    <!--   • WebSite          — sitelinks searchbox eligibility           -->
-    <!--   • SoftwareApplication — product surface w/ comparison features -->
-    <!--   • FAQPage          — verbatim answers for AI Overviews         -->
-    <!-- =============================================================== -->
-    <script type="application/ld+json">
+<link as="style" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Jost:wght@300;400;500;600&amp;display=swap" onload="this.onload=null;this.rel='stylesheet'" rel="preload"/>
+<noscript>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;family=Jost:wght@300;400;500;600&amp;display=swap" rel="stylesheet"/>
+</noscript>
+<!-- =============================================================== -->
+<!-- STRUCTURED DATA (Schema.org JSON-LD)                            -->
+<!--   Iter 212m-68 — SEO + GEO + AEO overhaul.                      -->
+<!--   Four blocks split for crawler-friendliness:                    -->
+<!--   • Organization     — brand entity for Knowledge Graph         -->
+<!--   • WebSite          — sitelinks searchbox eligibility           -->
+<!--   • SoftwareApplication — product surface w/ comparison features -->
+<!--   • FAQPage          — verbatim answers for AI Overviews         -->
+<!-- =============================================================== -->
+<script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "Organization",
@@ -361,7 +318,7 @@
       }
     }
     </script>
-    <script type="application/ld+json">
+<script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "WebPage",
@@ -374,7 +331,7 @@
       "breadcrumb": { "@id": "https://auremcto.com/#breadcrumb" }
     }
     </script>
-    <script type="application/ld+json">
+<script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "BreadcrumbList",
@@ -389,8 +346,7 @@
       ]
     }
     </script>
-
-    <script type="application/ld+json">
+<script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "WebSite",
@@ -410,8 +366,7 @@
       }
     }
     </script>
-
-    <script type="application/ld+json">
+<script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
@@ -479,8 +434,7 @@
       "brand":     { "@type": "Brand", "name": "AUREM" }
     }
     </script>
-
-    <script type="application/ld+json">
+<script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@type": "FAQPage",
@@ -678,22 +632,20 @@
   ]
 }
 </script>
-  </head>
-  <body class="bg-cto-bg">
-    <!-- Meta Pixel <noscript> fallback (moved here to satisfy the
+</head>
+<body class="bg-cto-bg">
+<!-- Meta Pixel <noscript> fallback (moved here to satisfy the
          HTML5 spec — <noscript> inside <head> may only contain
          <link>/<style>/<meta>; <img> must live in <body>). The
          <script> half of the pixel still loads from <head>. -->
-    <noscript><img height="1" width="1" style="display:none"
-    src="https://www.facebook.com/tr?id=1571887197933821&ev=PageView&noscript=1"
-    /></noscript>
-    <!-- Server-rendered fallback so non-JS crawlers (older Bingbot, some AI
+<noscript><img alt="facebook page analytics tracking pixel" height="1" src="https://www.facebook.com/tr?id=1571887197933821&amp;ev=PageView&amp;noscript=1" style="display:none" width="1"/></noscript>
+<!-- Server-rendered fallback so non-JS crawlers (older Bingbot, some AI
          crawlers, and the Lighthouse SEO audit) still see the brand entity
          and a meaningful first paragraph. Hidden when React mounts. -->
-    <noscript>
-      <main style="max-width:720px;margin:60px auto;padding:24px;color:#eee;font-family:sans-serif">
-        <h1>ORA by Aurem — The AI Engineer That Actually Commits</h1>
-        <p>
+<noscript>
+<main style="max-width:720px;margin:60px auto;padding:24px;color:#eee;font-family:sans-serif">
+<h1>ORA by Aurem — The AI Engineer That Actually Commits</h1>
+<p>
           ORA is an autonomous AI software engineer built by Aurem.
           Connect a GitHub repository, describe a task in plain English,
           and ORA plans, writes, tests and ships the change — committing
@@ -703,8 +655,8 @@
           new two-round deep scan with AI remediation report (Iter
           212m-66). No IDE required. Token pricing from $9/month: Starter 900 tokens, Pro 1,900, Team 4,900.
         </p>
-        <p>
-          <strong>How ORA compares:</strong> 55% cheaper than GitHub
+<p>
+<strong>How ORA compares:</strong> 55% cheaper than GitHub
           Copilot ($10/mo) and Cursor ($20/mo), 98% cheaper than Devin
           ($500/mo). Unlike Lovable / Bolt (CVE-2025-48757, April 2026),
           ORA cannot ship insecure code — Vanguard blocks every
@@ -712,13 +664,13 @@
           chain means it never goes down even when individual AI
           providers have outages.
         </p>
-        <p>
+<p>
           10 free tasks on signup. No credit card required. 498 of 500
           founder spots remaining at $9/month (900 tokens).
           <a href="https://auremcto.com/signup" style="color:#ffa53c">Get started →</a>
-        </p>
-      <h2>How a task ships</h2>
-      <p>
+</p>
+<h2>How a task ships</h2>
+<p>
         ORA runs a five-phase Loop for every task: plan, approve, build,
         scan, and commit. You describe the task, ORA shows the plan, and
         only after your approval does it write the code. Every change
@@ -726,8 +678,8 @@
         The harness streams each phase live, so you can watch the work
         as it happens.
       </p>
-      <h2>For developers and agents</h2>
-      <p>
+<h2>For developers and agents</h2>
+<p>
         ORA is programmable. The REST API is documented at
         <a href="https://auremcto.com/openapi.json">openapi.json</a>,
         the MCP server speaks Streamable HTTP JSON-RPC 2.0 at
@@ -735,35 +687,35 @@
         and the machine-readable site guide is
         <a href="https://auremcto.com/llms.txt">llms.txt</a>.
       </p>
-      <h2>Key pages</h2>
-      <p>
-        <a href="https://auremcto.com/pricing">Pricing</a> |
+<h2>Key pages</h2>
+<p>
+<a href="https://auremcto.com/pricing">Pricing</a> |
         <a href="https://auremcto.com/developers">Developers</a> |
         <a href="https://auremcto.com/harness">Harness</a> |
         <a href="https://auremcto.com/compare">Compare</a> |
         <a href="https://auremcto.com/glossary">Glossary</a> |
         <a href="https://auremcto.com/about">About</a> |
         <a href="https://auremcto.com/contact">Contact</a>
-      </p>
-      </main>
-    </noscript>
-    <div id="root"></div>
+</p>
+</main>
+</noscript>
+<div id="root"></div>
 <!-- 2026-11-23 - bounded boot-error panel (app-mount fix). Hidden
 until the mount watchdog below decides the app is not going to
 load. Plain HTML so it is available even when the JS bundle
 fails to execute at all. -->
-<div id="aurem-boot-error" hidden style="min-height:100vh;background:#0b0d10;color:#e8eaed;font-family:system-ui,sans-serif;padding:48px 24px;box-sizing:border-box;text-align:center">
-  <div style="max-width:520px;margin:0 auto">
-    <div style="font-size:28px;font-weight:700;margin:0 0 12px">ORA did not finish loading</div>
-    <p style="line-height:1.5;margin:0 0 8px">The workspace could not be opened. Nothing was started and no changes were made, so it is safe to try again.</p>
-    <p style="line-height:1.5;margin:0 0 20px">If it keeps happening, share this request ID with support:</p>
-    <p style="margin:0 0 24px"><code id="aurem-boot-request-id" style="background:#1a1d22;border:1px solid #333;padding:6px 10px;border-radius:6px;font-size:14px">-</code></p>
-    <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
-      <button id="aurem-boot-retry" type="button" style="background:#4f7cff;border:0;color:#fff;padding:10px 18px;border-radius:8px;font-size:15px;cursor:pointer">Retry</button>
-      <button id="aurem-boot-signout" type="button" style="background:transparent;border:1px solid #555;color:#e8eaed;padding:10px 18px;border-radius:8px;font-size:15px;cursor:pointer">Sign out</button>
-      <a id="aurem-boot-support" href="/support" style="border:1px solid #555;color:#e8eaed;padding:10px 18px;border-radius:8px;font-size:15px;text-decoration:none">Get support</a>
-    </div>
-  </div>
+<div hidden="" id="aurem-boot-error" style="min-height:100vh;background:#0b0d10;color:#e8eaed;font-family:system-ui,sans-serif;padding:48px 24px;box-sizing:border-box;text-align:center">
+<div style="max-width:520px;margin:0 auto">
+<div style="font-size:28px;font-weight:700;margin:0 0 12px">ORA did not finish loading</div>
+<p style="line-height:1.5;margin:0 0 8px">The workspace could not be opened. Nothing was started and no changes were made, so it is safe to try again.</p>
+<p style="line-height:1.5;margin:0 0 20px">If it keeps happening, share this request ID with support:</p>
+<p style="margin:0 0 24px"><code id="aurem-boot-request-id" style="background:#1a1d22;border:1px solid #333;padding:6px 10px;border-radius:6px;font-size:14px">-</code></p>
+<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
+<button id="aurem-boot-retry" style="background:#4f7cff;border:0;color:#fff;padding:10px 18px;border-radius:8px;font-size:15px;cursor:pointer" type="button">Retry</button>
+<button id="aurem-boot-signout" style="background:transparent;border:1px solid #555;color:#e8eaed;padding:10px 18px;border-radius:8px;font-size:15px;cursor:pointer" type="button">Sign out</button>
+<a href="/support" id="aurem-boot-support" style="border:1px solid #555;color:#e8eaed;padding:10px 18px;border-radius:8px;font-size:15px;text-decoration:none">Get support</a>
+</div>
+</div>
 </div>
 <!-- 2026-11-23 - bounded mount watchdog (app-mount fix). Extends the
 2026-10-06 stale-bundle watchdog: it still does ONE forced reload
@@ -826,17 +778,16 @@ or commit can be duplicated by a timeout or a retry. -->
   }, 8000);
 })();
 </script>
-    <!-- Iter 42 — F12 error capture. Hooks console.error / fetch / XHR so
+<!-- Iter 42 — F12 error capture. Hooks console.error / fetch / XHR so
          the chat panel can attach captured errors as `f12_payload` to the
          next chat request. Pure client-side; no auto-upload. -->
-    <!-- Iter 152 — `defer` so this no longer blocks first paint
+<!-- Iter 152 — `defer` so this no longer blocks first paint
          (saved ~470ms render-blocking time per PageSpeed report). -->
-    <script src="/F12ErrorCapture.js" defer></script>
-
-    <!-- =============================================================== -->
-    <!-- Iter 156 — Google Ads conversion tracking (gtag.js)             -->
-    <!-- =============================================================== -->
-    <!--
+<script defer="" src="/F12ErrorCapture.js"></script>
+<!-- =============================================================== -->
+<!-- Iter 156 — Google Ads conversion tracking (gtag.js)             -->
+<!-- =============================================================== -->
+<!--
       Loads Google Ads' global site tag for account AW-18239920865.
       `async` keeps it off the critical path; the inline init queues
       events that fire whenever the library finishes loading. Actual
@@ -844,7 +795,7 @@ or commit can be duplicated by a timeout or a retry. -->
       (trackSignup / trackPurchase) — keep all label literals there
       so this block stays tiny and cache-friendly.
     -->
-    <!--
+<!--
       Iter 391 · Deferred Google Ads gtag bootstrap. The gtag.js file
       is 152 KiB and its parse alone costs ~103 ms of main-thread
       time on the emulated Moto G Power. 2026-09: uses the shared
@@ -856,7 +807,7 @@ or commit can be duplicated by a timeout or a retry. -->
       set on the stub so the queued events inherit the DENY defaults
       exactly as before.
     -->
-    <script>
+<script>
       window.dataLayer = window.dataLayer || [];
       function gtag(){ dataLayer.push(arguments); }
       window.gtag = gtag;
@@ -882,7 +833,6 @@ or commit can be duplicated by a timeout or a retry. -->
         window.__auremDeferThirdParty(loadGtag, 4500);
       })();
     </script>
-
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<script src="/src/main.jsx" type="module"></script>
+</body>
 </html>
