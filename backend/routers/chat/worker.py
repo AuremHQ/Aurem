@@ -1270,6 +1270,7 @@ async def _run_orchestrator(state: StreamState, req_mode_stream: str, max_iters_
         step_hook=_step_hook,
         task_type=body.task_type or _infer_task_type(body.prompt),
         is_founder=state.is_founder,
+        intent_tier=tier,  # Iter 422 — keep confirmed-offer upgrade
         bin_ctx=bin_ctx,
         task_state_scope_files=((state.task_state or {}).get("scope") or {}).get("files"),
         # P0 audit fix (2026-11-25, D2) — client timezone for the

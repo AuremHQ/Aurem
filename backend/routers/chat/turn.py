@@ -885,6 +885,7 @@ async def chat_send(
                     mode=req_mode,
                     task_type=body.task_type or _infer_task_type(body.prompt),
                     is_founder=_is_fnd,
+                    intent_tier=_pre.tier,  # Iter 422 — keep confirmed-offer upgrade
                     bin_ctx=bin_ctx,
                     task_state_scope_files=((_pre.task_state or {}).get("scope") or {}).get("files"),
                     # P0 audit fix (2026-11-25, D2) — client timezone
