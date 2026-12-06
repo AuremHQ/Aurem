@@ -1,0 +1,272 @@
+/**
+ * AuremDeployPanel — Deploy button + status + live URL for Aurem Deploy.
+ *
+ * The api module is mocked at the network edge; the component, its polling and
+ * its URL/text safety rules are real. Timers are faked so polling is exact.
+ */
+import React from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
+
+vi.mock("../../lib/api", () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+
+import { api } from "../../lib/api";
+import AuremDeployPanel, {
+  isSafeLiveUrl,
+  POLL_MS,
+  MAX_POLL_MS,
+} from "../AuremDeployPanel";
+
+const project = { project_id: "p_one", name: "My App" };
+const rec = (over = {}) => ({
+  ok: true, deploy_id: "dep_1", project_id: "p_one", status: "queued", steps: [],
+  live_url: null, sha: null, degraded: false, refresh_error: false, ...over,
+});
+const httpErr = (status, detail) => Object.assign(new Error("x"), { response: { status, data: { detail } } });
+
+// Let promises settle, then run any timers due within `ms`.
+async function tick(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  api.get.mockReset();
+  api.post.mockReset();
+  api.get.mockImplementation((url) =>
+    url.endsWith("/deploys") ? Promise.resolve({ data: { ok: true, deploys: [] } }) : Promise.reject(new Error("unexpected " + url)));
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+async function mount() {
+  render(<AuremDeployPanel project={project} />);
+  await tick(0);
+}
+
+describe("isSafeLiveUrl", () => {
+  it.each([
+    "https://app.auremcto.com/x", "https://auremcto.com", "https://a.b.auremcto.com/p?q=1",
+  ])("accepts %s", (u) => expect(isSafeLiveUrl(u)).toBe(true));
+
+  it.each([
+    "http://app.auremcto.com", "https://evilauremcto.com", "https://auremcto.com.evil.io",
+    "https://user@app.auremcto.com", "https://app.auremcto.com:8443", "javascript:alert(1)",
+    "//app.auremcto.com", "https://evil.com\\@app.auremcto.com", "data:text/html,x", "", null, undefined, 5, {},
+    "https://app.auremcto.com/ x", "https://127.0.0.1",
+  ])("rejects %s", (u) => expect(isSafeLiveUrl(u)).toBe(false));
+});
+
+describe("AuremDeployPanel", () => {
+  it("shows an enabled Deploy button and loads history for the project", async () => {
+    await mount();
+    expect(api.get).toHaveBeenCalledWith("/projects/p_one/deploys");
+    expect(screen.getByTestId("aurem-deploy-button")).toBeEnabled();
+    expect(screen.queryByTestId("aurem-deploy-status")).not.toBeInTheDocument();
+  });
+
+  it("explains and disables the button when deploying is not configured (503)", async () => {
+    api.get.mockRejectedValueOnce(httpErr(503, "Deploying is not available right now."));
+    await mount();
+    expect(screen.getByTestId("aurem-deploy-unavailable")).toBeInTheDocument();
+    expect(screen.getByTestId("aurem-deploy-button")).toBeDisabled();
+  });
+
+  it("clicking Deploy POSTs once, shows Queued, then follows building -> live and stops polling", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec({ created: true }) });
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [] } });
+      const n = api.get.mock.calls.filter((c) => c[0].includes("/deploy/dep_1")).length;
+      if (n === 1) return Promise.resolve({ data: rec({ status: "building", steps: [{ name: "clone", status: "ok" }, { name: "build", status: "running" }] }) });
+      return Promise.resolve({ data: rec({ status: "live", live_url: "https://shop.auremcto.com" }) });
+    });
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post.mock.calls[0][0]).toBe("/projects/p_one/deploy");
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/queued/i);
+
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/building/i);
+    expect(screen.getAllByTestId("aurem-deploy-step").map((s) => s.textContent)).toEqual(
+      [expect.stringContaining("clone"), expect.stringContaining("build")]);
+
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/live/i);
+    const link = screen.getByTestId("aurem-deploy-live-url");
+    expect(link).toHaveAttribute("href", "https://shop.auremcto.com");
+    expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(link).toHaveAttribute("target", "_blank");
+
+    const calls = api.get.mock.calls.length;
+    await tick(POLL_MS * 5);
+    expect(api.get.mock.calls.length).toBe(calls); // terminal: no more polling
+  });
+
+  it("does not POST twice on a double click", async () => {
+    await mount();
+    let resolve;
+    api.post.mockImplementationOnce(() => new Promise((r) => { resolve = r; }));
+    const btn = screen.getByTestId("aurem-deploy-button");
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(btn).toBeDisabled();
+    await act(async () => { resolve({ data: rec() }); });
+  });
+
+  it("resumes polling an in-flight deploy on load without starting a new one", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [rec({ status: "building" })] } });
+      return Promise.resolve({ data: rec({ status: "building" }) });
+    });
+    await mount();
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/building/i);
+    await tick(POLL_MS);
+    expect(api.get.mock.calls.some((c) => c[0] === "/projects/p_one/deploy/dep_1")).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("shows the last finished deploy without polling it", async () => {
+    api.get.mockResolvedValueOnce({ data: { deploys: [rec({ status: "live", live_url: "https://x.auremcto.com" })] } });
+    await mount();
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/live/i);
+    const calls = api.get.mock.calls.length;
+    await tick(POLL_MS * 3);
+    expect(api.get.mock.calls.length).toBe(calls);
+  });
+
+  it("a failed deploy shows Failed, no link, and the button is usable again", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec() });
+    api.get.mockImplementation((url) => url.endsWith("/deploys")
+      ? Promise.resolve({ data: { deploys: [] } })
+      : Promise.resolve({ data: rec({ status: "failed", steps: [{ name: "build", status: "failed" }], live_url: "https://x.auremcto.com" }) }));
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/failed/i);
+    expect(screen.queryByTestId("aurem-deploy-live-url")).not.toBeInTheDocument();
+    expect(screen.getByTestId("aurem-deploy-button")).toBeEnabled();
+  });
+
+  it.each([
+    "javascript:alert(document.cookie)", "http://x.auremcto.com", "https://evil.example.com",
+    "https://auremcto.com.evil.io", "https://user:pw@x.auremcto.com",
+  ])("never renders a link for an unsafe live url (%s)", async (evil) => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec({ status: "live", live_url: evil }) });
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/live/i);
+    expect(screen.queryByTestId("aurem-deploy-live-url")).not.toBeInTheDocument();
+    expect(document.querySelector("a[href]")).toBeNull();
+  });
+
+  it("renders deployer-derived strings as text, never as HTML", async () => {
+    await mount();
+    const evil = "<img src=x onerror=\"window.__pwned=1\"><script>window.__pwned=1</script>";
+    api.post.mockResolvedValueOnce({ data: rec({ status: "building", steps: [{ name: evil, status: "<b>ok</b>" }] }) });
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    const step = screen.getByTestId("aurem-deploy-step");
+    expect(step.textContent).toContain(evil);
+    expect(step.querySelector("img, script, b")).toBeNull();
+    expect(window.__pwned).toBeUndefined();
+  });
+
+  it.each([
+    [429, /too many/i], [403, /permission|access/i], [502, /couldn.t|try again/i], [500, /couldn.t|try again/i],
+  ])("a %s on deploy shows a message and keeps the page working", async (status, re) => {
+    await mount();
+    api.post.mockRejectedValueOnce(httpErr(status, "x"));
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-error")).toHaveTextContent(re);
+    expect(screen.getByTestId("aurem-deploy-button")).toBeEnabled();
+  });
+
+  it("an error with no response (network down) is handled", async () => {
+    await mount();
+    api.post.mockRejectedValueOnce(new Error("Network Error"));
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-error")).toBeInTheDocument();
+  });
+
+  it("a polling failure keeps the last state and recovers on the next poll", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec() });
+    let n = 0;
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [] } });
+      n += 1;
+      return n === 1 ? Promise.reject(httpErr(502, "x")) : Promise.resolve({ data: rec({ status: "building" }) });
+    });
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/queued/i);
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/building/i);
+  });
+
+  it("stops polling after the maximum duration and says so", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec() });
+    api.get.mockImplementation((url) => url.endsWith("/deploys")
+      ? Promise.resolve({ data: { deploys: [] } })
+      : Promise.resolve({ data: rec({ status: "building" }) }));
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(MAX_POLL_MS + POLL_MS * 2);
+    expect(screen.getByTestId("aurem-deploy-timeout")).toBeInTheDocument();
+    const calls = api.get.mock.calls.length;
+    await tick(POLL_MS * 10);
+    expect(api.get.mock.calls.length).toBe(calls);
+  });
+
+  it("unmounting stops polling", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec() });
+    api.get.mockImplementation((url) => url.endsWith("/deploys")
+      ? Promise.resolve({ data: { deploys: [] } })
+      : Promise.resolve({ data: rec({ status: "building" }) }));
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(POLL_MS);
+    cleanup();
+    const calls = api.get.mock.calls.length;
+    await tick(POLL_MS * 5);
+    expect(api.get.mock.calls.length).toBe(calls);
+  });
+
+  it("switching project resets the panel and ignores a late answer for the old one", async () => {
+    let resolveOld;
+    api.get.mockImplementationOnce(() => new Promise((r) => { resolveOld = r; }));
+    const { rerender } = render(<AuremDeployPanel project={{ project_id: "p_old" }} />);
+    rerender(<AuremDeployPanel project={{ project_id: "p_new" }} />);
+    await tick(0);
+    await act(async () => { resolveOld({ data: { deploys: [rec({ project_id: "p_old", status: "live", live_url: "https://old.auremcto.com" })] } }); });
+    expect(screen.queryByTestId("aurem-deploy-status")).not.toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith("/projects/p_new/deploys");
+  });
+
+  it("flags a degraded status view instead of hiding it", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec({ status: "building", degraded: true }) });
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-degraded")).toBeInTheDocument();
+  });
+
+  it("an unknown status does not claim success", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec({ status: "unknown" }) });
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-status")).not.toHaveTextContent(/live|failed/i);
+  });
+});
