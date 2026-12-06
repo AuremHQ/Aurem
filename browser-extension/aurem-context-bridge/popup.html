@@ -1,55 +1,52 @@
 <!DOCTYPE html>
+
 <html>
 <head>
-  <meta charset="UTF-8" />
-  <title>AUREM Context Bridge</title>
-  <link rel="stylesheet" href="popup.css" />
-</head>
+<meta charset="utf-8"/>
+<title>AUREM Context Bridge</title>
+<link href="popup.css" rel="stylesheet"/>
+<meta content="website" property="og:type"/></head>
 <body>
-  <div id="app">
-    <header>
-      <img src="icons/icon48.png" alt="" width="24" height="24" />
-      <h1>AUREM Context Bridge</h1>
-    </header>
-
-    <section id="setup-view" class="view hidden">
-      <p class="muted">First time — set your AUREM URL once.</p>
-      <label for="api-base-input">AUREM URL</label>
-      <input id="api-base-input" type="text" placeholder="https://your-aurem-domain.com" data-testid="cb-api-base-input" />
-      <button id="save-api-base-btn" data-testid="cb-save-api-base-btn">Save</button>
-    </section>
-
-    <section id="login-view" class="view hidden">
-      <label for="email-input">Email</label>
-      <input id="email-input" type="email" autocomplete="username" data-testid="cb-email-input" />
-      <label for="password-input">Password</label>
-      <input id="password-input" type="password" autocomplete="current-password" data-testid="cb-password-input" />
-      <button id="login-btn" data-testid="cb-login-btn">Sign in</button>
-      <div id="login-error" class="error hidden" data-testid="cb-login-error"></div>
-    </section>
-
-    <section id="mfa-view" class="view hidden">
-      <p class="muted">Your account has 2FA enabled. Enter the 6-digit code from your authenticator app.</p>
-      <label for="mfa-code-input">2FA code</label>
-      <input id="mfa-code-input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" data-testid="cb-mfa-code-input" />
-      <button id="mfa-verify-btn" data-testid="cb-mfa-verify-btn">Verify</button>
-      <button id="mfa-backup-toggle" class="link-btn" data-testid="cb-mfa-backup-toggle">Use a backup code instead</button>
-      <button id="mfa-cancel-btn" class="link-btn" data-testid="cb-mfa-cancel-btn">Back to sign in</button>
-      <div id="mfa-error" class="error hidden" data-testid="cb-mfa-error"></div>
-    </section>
-
-    <section id="main-view" class="view hidden">
-      <div class="row">
-        <span id="account-email" class="muted"></span>
-        <button id="logout-btn" class="link-btn" data-testid="cb-logout-btn">Sign out</button>
-      </div>
-      <label for="session-id-input">Chat session ID</label>
-      <input id="session-id-input" type="text" placeholder="Paste from AUREM's top bar" data-testid="cb-session-id-input" />
-      <div id="tab-info" class="muted" data-testid="cb-tab-info"></div>
-      <button id="capture-btn" data-testid="cb-capture-btn">Send Context to ORA</button>
-      <div id="status" class="hidden" data-testid="cb-status"></div>
-    </section>
-  </div>
-  <script type="module" src="src/popup.js"></script>
+<div id="app">
+<header>
+<img alt="blue app icon with white outline." height="24" src="icons/icon48.png" width="24"/>
+<h1>AUREM Context Bridge</h1>
+</header>
+<section class="view hidden" id="setup-view">
+<p class="muted">First time — set your AUREM URL once.</p>
+<label for="api-base-input">AUREM URL</label>
+<input data-testid="cb-api-base-input" id="api-base-input" placeholder="https://your-aurem-domain.com" type="text"/>
+<button data-testid="cb-save-api-base-btn" id="save-api-base-btn">Save</button>
+</section>
+<section class="view hidden" id="login-view">
+<label for="email-input">Email</label>
+<input autocomplete="username" data-testid="cb-email-input" id="email-input" type="email"/>
+<label for="password-input">Password</label>
+<input autocomplete="current-password" data-testid="cb-password-input" id="password-input" type="password"/>
+<button data-testid="cb-login-btn" id="login-btn">Sign in</button>
+<div class="error hidden" data-testid="cb-login-error" id="login-error"></div>
+</section>
+<section class="view hidden" id="mfa-view">
+<p class="muted">Your account has 2FA enabled. Enter the 6-digit code from your authenticator app.</p>
+<label for="mfa-code-input">2FA code</label>
+<input autocomplete="one-time-code" data-testid="cb-mfa-code-input" id="mfa-code-input" inputmode="numeric" placeholder="123456" type="text"/>
+<button data-testid="cb-mfa-verify-btn" id="mfa-verify-btn">Verify</button>
+<button class="link-btn" data-testid="cb-mfa-backup-toggle" id="mfa-backup-toggle">Use a backup code instead</button>
+<button class="link-btn" data-testid="cb-mfa-cancel-btn" id="mfa-cancel-btn">Back to sign in</button>
+<div class="error hidden" data-testid="cb-mfa-error" id="mfa-error"></div>
+</section>
+<section class="view hidden" id="main-view">
+<div class="row">
+<span class="muted" id="account-email"></span>
+<button class="link-btn" data-testid="cb-logout-btn" id="logout-btn">Sign out</button>
+</div>
+<label for="session-id-input">Chat session ID</label>
+<input data-testid="cb-session-id-input" id="session-id-input" placeholder="Paste from AUREM's top bar" type="text"/>
+<div class="muted" data-testid="cb-tab-info" id="tab-info"></div>
+<button data-testid="cb-capture-btn" id="capture-btn">Send Context to ORA</button>
+<div class="hidden" data-testid="cb-status" id="status"></div>
+</section>
+</div>
+<script src="src/popup.js" type="module"></script>
 </body>
 </html>
