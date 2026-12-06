@@ -106,8 +106,9 @@ async def start_deploy(project_id: str, response: Response,
         raise _to_http(exc) from None
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("aurem-deploy: start failed project=%s", project_id)
+    except Exception as exc:  # noqa: BLE001 - last resort: log the type only, never the text
+        # Type only: an unexpected exception's text or traceback could carry request headers.
+        logger.error("aurem-deploy: start failed project=%s error=%s", project_id, type(exc).__name__)
         raise HTTPException(500, "Couldn't start the deploy.") from None
     response.status_code = 202 if created else 200
     return {"ok": True, "created": created, **svc.public_view(rec)}
@@ -132,7 +133,8 @@ async def get_deploy(project_id: str, deploy_id: str,
         raise _to_http(exc) from None
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("aurem-deploy: refresh failed project=%s deploy=%s", project_id, deploy_id)
+    except Exception as exc:  # noqa: BLE001 - last resort: log the type only, never the text
+        logger.error("aurem-deploy: refresh failed project=%s deploy=%s error=%s",
+                     project_id, deploy_id, type(exc).__name__)
         raise HTTPException(500, "Couldn't read the deploy status.") from None
     return {"ok": True, **svc.public_view(out)}

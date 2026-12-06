@@ -199,7 +199,7 @@ def public_view(rec: dict) -> dict:
     return {
         "deploy_id": rec.get("deploy_id"),
         "project_id": rec.get("project_id"),
-        "status": status if status in ACTIVE | TERMINAL else "unknown",
+        "status": status if is_active(status) or is_terminal(status) else "unknown",
         "sha": rec.get("sha") if isinstance(rec.get("sha"), str) and _SHA_RE.fullmatch(rec["sha"]) else None,
         "steps": _clean_steps(rec.get("steps")),
         "live_url": safe_live_url(rec.get("live_url")),

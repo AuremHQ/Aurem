@@ -552,3 +552,63 @@ async def test_rate_limit_budget_is_per_project_for_the_same_user(world):
         assert (await http.post(DEPLOY.format(pid="p_a"), headers=_token("u_a"))).status_code == 429
         second = await http.post(DEPLOY.format(pid="p_a2"), headers=_token("u_a"))
     assert second.status_code == 202
+
+
+async def test_unexpected_exception_is_a_generic_500_and_never_logs_its_text(world, monkeypatch, caplog):
+    from services import aurem_deploy_service as svc
+
+    await _seed(world)
+
+    async def boom(*_a, **_k):
+        raise RuntimeError(f"unexpected, Authorization: Bearer {KEY}")
+
+    monkeypatch.setattr(svc, "start_deploy", boom)
+    with caplog.at_level(logging.DEBUG):
+        async with _http(world) as http:
+            r = await http.post(DEPLOY.format(pid="p_a"), headers=_token("u_a"))
+    assert r.status_code == 500 and KEY not in r.text and "unexpected" not in r.text
+    assert all(KEY not in rec.getMessage() and not rec.exc_info for rec in caplog.records)
+    assert any("RuntimeError" in rec.getMessage() for rec in caplog.records)
+
+
+async def test_unexpected_exception_while_reading_a_deploy_is_a_generic_500(world, monkeypatch, caplog):
+    from services import aurem_deploy_service as svc
+
+    await _seed(world)
+    async with _http(world) as http:
+        did = (await http.post(DEPLOY.format(pid="p_a"), headers=_token("u_a"))).json()["deploy_id"]
+
+        async def boom(*_a, **_k):
+            raise RuntimeError(f"unexpected {KEY}")
+
+        monkeypatch.setattr(svc, "refresh_deploy", boom)
+        with caplog.at_level(logging.DEBUG):
+            r = await http.get(DETAIL.format(pid="p_a", did=did), headers=_token("u_a"))
+    assert r.status_code == 500 and KEY not in r.text
+    assert all(KEY not in rec.getMessage() and not rec.exc_info for rec in caplog.records)
+
+
+@pytest.mark.parametrize("method", ["put", "patch", "delete"])
+async def test_wrong_http_methods_are_405_and_do_nothing(world, method):
+    await _seed(world)
+    async with _http(world) as http:
+        did = (await http.post(DEPLOY.format(pid="p_a"), headers=_token("u_a"))).json()["deploy_id"]
+        before = len(world.server.requests)
+        for url in (DEPLOY.format(pid="p_a"), LIST.format(pid="p_a"), DETAIL.format(pid="p_a", did=did)):
+            r = await http.request(method.upper(), url, headers=_token("u_a"))
+            assert r.status_code == 405
+    assert len(world.server.requests) == before
+    assert await world.db.aurem_deploys.count_documents({}) == 1
+
+
+async def test_the_other_door_gives_a_stranger_no_extra_access(world):
+    await _seed(world)
+    await _seed(world, uid="u_b", pid="p_b", repo="b")
+    async with _http(world) as http:
+        did = (await http.post("/api/projects/p_a/deploy", headers=_token("u_a"))).json()["deploy_id"]
+        for url in (f"/api/projects/p_a/deploy/{did}", "/api/projects/p_a/deploys",
+                    f"/api/aurem-dev/projects/p_a/deploy/{did}", "/api/aurem-dev/projects/p_a/deploys"):
+            assert (await http.get(url, headers=_token("u_b"))).status_code == 403
+        for url in ("/api/projects/p_a/deploy", "/api/aurem-dev/projects/p_a/deploy"):
+            assert (await http.post(url, headers=_token("u_b"))).status_code == 403
+    assert len(world.server.calls("POST", "/projects/dp_1/deploy")) == 1
