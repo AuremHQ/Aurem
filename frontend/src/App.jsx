@@ -540,6 +540,7 @@ export default function App() {
           <Route path="/admin/team"           element={<AdminRoute><Admin initialTab="team" /></AdminRoute>} />
           <Route path="/admin/house-rules"    element={<AdminRoute><Admin initialTab="house_rules" /></AdminRoute>} />
           <Route path="/admin/robot-guide"    element={<AdminRoute><Admin initialTab="robot_guide" /></AdminRoute>} />
+          <Route path="/admin/aurem-deploy"   element={<AdminRoute><Admin initialTab="aurem_deploy" /></AdminRoute>} />
           <Route path="/admin/payments"       element={<AdminRoute><Admin initialTab="payments" /></AdminRoute>} />
           <Route path="/admin/token-pnl"      element={<AdminRoute><Admin initialTab="tokens" /></AdminRoute>} />
           <Route path="/admin/pricing-panel"  element={<AdminRoute><Admin initialTab="pricing_panel" /></AdminRoute>} />

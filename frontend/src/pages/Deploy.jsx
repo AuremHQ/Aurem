@@ -20,6 +20,8 @@ import { Rocket, GitBranch, Server, History, KeyRound, Settings2, Cloud } from "
 import Shell, { PageHeader } from "../components/Shell";
 import RailShell from "../components/nav/RailShell";
 import HostedDeployWidget from "../components/HostedDeployWidget";
+import AuremDeployPanel from "../components/AuremDeployPanel";
+import AuremDeployGate from "../components/AuremDeployGate";
 import { api } from "../lib/api";
 
 const EMPTY_CFG = {
@@ -339,10 +341,18 @@ export default function Deploy() {
               </select>
             </label>
             {hostedProjectId && (
-              <HostedDeployWidget
-                key={hostedProjectId}
-                project={projects.find((p) => p.project_id === hostedProjectId) || { project_id: hostedProjectId }}
-              />
+              <>
+                <AuremDeployGate>
+                  <AuremDeployPanel
+                    key={`aurem-${hostedProjectId}`}
+                    project={projects.find((p) => p.project_id === hostedProjectId) || { project_id: hostedProjectId }}
+                  />
+                </AuremDeployGate>
+                <HostedDeployWidget
+                  key={hostedProjectId}
+                  project={projects.find((p) => p.project_id === hostedProjectId) || { project_id: hostedProjectId }}
+                />
+              </>
             )}
           </>
         )}

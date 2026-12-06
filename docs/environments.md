@@ -94,6 +94,28 @@ AUREM_ORG_NAME, AUREM_ORG_GITHUB_APP_TOKEN,
 AUREM_CANARY_REPO_OWNER, AUREM_CANARY_REPO_NAME, AUREM_CANARY_BRANCH
 ```
 
+Aurem Deploy (added 2026-12-06, `routers/aurem_deploy.py`) — **not set anywhere yet**, so
+the deploy routes answer 503 and the app still boots. Set on the VPS that runs Ora:
+```
+AUREM_DEPLOY_API_KEY            required; the deployer API key (value lives in
+                                /srv/aurem-deploy/config/env/aurem-prod.env). Never log or commit it.
+AUREM_DEPLOY_API_URL            optional; default http://127.0.0.1:8900 (deployer's localhost listener).
+                                The private Tailscale address (http://100.126.216.73) is also valid,
+                                verify it from Ora's backend first.
+AUREM_DEPLOY_LIVE_URL_SUFFIXES  optional; comma list of domains a live URL may be on
+                                (default "auremcto.com"; https only, exact host or subdomain).
+```
+
+Instead of environment variables, the owner can add the API URL + key in the admin panel
+(Admin -> CONFIG -> Aurem Deploy, `routers/admin_aurem_deploy.py`) and switch Deploy on or off for
+users there. Rules: the environment always wins over what is saved in the panel; the on/off switch
+is a kill switch for both; the saved key is encrypted at rest (Fernet, key derived from
+`AUREM_DEPLOY_CONFIG_KEY` if set, else from `JWT_SECRET` - rotating that secret makes a saved key
+unreadable and it must be entered again) and is never returned by any route.
+```
+AUREM_DEPLOY_CONFIG_KEY         optional; dedicated secret for encrypting the panel-saved key.
+```
+
 Frontend `.env` on preview (verified):
 ```
 REACT_APP_BACKEND_URL=https://bin-context-pat.preview.emergentagent.com

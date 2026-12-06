@@ -11,7 +11,7 @@ import {
   LogOut, ExternalLink, ArrowLeft, Loader2, Brain, Eye, Terminal,
   Mail, Activity, Plug, GitBranch, Zap, ShieldAlert, DollarSign, ShieldCheck,
   Menu, X, Wrench, KeyRound, Sparkles, Bug, Filter, TrendingDown, Bell, UserPlus,
-  Landmark, Tag,
+  Landmark, Tag, Rocket,
 } from "lucide-react";
 import { api, getCachedAdminAccess, fetchMyAdminAccess, isAdminOrFounder } from "../lib/api";
 import AdminSelfBugs from "./AdminSelfBugs";              // Item 3 (2026-08-31)
@@ -29,6 +29,7 @@ import AgentTokenPanel from "../components/AgentTokenPanel";
 import AdminThinkingHints from "../components/AdminThinkingHints";
 import TwoFactorCard from "../components/TwoFactorCard";  // Iter 212m-20
 import AdminHouseRules from "../components/AdminHouseRules";  // Iter 212m-24
+import AdminAuremDeploy from "../components/AdminAuremDeploy";  // 2026-12-06 — Aurem Deploy settings
 import AdminRobotGuide from "../components/AdminRobotGuide";  // Iter 212m-187
 import AdminBINTracker from "./AdminBINTracker";               // Iter 212m-171
 import AdminGithubBulkRevoke from "./AdminGithubBulkRevoke";    // 2026-08-30
@@ -2332,6 +2333,7 @@ const NAV_ICONS = {
   feature_flags: Zap,
   house_rules: ShieldCheck,
   robot_guide: MessageCircle,
+  aurem_deploy: Rocket,         // 2026-12-06
   // 2026-08-27 · Admin Compact M4 — folded in from the rail's
   // rail-only ADMIN_ITEMS; previously unreachable from the sidebar.
   api_keys: KeyRound,
@@ -2606,6 +2608,7 @@ export default function Admin({ initialTab = "overview" }) {
       case "team":            return <AdminTeamPageLazy />;
       case "house_rules":    return <AdminHouseRules />;
       case "robot_guide":    return <AdminRobotGuide />;
+      case "aurem_deploy":   return <AdminAuremDeploy />;
       case "settings":       return <AdminSettingsPageLazy />;
       default:               return <AdminOverview />;
     }
