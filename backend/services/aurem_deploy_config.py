@@ -54,12 +54,18 @@ class NoEncryptionSecret(RuntimeError):
 
 
 # ── validation ───────────────────────────────────────────────────────
-def validate_api_url(url: Any) -> str:
+def _clean_url_text(url: Any) -> str:
+    """The URL as plain text: a string, no control chars / backslash / inner spaces, sane length."""
     if not isinstance(url, str) or any(ord(ch) < 32 or ord(ch) == 127 or ch == "\\" for ch in url):
         raise ValueError("invalid url")
     url = url.strip(" ")
     if not url or len(url) > MAX_URL_LEN or " " in url:
         raise ValueError("invalid url")
+    return url
+
+
+def _http_host(url: str) -> str:
+    """The lower-cased host of an http(s) URL with no credentials, query or fragment."""
     try:
         parts = urlsplit(url)
         parts.port  # noqa: B018 - raises ValueError on a bad port
@@ -69,6 +75,11 @@ def validate_api_url(url: Any) -> str:
     if (parts.scheme not in ("http", "https") or not host or parts.username is not None
             or parts.password is not None or parts.query or parts.fragment):
         raise ValueError("invalid url")
+    return host
+
+
+def _check_host_allowed(host: str) -> None:
+    """Refuse hosts a server-side request must never reach (metadata, link-local, multicast...)."""
     if host in _BLOCKED_HOSTS:
         raise ValueError("this address is not allowed")
     try:
@@ -76,12 +87,17 @@ def validate_api_url(url: Any) -> str:
     except ValueError:
         if _NUMERIC_HOST.fullmatch(host):  # decimal / hex / octal / short forms of an IP
             raise ValueError("this address is not allowed") from None
-    else:
-        mapped = getattr(ip, "ipv4_mapped", None)
-        for addr in (ip, mapped) if mapped else (ip,):
-            if addr.is_link_local or addr.is_unspecified or addr.is_multicast:
-                raise ValueError("this address is not allowed")
-    return url.rstrip("/")
+        return
+    mapped = getattr(ip, "ipv4_mapped", None)
+    for addr in (ip, mapped) if mapped else (ip,):
+        if addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+            raise ValueError("this address is not allowed")
+
+
+def validate_api_url(url: Any) -> str:
+    text = _clean_url_text(url)
+    _check_host_allowed(_http_host(text))
+    return text.rstrip("/")
 
 
 def validate_api_key(key: Any) -> str:
@@ -126,34 +142,53 @@ def _str_or_none(value: Any, limit: int = 120) -> str | None:
     return value[:limit] if isinstance(value, str) and value else None
 
 
-async def _read(db) -> dict:
-    doc = await db.aurem_deploy_settings.find_one({"_id": DOC_ID}) or {}
-    env_key = (os.environ.get("AUREM_DEPLOY_API_KEY") or "").strip()
-    env_url = (os.environ.get("AUREM_DEPLOY_API_URL") or "").strip()
-    enc = doc.get("api_key_enc")
-    stored_key = decrypt_key(enc)
-    enabled = doc["enabled"] if isinstance(doc.get("enabled"), bool) else True
-    stored_url = None
-    if isinstance(doc.get("api_url"), str):
-        try:
-            stored_url = validate_api_url(doc["api_url"])
-        except ValueError:
-            stored_url = None
+def _stored_url(doc: dict) -> Optional[str]:
+    if not isinstance(doc.get("api_url"), str):
+        return None
+    try:
+        return validate_api_url(doc["api_url"])
+    except ValueError:
+        return None
+
+
+def _url_info(env_url: str, stored_url: Optional[str]) -> tuple[str, str]:
+    """(effective url, where it came from)."""
+    if env_url:
+        return env_url, "env"
+    if stored_url:
+        return stored_url, "admin"
+    return client.DEFAULT_BASE_URL, "default"
+
+
+def _snapshot(doc: dict, *, env_key: str, env_url: str, stored_key: Optional[str],
+              stored_url: Optional[str], enabled: bool) -> dict:
     source = "env" if env_key else ("admin" if stored_key else "none")
-    configured = source != "none"
-    client.set_runtime_config(api_key=stored_key, api_url=stored_url, enabled=enabled)
+    api_url, url_source = _url_info(env_url, stored_url)
+    enc = doc.get("api_key_enc")
     return {
-        "configured": configured,
+        "configured": source != "none",
         "enabled": enabled,
-        "available": configured and enabled,
+        "available": source != "none" and enabled,
         "source": source,
-        "api_url": env_url or stored_url or client.DEFAULT_BASE_URL,
-        "url_source": "env" if env_url else ("admin" if stored_url else "default"),
+        "api_url": api_url,
+        "url_source": url_source,
         "key_last4": key_last4(stored_key) if stored_key else None,
         "key_unreadable": bool(isinstance(enc, str) and enc and stored_key is None),
         "updated_at": doc["updated_at"] if isinstance(doc.get("updated_at"), (int, float)) else None,
         "updated_by": _str_or_none(doc.get("updated_by")),
     }
+
+
+async def _read(db) -> dict:
+    doc = await db.aurem_deploy_settings.find_one({"_id": DOC_ID}) or {}
+    stored_key = decrypt_key(doc.get("api_key_enc"))
+    stored_url = _stored_url(doc)
+    enabled = doc["enabled"] if isinstance(doc.get("enabled"), bool) else True
+    client.set_runtime_config(api_key=stored_key, api_url=stored_url, enabled=enabled)
+    return _snapshot(
+        doc, env_key=(os.environ.get("AUREM_DEPLOY_API_KEY") or "").strip(),
+        env_url=(os.environ.get("AUREM_DEPLOY_API_URL") or "").strip(),
+        stored_key=stored_key, stored_url=stored_url, enabled=enabled)
 
 
 async def load(db, *, force: bool = False) -> dict:
@@ -170,8 +205,8 @@ async def is_available(db) -> bool:
     return bool((await load(db))["available"])
 
 
-async def save(db, *, admin_id: str, api_url: Any = None, api_key: Any = None, enabled: Any = None) -> dict:
-    """Store what was provided; leave the rest as it is. Raises ValueError on bad input."""
+def _build_updates(api_url: Any, api_key: Any, enabled: Any) -> dict[str, Any]:
+    """Validated fields to store (raises ValueError on bad input; nothing is written here)."""
     if api_url is None and api_key is None and enabled is None:
         raise ValueError("nothing to save")
     updates: dict[str, Any] = {}
@@ -185,12 +220,17 @@ async def save(db, *, admin_id: str, api_url: Any = None, api_key: Any = None, e
         if not isinstance(enabled, bool):
             raise ValueError("enabled must be true or false")
         updates["enabled"] = enabled
+    return updates
+
+
+async def save(db, *, admin_id: str, api_url: Any = None, api_key: Any = None, enabled: Any = None) -> dict:
+    """Store what was provided; leave the rest as it is. Raises ValueError on bad input."""
+    updates = _build_updates(api_url, api_key, enabled)
     updates["updated_at"] = time.time()
     updates["updated_by"] = str(admin_id)[:120]
     await db.aurem_deploy_settings.update_one({"_id": DOC_ID}, {"$set": updates}, upsert=True)
-    logger.info("aurem-deploy settings changed by admin=%s fields=%s", updates["updated_by"],
-                sorted(k for k in updates if k not in ("api_key_enc", "key_last4", "updated_at", "updated_by"))
-                + (["api_key"] if "api_key_enc" in updates else []))
+    changed = sorted(k for k in updates if k in ("api_url", "enabled")) + (["api_key"] if "api_key_enc" in updates else [])
+    logger.info("aurem-deploy settings changed by admin=%s fields=%s", updates["updated_by"], changed)
     invalidate()
     return await load(db, force=True)
 

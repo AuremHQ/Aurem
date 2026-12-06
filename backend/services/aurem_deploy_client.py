@@ -138,6 +138,24 @@ def _clamp_limit(limit: Any) -> int:
 
 
 # ── transport ────────────────────────────────────────────────────────
+def _result_or_error(resp: httpx.Response, method: str, path: str, attempt: int) -> tuple[Any, AuremDeployError | None]:
+    """(parsed JSON, None) on success; (None, retryable error) on a 5xx; raises for any other failure."""
+    code = resp.status_code
+    if code >= 500:
+        logger.warning("aurem-deploy %s %s: HTTP %d (attempt %d)", method, path, code, attempt + 1)
+        return None, AuremDeployError(f"Aurem Deploy had an internal error (HTTP {code}).", code)
+    if code == 403:
+        raise AuremDeployForbidden()
+    if 300 <= code < 400:
+        raise AuremDeployError(f"Aurem Deploy sent an unexpected redirect (HTTP {code}).", code)
+    if code >= 400:
+        raise AuremDeployError(f"Aurem Deploy rejected the request (HTTP {code}).", code)
+    try:
+        return resp.json(), None
+    except ValueError:
+        raise AuremDeployError("Aurem Deploy returned a response that is not JSON.", code) from None
+
+
 async def _request(
     method: str,
     path: str,
@@ -168,21 +186,9 @@ async def _request(
             logger.warning("aurem-deploy %s %s: network error (attempt %d)", method, path, attempt + 1)
             last = AuremDeployError("Aurem Deploy is unreachable.")
             continue
-        code = resp.status_code
-        if code >= 500:
-            logger.warning("aurem-deploy %s %s: HTTP %d (attempt %d)", method, path, code, attempt + 1)
-            last = AuremDeployError(f"Aurem Deploy had an internal error (HTTP {code}).", code)
-            continue
-        if code == 403:
-            raise AuremDeployForbidden()
-        if 300 <= code < 400:
-            raise AuremDeployError(f"Aurem Deploy sent an unexpected redirect (HTTP {code}).", code)
-        if code >= 400:
-            raise AuremDeployError(f"Aurem Deploy rejected the request (HTTP {code}).", code)
-        try:
-            return resp.json()
-        except ValueError:
-            raise AuremDeployError("Aurem Deploy returned a response that is not JSON.", code) from None
+        data, last = _result_or_error(resp, method, path, attempt)
+        if last is None:
+            return data
     assert last is not None
     raise last
 

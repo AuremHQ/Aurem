@@ -71,12 +71,8 @@ def _clean_url_chars(value: str) -> bool:
     return not any(ord(ch) <= 32 or ch == "\\" for ch in value)
 
 
-def validate_repo_url(url: Any) -> tuple[str, str]:
-    """Exact-shape check: https://github.com/<owner>/<repo>, nothing else.
-
-    Compares the whole netloc to the literal host, so userinfo, ports, look-alike
-    hosts and suffix/prefix tricks all fail. No query, fragment, .git, trailing slash.
-    """
+def _github_path(url: Any) -> str:
+    """The path of a clean https://github.com URL (no creds / port / query / fragment), else ValueError."""
     if not isinstance(url, str) or not url or len(url) > 200 or not _clean_url_chars(url):
         raise ValueError("invalid repository url")
     try:
@@ -85,7 +81,16 @@ def validate_repo_url(url: Any) -> tuple[str, str]:
         raise ValueError("invalid repository url") from None
     if parts.scheme != "https" or parts.netloc != "github.com" or parts.query or parts.fragment:
         raise ValueError("invalid repository url")
-    segs = parts.path.split("/")
+    return parts.path
+
+
+def validate_repo_url(url: Any) -> tuple[str, str]:
+    """Exact-shape check: https://github.com/<owner>/<repo>, nothing else.
+
+    Compares the whole netloc to the literal host, so userinfo, ports, look-alike
+    hosts and suffix/prefix tricks all fail. No query, fragment, .git, trailing slash.
+    """
+    segs = _github_path(url).split("/")
     if len(segs) != 3 or segs[0] != "":
         raise ValueError("invalid repository url")
     owner, repo = segs[1], segs[2]
@@ -141,26 +146,39 @@ def _live_suffixes() -> list[str]:
     return out
 
 
+def _split_url(value: Any, max_len: int) -> tuple[Any, int | None] | None:
+    """(parsed url, explicit port) for a clean string URL, else None."""
+    if not isinstance(value, str) or not value or len(value) > max_len or not _clean_url_chars(value):
+        return None
+    try:
+        parts = urlsplit(value)
+        return parts, parts.port
+    except ValueError:
+        return None
+
+
+def _https_host(value: Any) -> str | None:
+    """The host of a clean https URL (no creds, no explicit port), else None."""
+    split = _split_url(value, 2048)
+    if split is None:
+        return None
+    parts, port = split
+    host = parts.hostname or ""
+    if (parts.scheme != "https" or parts.username is not None or parts.password is not None
+            or port is not None or not host or not _HOST_RE.fullmatch(host)):
+        return None
+    return host
+
+
 def safe_live_url(value: Any) -> str | None:
     """The URL only if it is https on an expected domain; otherwise None.
 
     It is shown to users as a link, so it must not be javascript:/data:, must not
     smuggle credentials or a port, and must not be a look-alike host.
     """
-    if not isinstance(value, str) or not value or len(value) > 2048 or not _clean_url_chars(value):
-        return None
-    try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
-        return None
-    host = parts.hostname or ""
-    if (parts.scheme != "https" or parts.username is not None or parts.password is not None
-            or port is not None or not host or not _HOST_RE.fullmatch(host)):
-        return None
-    for suffix in _live_suffixes():
-        if host == suffix or host.endswith("." + suffix):
-            return value
+    host = _https_host(value)
+    if host and any(host == suffix or host.endswith("." + suffix) for suffix in _live_suffixes()):
+        return value
     return None
 
 
@@ -265,6 +283,26 @@ async def ensure_linked(db, project: dict) -> str:
         await _release_link_claim(db, pid, uid, token)
 
 
+async def _existing_projects() -> list[dict]:
+    """The deployer's projects; empty (with a warning) if this key may not list them."""
+    try:
+        return await client.list_projects()
+    except client.AuremDeployForbidden:
+        logger.warning("aurem-deploy: deployer gap - GET /projects is 403 for this key; cannot look for an "
+                       "existing project before creating one")
+        return []
+
+
+def _find_by_name(rows: list[dict], name: str, repo_url: str) -> dict | None:
+    """The project we already created under this name, if any; a clash with another repo is an error."""
+    for row in rows:
+        if row.get("name") == name:
+            if row.get("repo_url") != repo_url:
+                raise AuremDeployError("A deployer project with this name already points at another repository.", 409)
+            return row
+    return None
+
+
 async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict) -> str:
     try:
         repo_url = build_repo_url(fresh.get("github_owner"), fresh.get("github_repo"))
@@ -272,19 +310,7 @@ async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict) -> str
         name = deployer_project_name(pid)
     except ValueError:
         raise AuremDeployError("This project's repository can't be deployed with Aurem Deploy.", 422) from None
-    try:
-        rows = await client.list_projects()
-    except client.AuremDeployForbidden:
-        logger.warning("aurem-deploy: deployer gap - GET /projects is 403 for this key; cannot look for an "
-                       "existing project before creating one")
-        rows = []
-    match = None
-    for row in rows:
-        if row.get("name") == name:
-            if row.get("repo_url") != repo_url:
-                raise AuremDeployError("A deployer project with this name already points at another repository.", 409)
-            match = row
-            break
+    match = _find_by_name(await _existing_projects(), name, repo_url)
     if match is None:
         match = await client.create_project(name, repo_url, branch)
     dpid = _valid_deployer_id(match.get("id"))
@@ -377,6 +403,29 @@ async def _resolve_live_url(payload: dict, dpid: str | None) -> str | None:
     return None
 
 
+def _int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10 ** 9 else None
+
+
+def _payload_updates(payload: dict, status: str, now: float) -> dict[str, Any]:
+    """Only whitelisted, cleaned fields from the deployer's payload (never ids or owners)."""
+    sha = payload.get("sha")
+    updates: dict[str, Any] = {
+        "status": status,
+        "raw_status": clean_text(payload.get("status"), 40),
+        "steps": _clean_steps(payload.get("steps")),
+        "sha": sha if isinstance(sha, str) and _SHA_RE.fullmatch(sha) else None,
+        "duration_ms": _int_or_none(payload.get("duration_ms")),
+        "updated_at": now,
+    }
+    if payload.get("degraded") is True:
+        updates["degraded"] = True
+        updates["degraded_reason"] = clean_text(payload.get("degraded_reason"), 60)
+    if is_terminal(status):
+        updates["finished_at"] = now
+    return updates
+
+
 async def refresh_deploy(db, rec: dict, project: dict | None = None) -> dict:
     """Pull the deployer's view of one of OUR deploy records and store it.
 
@@ -391,23 +440,7 @@ async def refresh_deploy(db, rec: dict, project: dict | None = None) -> dict:
     except AuremDeployError:
         return {**rec, "refresh_error": True}
     status = normalize_status(payload.get("status"))
-    now = time.time()
-    sha = payload.get("sha")
-    duration = payload.get("duration_ms")
-    updates: dict[str, Any] = {
-        "status": status,
-        "raw_status": clean_text(payload.get("status"), 40),
-        "steps": _clean_steps(payload.get("steps")),
-        "sha": sha if isinstance(sha, str) and _SHA_RE.fullmatch(sha) else None,
-        "duration_ms": duration if isinstance(duration, int) and not isinstance(duration, bool)
-        and 0 <= duration < 10 ** 9 else None,
-        "updated_at": now,
-    }
-    if payload.get("degraded") is True:
-        updates["degraded"] = True
-        updates["degraded_reason"] = clean_text(payload.get("degraded_reason"), 60)
-    if is_terminal(status):
-        updates["finished_at"] = now
+    updates = _payload_updates(payload, status, time.time())
     updates["live_url"] = await _resolve_live_url(payload, dpid) if status == "live" else None
     key = {"deploy_id": rec["deploy_id"], "project_id": rec["project_id"], "user_id": rec["user_id"]}
     res = await db.aurem_deploys.update_one({**key, "status": {"$nin": sorted(TERMINAL)}}, {"$set": updates})

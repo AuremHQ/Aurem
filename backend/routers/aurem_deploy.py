@@ -67,25 +67,28 @@ def _to_http(exc: client.AuremDeployError) -> HTTPException:
     return HTTPException(502, exc.message)
 
 
-async def _authorize(authorization: str | None, level: str, project_id: str, *,
-                     deploy_id: str | None = None, kind: str):
-    me = await current_dev(authorization)
-    db = require_db()
-    ctx = await check_permission(me, "deploy", level, db=db)
-    account = ctx["effective_account_id"]
+async def _owned_project(db, account: str, project_id: str) -> dict:
     if not isinstance(project_id, str) or not _PROJECT_ID_RE.fullmatch(project_id):
         raise _no_access()
     project = await db.cto_projects.find_one({"project_id": project_id, "user_id": account}, _PROJECT_FIELDS)
     if not project:
         raise _no_access()
-    rec = None
-    if deploy_id is not None:
-        if not isinstance(deploy_id, str) or not _DEPLOY_ID_RE.fullmatch(deploy_id):
-            raise _no_access()
-        rec = await db.aurem_deploys.find_one(
-            {"deploy_id": deploy_id, "project_id": project_id, "user_id": account}, {"_id": 0})
-        if not rec:
-            raise _no_access()
+    return project
+
+
+async def _owned_deploy(db, account: str, project_id: str, deploy_id: str) -> dict:
+    """The deploy record, only if it belongs to this project in Ora's own records."""
+    if not isinstance(deploy_id, str) or not _DEPLOY_ID_RE.fullmatch(deploy_id):
+        raise _no_access()
+    rec = await db.aurem_deploys.find_one(
+        {"deploy_id": deploy_id, "project_id": project_id, "user_id": account}, {"_id": 0})
+    if not rec:
+        raise _no_access()
+    return rec
+
+
+async def _ensure_available(db) -> None:
+    """503 unless Aurem Deploy is configured and switched on (env, or the admin's saved settings)."""
     try:
         await cfg.load(db)  # admin-stored key / URL / on-off switch (env still wins)
     except Exception as exc:  # noqa: BLE001 - a settings read failure must not become a 500 or leak text
@@ -93,6 +96,17 @@ async def _authorize(authorization: str | None, level: str, project_id: str, *,
         raise HTTPException(503, "Deploying is not available right now.") from None
     if not client.is_configured():
         raise HTTPException(503, "Deploying is not available right now.")
+
+
+async def _authorize(authorization: str | None, level: str, project_id: str, *,
+                     deploy_id: str | None = None, kind: str):
+    me = await current_dev(authorization)
+    db = require_db()
+    ctx = await check_permission(me, "deploy", level, db=db)
+    account = ctx["effective_account_id"]
+    project = await _owned_project(db, account, project_id)
+    rec = await _owned_deploy(db, account, project_id, deploy_id) if deploy_id is not None else None
+    await _ensure_available(db)
     limit = DEPLOY_RATE_PER_MIN if kind == "deploy" else READ_RATE_PER_MIN
     if not await check_rate_limit_async(f"aurem-{kind}:{account}:{project_id}", limit):
         raise HTTPException(429, "Too many requests. Try again in a minute.")
