@@ -115,6 +115,12 @@ _BOOTSTRAP_SPEC: list[tuple[str, list[tuple[list, dict]]]] = [
         ([("user_id", 1), ("created_at", -1)], {}),
         ([("project_id", 1)],  {"unique": True, "sparse": True}),
     ]),
+    # 2026-12-06 — Aurem Deploy records (routers/aurem_deploy.py). Every read
+    # is "this account's deploys of this project, newest first"; the unique
+    # deploy_id lives in services/db_indexes.py::ensure_dedup_indexes.
+    ("aurem_deploys", [
+        ([("project_id", 1), ("user_id", 1), ("created_at", -1)], {}),
+    ]),
     # Iter 123b — ORA skill usage analytics. The aggregation pipeline
     # in /admin/skills-usage groups by `tool` and filters by `ts`, so
     # both fields are indexed. Writes are fire-and-forget so the

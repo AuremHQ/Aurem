@@ -373,13 +373,13 @@ async def test_start_deploy_trigger_failure_stores_nothing_and_frees_the_lock(db
     assert await db.aurem_deploys.count_documents({}) == 0
     assert "aurem_deploy_lock" not in await _row(db)
     dep.fail_trigger = None
-    rec, created = await svc.start_deploy(db, p)
+    _rec, created = await svc.start_deploy(db, p)
     assert created is True
 
 
 async def test_start_deploy_recovers_from_a_stale_lock(db, dep):
     p = await _project(db, aurem_deploy_lock="dead", aurem_deploy_lock_at=time.time() - 3600)
-    rec, created = await svc.start_deploy(db, p)
+    _rec, created = await svc.start_deploy(db, p)
     assert created is True
 
 
@@ -505,7 +505,7 @@ async def test_refresh_ignores_unexpected_fields_in_deployer_payload(db, dep):
     p, rec = await _started(db, dep)
     dep.deploys[rec["deploy_id"]] = {"status": "building", "user_id": "attacker", "project_id": "p_other",
                                      "aurem_deploy_project_id": "dp_evil", "$set": {"x": 1}}
-    out = await svc.refresh_deploy(db, rec, p)
+    await svc.refresh_deploy(db, rec, p)
     stored = await db.aurem_deploys.find_one({"deploy_id": rec["deploy_id"]}, {"_id": 0})
     assert stored["user_id"] == "u1" and stored["project_id"] == "p_one" and stored["aurem_deploy_project_id"] == "dp_1"
 
@@ -555,5 +555,5 @@ async def test_start_deploy_second_call_while_first_is_in_flight_never_reaches_t
     p = await _project(db)
     await svc.start_deploy(db, p)
     dep.fail_trigger = RuntimeError("a second trigger must not happen")
-    rec, created = await svc.start_deploy(db, p)
+    _rec, created = await svc.start_deploy(db, p)
     assert created is False and len(dep.triggered) == 1

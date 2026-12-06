@@ -25,7 +25,7 @@ import re
 import time
 import unicodedata
 import uuid
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlsplit
 
 from services import aurem_deploy_client as client
@@ -96,7 +96,7 @@ def validate_repo_url(url: Any) -> tuple[str, str]:
 
 def build_repo_url(owner: Any, repo: Any) -> str:
     if not isinstance(owner, str) or not isinstance(repo, str):
-        raise ValueError("invalid repository")
+        raise ValueError("invalid repository")  # noqa: TRY004 - callers treat every bad input as ValueError
     url = f"https://github.com/{owner}/{repo}"
     validate_repo_url(url)
     return url
@@ -141,7 +141,7 @@ def _live_suffixes() -> list[str]:
     return out
 
 
-def safe_live_url(value: Any) -> Optional[str]:
+def safe_live_url(value: Any) -> str | None:
     """The URL only if it is https on an expected domain; otherwise None.
 
     It is shown to users as a link, so it must not be javascript:/data:, must not
@@ -213,7 +213,7 @@ def public_view(rec: dict) -> dict:
 
 
 # ── link an Ora project to a deployer project ────────────────────────
-def _valid_deployer_id(value: Any) -> Optional[str]:
+def _valid_deployer_id(value: Any) -> str | None:
     return value if isinstance(value, str) and _DEPLOYER_ID_RE.fullmatch(value) else None
 
 
@@ -300,7 +300,7 @@ async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict) -> str
 
 
 # ── deploys ──────────────────────────────────────────────────────────
-async def _find_active(db, pid: str, uid: str) -> Optional[dict]:
+async def _find_active(db, pid: str, uid: str) -> dict | None:
     return await db.aurem_deploys.find_one(
         {"project_id": pid, "user_id": uid, "status": {"$in": sorted(ACTIVE)},
          "created_at": {"$gt": time.time() - ACTIVE_MAX_AGE_S}},
@@ -356,7 +356,7 @@ async def start_deploy(db, project: dict) -> tuple[dict, bool]:
             {"$unset": {"aurem_deploy_lock": "", "aurem_deploy_lock_at": ""}})
 
 
-async def _resolve_live_url(payload: dict, dpid: Optional[str]) -> Optional[str]:
+async def _resolve_live_url(payload: dict, dpid: str | None) -> str | None:
     for cand in (payload.get("live_url"), payload.get("url")):
         url = safe_live_url(cand)
         if url:
@@ -377,7 +377,7 @@ async def _resolve_live_url(payload: dict, dpid: Optional[str]) -> Optional[str]
     return None
 
 
-async def refresh_deploy(db, rec: dict, project: Optional[dict] = None) -> dict:
+async def refresh_deploy(db, rec: dict, project: dict | None = None) -> dict:
     """Pull the deployer's view of one of OUR deploy records and store it.
 
     Terminal records are final and never call the deployer. Only whitelisted

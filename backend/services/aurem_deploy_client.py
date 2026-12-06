@@ -23,7 +23,7 @@ import asyncio
 import logging
 import os
 import re
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -40,13 +40,13 @@ _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 # Tests swap this for an httpx.MockTransport; production leaves it None.
-_TRANSPORT: Optional[httpx.AsyncBaseTransport] = None
+_TRANSPORT: httpx.AsyncBaseTransport | None = None
 
 
 class AuremDeployError(Exception):
     """Deployer call failed. `message` is safe to show to a user."""
 
-    def __init__(self, message: str, status_code: Optional[int] = None):
+    def __init__(self, message: str, status_code: int | None = None):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
@@ -101,7 +101,7 @@ def _check_id(value: Any, label: str) -> str:
     return value
 
 
-def _check_sha(sha: Any) -> Optional[str]:
+def _check_sha(sha: Any) -> str | None:
     if sha is None:
         return None
     if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
@@ -122,8 +122,8 @@ async def _request(
     method: str,
     path: str,
     *,
-    json_body: Optional[dict] = None,
-    params: Optional[dict] = None,
+    json_body: dict | None = None,
+    params: dict | None = None,
     retry: bool = False,
     auth: bool = True,
 ) -> Any:
@@ -133,7 +133,7 @@ async def _request(
     if auth:
         headers["Authorization"] = f"Bearer {_api_key()}"
     attempts = 1 + (_MAX_RETRIES if retry else 0)
-    last: Optional[AuremDeployError] = None
+    last: AuremDeployError | None = None
     for attempt in range(attempts):
         if attempt:
             await asyncio.sleep(_BACKOFF_BASE_S * (2 ** (attempt - 1)))
@@ -204,7 +204,7 @@ async def create_project(name: str, repo_url: str, branch: str = "main") -> dict
     return data
 
 
-async def trigger_deploy(project_id: str, sha: Optional[str] = None) -> dict:
+async def trigger_deploy(project_id: str, sha: str | None = None) -> dict:
     """POST /projects/{id}/deploy. Sent once, never retried (could double-deploy)."""
     pid = _check_id(project_id, "project id")
     checked = _check_sha(sha)
@@ -236,7 +236,7 @@ async def list_projects() -> list[dict]:
     return _as_list(await _request("GET", "/projects", retry=True), "projects")
 
 
-async def get_deploy(deploy_id: str, project_id: Optional[str] = None) -> dict:
+async def get_deploy(deploy_id: str, project_id: str | None = None) -> dict:
     """GET /deploy/{id}.
 
     Known deployer gap: in Postgres mode an API key gets 403 on this route

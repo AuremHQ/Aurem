@@ -341,9 +341,8 @@ async def test_json_of_wrong_shape_is_a_clean_error(monkeypatch):
 async def test_key_not_in_error_even_if_deployer_echoes_it(monkeypatch, caplog):
     _install(monkeypatch, lambda r: httpx.Response(
         500, text=f"internal error for Bearer {KEY}", headers={"x-echo": KEY}))
-    with caplog.at_level(logging.DEBUG):
-        with pytest.raises(c.AuremDeployError) as ei:
-            await c.trigger_deploy("dp_1")
+    with caplog.at_level(logging.DEBUG), pytest.raises(c.AuremDeployError) as ei:
+        await c.trigger_deploy("dp_1")
     assert KEY not in str(ei.value) and KEY not in repr(ei.value) and KEY not in ei.value.message
     assert all(KEY not in rec.getMessage() for rec in caplog.records)
 
@@ -353,9 +352,8 @@ async def test_key_not_in_network_error_text(monkeypatch, caplog):
         raise httpx.ConnectError(f"cannot reach Bearer {KEY}")
 
     _install(monkeypatch, boom)
-    with caplog.at_level(logging.DEBUG):
-        with pytest.raises(c.AuremDeployError) as ei:
-            await c.get_project("dp_1")
+    with caplog.at_level(logging.DEBUG), pytest.raises(c.AuremDeployError) as ei:
+        await c.get_project("dp_1")
     assert KEY not in str(ei.value)
     assert all(KEY not in rec.getMessage() for rec in caplog.records)
 

@@ -88,6 +88,7 @@ from routers.lint_preview import router as lint_preview_router
 from routers.shipwall import router as shipwall_router
 from routers.wrapped import router as wrapped_router
 from routers.hosted_deploy import router as hosted_deploy_router
+from routers.aurem_deploy import router as aurem_deploy_router  # 2026-12-06 — Deploy a project via Aurem Deploy
 from routers.github_deploy import router as github_deploy_router   # iter 123
 from routers.thinking_hints import router as thinking_hints_router  # iter 158
 from routers.repo_indexing import router as repo_indexing_router    # Iter 212m-30 PR-2
@@ -3981,6 +3982,8 @@ app.include_router(lint_preview_router,  prefix="/api/aurem-dev")
 app.include_router(shipwall_router,      prefix="/api/aurem-dev")
 app.include_router(wrapped_router,       prefix="/api/aurem-dev")
 app.include_router(hosted_deploy_router, prefix="/api/aurem-dev")
+app.include_router(aurem_deploy_router, prefix="/api/aurem-dev")  # SPA base
+app.include_router(aurem_deploy_router, prefix="/api")  # public contract: /api/projects/{id}/deploy
 app.include_router(codebase_router,      prefix="/api/aurem-dev")
 app.include_router(scaffold_router,      prefix="/api/aurem-dev")  # Iter 212m-231
 app.include_router(visual_bugfix_router, prefix="/api/aurem-dev")  # 2026-09-12
