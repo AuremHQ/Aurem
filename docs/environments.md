@@ -106,6 +106,16 @@ AUREM_DEPLOY_LIVE_URL_SUFFIXES  optional; comma list of domains a live URL may b
                                 (default "auremcto.com"; https only, exact host or subdomain).
 ```
 
+Instead of environment variables, the owner can add the API URL + key in the admin panel
+(Admin -> CONFIG -> Aurem Deploy, `routers/admin_aurem_deploy.py`) and switch Deploy on or off for
+users there. Rules: the environment always wins over what is saved in the panel; the on/off switch
+is a kill switch for both; the saved key is encrypted at rest (Fernet, key derived from
+`AUREM_DEPLOY_CONFIG_KEY` if set, else from `JWT_SECRET` - rotating that secret makes a saved key
+unreadable and it must be entered again) and is never returned by any route.
+```
+AUREM_DEPLOY_CONFIG_KEY         optional; dedicated secret for encrypting the panel-saved key.
+```
+
 Frontend `.env` on preview (verified):
 ```
 REACT_APP_BACKEND_URL=https://bin-context-pat.preview.emergentagent.com

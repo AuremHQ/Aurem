@@ -283,6 +283,12 @@ ADMIN_ROUTE_REGISTRY: list[tuple[str, str, str, object]] = [
     ("POST", "/api/aurem-dev/admin/thinking-hints-config", "settings.hints", MANAGE),
     ("GET", "/api/aurem-dev/admin/feature-flags", "settings.switches", VIEW),
     ("POST", "/api/aurem-dev/admin/feature-flags/{flag}/toggle", "settings.switches", MANAGE),
+    # 2026-12-06 Aurem Deploy settings (routers/admin_aurem_deploy.py): a team member with
+    # settings.apikeys may look; changing the key / switch or probing the deployer is owner-only.
+    ("GET", "/api/aurem-dev/admin/aurem-deploy", "settings.apikeys", VIEW),
+    ("PUT", "/api/aurem-dev/admin/aurem-deploy", "settings.apikeys", OWNER_ONLY),
+    ("DELETE", "/api/aurem-dev/admin/aurem-deploy/key", "settings.apikeys", OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/aurem-deploy/test", "settings.apikeys", OWNER_ONLY),
     ("GET", "/api/aurem-dev/admin/gateway/keys", "settings.apikeys", VIEW),
     ("POST", "/api/aurem-dev/admin/gateway/keys", "settings.apikeys", WORK),
     ("POST", "/api/aurem-dev/admin/gateway/keys/{key_id}/revoke", "settings.apikeys", WORK),

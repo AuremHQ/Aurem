@@ -14,8 +14,11 @@ this module only moves HTTP and keeps three promises:
     acted would otherwise create a duplicate project or a second deploy.
   * bypass_ci_gate / cutover are admin-only on the deployer and are never sent.
 
-Config: AUREM_DEPLOY_API_KEY (required), AUREM_DEPLOY_API_URL (default
-http://127.0.0.1:8900, the deployer's localhost listener on the same VPS).
+Config: AUREM_DEPLOY_API_KEY and AUREM_DEPLOY_API_URL from the environment (default URL
+http://127.0.0.1:8900, the deployer's localhost listener on the same VPS). The environment
+always wins. When it is empty, an admin-stored key/URL (services/aurem_deploy_config.py,
+decrypted and handed over via set_runtime_config) is used, and the admin's on/off switch
+turns the client off in either case.
 """
 from __future__ import annotations
 
@@ -42,6 +45,17 @@ _SHA_RE = re.compile(r"[0-9a-f]{40}")
 # Tests swap this for an httpx.MockTransport; production leaves it None.
 _TRANSPORT: httpx.AsyncBaseTransport | None = None
 
+# Admin-managed settings, pushed in by services/aurem_deploy_config.py. Env beats these.
+_RUNTIME: dict[str, Any] = {"key": None, "url": None, "enabled": True}
+
+
+def set_runtime_config(*, api_key: str | None, api_url: str | None, enabled: bool) -> None:
+    _RUNTIME.update({"key": api_key or None, "url": api_url or None, "enabled": bool(enabled)})
+
+
+def clear_runtime_config() -> None:
+    set_runtime_config(api_key=None, api_url=None, enabled=True)
+
 
 class AuremDeployError(Exception):
     """Deployer call failed. `message` is safe to show to a user."""
@@ -67,19 +81,25 @@ class AuremDeployForbidden(AuremDeployError):
 
 
 # ── config ───────────────────────────────────────────────────────────
-def _api_key() -> str:
-    key = (os.environ.get("AUREM_DEPLOY_API_KEY") or "").strip()
+def _key_or_none(ignore_switch: bool = False) -> str | None:
+    if not _RUNTIME["enabled"] and not ignore_switch:
+        return None  # the admin switch is a kill switch, whichever source holds the key
+    return (os.environ.get("AUREM_DEPLOY_API_KEY") or "").strip() or _RUNTIME["key"]
+
+
+def _api_key(ignore_switch: bool = False) -> str:
+    key = _key_or_none(ignore_switch)
     if not key:
         raise AuremDeployNotConfigured("Aurem Deploy is not configured.")
     return key
 
 
 def is_configured() -> bool:
-    return bool((os.environ.get("AUREM_DEPLOY_API_KEY") or "").strip())
+    return bool(_key_or_none())
 
 
 def base_url() -> str:
-    raw = (os.environ.get("AUREM_DEPLOY_API_URL") or "").strip() or DEFAULT_BASE_URL
+    raw = (os.environ.get("AUREM_DEPLOY_API_URL") or "").strip() or _RUNTIME["url"] or DEFAULT_BASE_URL
     parts = urlsplit(raw)
     ok = (
         parts.scheme in ("http", "https")
@@ -126,12 +146,13 @@ async def _request(
     params: dict | None = None,
     retry: bool = False,
     auth: bool = True,
+    ignore_switch: bool = False,
 ) -> Any:
     """One deployer call. Returns parsed JSON (dict or list)."""
     url = base_url() + path
     headers = {"Accept": "application/json"}
     if auth:
-        headers["Authorization"] = f"Bearer {_api_key()}"
+        headers["Authorization"] = f"Bearer {_api_key(ignore_switch)}"
     attempts = 1 + (_MAX_RETRIES if retry else 0)
     last: AuremDeployError | None = None
     for attempt in range(attempts):
@@ -231,9 +252,10 @@ async def get_project(project_id: str) -> dict:
     return _as_dict(await _request("GET", f"/projects/{pid}", retry=True))
 
 
-async def list_projects() -> list[dict]:
-    _api_key()
-    return _as_list(await _request("GET", "/projects", retry=True), "projects")
+async def list_projects(*, ignore_switch: bool = False) -> list[dict]:
+    """GET /projects. `ignore_switch` is only for the admin's read-only connection test."""
+    _api_key(ignore_switch)
+    return _as_list(await _request("GET", "/projects", retry=True, ignore_switch=ignore_switch), "projects")
 
 
 async def get_deploy(deploy_id: str, project_id: str | None = None) -> dict:

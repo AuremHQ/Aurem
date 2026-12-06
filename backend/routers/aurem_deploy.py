@@ -31,12 +31,15 @@ from fastapi import APIRouter, Header, HTTPException, Response
 from cto_services.auth import current_dev
 from cto_services.db import require_db
 from services import aurem_deploy_client as client
+from services import aurem_deploy_config as cfg
 from services import aurem_deploy_service as svc
 from services.rate_limiter import check_rate_limit_async
 from services.team_permissions import check_permission
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/projects", tags=["Aurem Deploy"])
+# Lets the UI ask "should I show the Deploy option?" - a yes/no only, never the settings.
+public_router = APIRouter(prefix="/aurem-deploy", tags=["Aurem Deploy"])
 
 DEPLOY_RATE_PER_MIN = 3
 READ_RATE_PER_MIN = 60
@@ -83,6 +86,11 @@ async def _authorize(authorization: str | None, level: str, project_id: str, *,
             {"deploy_id": deploy_id, "project_id": project_id, "user_id": account}, {"_id": 0})
         if not rec:
             raise _no_access()
+    try:
+        await cfg.load(db)  # admin-stored key / URL / on-off switch (env still wins)
+    except Exception as exc:  # noqa: BLE001 - a settings read failure must not become a 500 or leak text
+        logger.error("aurem-deploy: settings load failed error=%s", type(exc).__name__)
+        raise HTTPException(503, "Deploying is not available right now.") from None
     if not client.is_configured():
         raise HTTPException(503, "Deploying is not available right now.")
     limit = DEPLOY_RATE_PER_MIN if kind == "deploy" else READ_RATE_PER_MIN
@@ -138,3 +146,16 @@ async def get_deploy(project_id: str, deploy_id: str,
                      project_id, deploy_id, type(exc).__name__)
         raise HTTPException(500, "Couldn't read the deploy status.") from None
     return {"ok": True, **svc.public_view(out)}
+
+
+@public_router.get("/availability")
+async def availability(authorization: str | None = Header(None)) -> dict:
+    """True when an admin has configured Aurem Deploy and switched it on."""
+    await current_dev(authorization)
+    try:
+        return {"available": await cfg.is_available(require_db())}
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - last resort: log the type only
+        logger.error("aurem-deploy: availability failed error=%s", type(exc).__name__)
+        return {"available": False}

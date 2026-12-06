@@ -14,3 +14,8 @@ Class: sensitive. Mode: inline (no subagents). Branch: claude/eloquent-goodall-2
 Decisions: lazy deployer-project link on first Deploy (no hook in add_project); non-owned project -> 403 (single answer for missing/not-owned); create_project/trigger_deploy never auto-retried.
 
 Not pushed. Open items for the owner: set AUREM_DEPLOY_API_KEY (+ optional URL) on the VPS; verify the real deployer response shapes (see final report, Not tested).
+
+## Addendum 2026-12-06 (second request)
+- Rebuilt on current origin/main (the first branch shared no history with main).
+- Admin tab "Aurem Deploy" (Admin -> CONFIG): API URL, API key (encrypted at rest), on/off switch, connection test. Env wins; switch is a kill switch.
+- Users: Deploy panel appears on the Deploy page only when `GET /aurem-deploy/availability` says so.

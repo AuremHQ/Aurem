@@ -52,6 +52,9 @@ export const ADMIN_NAV = [
   { id: "feature_flags",   label: "Feature Flags",        route: "/admin/feature-flags",  group: "CONFIG", screenKeys: ["settings.switches"] },
   { id: "house_rules",     label: "House Rules V2",       route: "/admin/house-rules",    group: "CONFIG", screenKeys: ["ora.instructions"] },
   { id: "robot_guide",     label: "Robot Guide",          route: "/admin/robot-guide",    group: "CONFIG", screenKeys: ["ora.instructions"] },
+  // 2026-12-06 — Aurem Deploy API URL / key / on-off switch. Viewing needs settings.apikeys; changing
+  // anything is owner-only on the backend (services/admin_access_registry.py).
+  { id: "aurem_deploy",    label: "Aurem Deploy",         route: "/admin/aurem-deploy",   group: "CONFIG", screenKeys: ["settings.apikeys"] },
   // Folded in from the rail's rail-only ADMIN_ITEMS — previously
   // unreachable from inside the Admin sidebar (M4).
   { id: "api_keys",        label: "API Keys",             route: "/admin/api-keys",       group: "CONFIG", screenKeys: ["settings.apikeys"] },
