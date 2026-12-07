@@ -56,14 +56,21 @@ def test_sentry_active_after_module_import():
     # Force-reimport main with current env
     import importlib
     import sys
-    if "main" in sys.modules:
-        del sys.modules["main"]
-    import main  # noqa: F401  — import is the test
-    assert main.SENTRY_ACTIVE is True, (
-        f"Sentry should be active when SENTRY_DSN is set "
-        f"(dsn present={bool(os.environ.get('SENTRY_DSN'))}, "
-        f"active={main.SENTRY_ACTIVE})"
-    )
+    _prior_main = sys.modules.pop("main", None)
+    try:
+        import main  # noqa: F401  — import is the test
+        assert main.SENTRY_ACTIVE is True, (
+            f"Sentry should be active when SENTRY_DSN is set "
+            f"(dsn present={bool(os.environ.get('SENTRY_DSN'))}, "
+            f"active={main.SENTRY_ACTIVE})"
+        )
+    finally:
+        # put the original app module back — the fresh re-import above
+        # must not replace it for every later test file
+        if _prior_main is not None:
+            sys.modules["main"] = _prior_main
+        else:
+            sys.modules.pop("main", None)
 
 
 def test_sentry_test_admin_endpoint_registered():

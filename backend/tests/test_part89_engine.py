@@ -188,7 +188,7 @@ def eng(monkeypatch):
         _SERVICES_DIR / "ora_chat_v2" / "engine.py")
     assert spec is not None and spec.loader is not None
     engine = importlib.util.module_from_spec(spec)
-    sys.modules["services.ora_chat_v2.engine"] = engine
+    monkeypatch.setitem(sys.modules, "services.ora_chat_v2.engine", engine)  # restored after the test
     spec.loader.exec_module(engine)
 
     async def run(script, **kwargs):
@@ -392,7 +392,7 @@ def test_session_estimate_tokens_counts_list_content(monkeypatch):
         _SERVICES_DIR / "ora_chat" / "session.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["services.ora_chat.session"] = mod
+    monkeypatch.setitem(sys.modules, "services.ora_chat.session", mod)  # restored after the test
     spec.loader.exec_module(mod)
     content = [{"type": "text", "text": "x" * 7000},
                {"type": "image_url", "image_url": {"url": "u"}}]

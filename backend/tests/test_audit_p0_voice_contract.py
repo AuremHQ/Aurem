@@ -63,6 +63,25 @@ def _real_or_stub(name, fake):
     sys.modules[name] = fake
 
 
+_FAKED_SERVICE_NAMES = ("services.github_api_writer", "services.mode_e_auditor",
+                        "services.mode_d_debugger", "services.pat_vault")
+
+
+@pytest.fixture(autouse=True)
+def _restore_service_fakes():
+    """Tests below install fakes for these services via _real_or_stub;
+    put the original module objects back after each test so the fakes do
+    not shadow the real modules for later test files."""
+    _absent = object()
+    prior = {n: sys.modules.get(n, _absent) for n in _FAKED_SERVICE_NAMES}
+    yield
+    for n, mod in prior.items():
+        if mod is _absent:
+            sys.modules.pop(n, None)
+        else:
+            sys.modules[n] = mod
+
+
 def _install_stubs():
     async def _async_none(*a, **k):
         return None

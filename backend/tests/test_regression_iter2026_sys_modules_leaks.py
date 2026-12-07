@@ -36,6 +36,10 @@ LEAKY_FILES = [
     "test_part89_web_skills.py",
     "test_ssot_model_id_no_drift.py",
     "test_part12b_group4_routers.py",
+    "test_part89_free_scan_mount.py",
+    "test_audit_p0_voice_contract.py",
+    "test_iter96_sentry_live.py",
+    "test_part89_engine.py",
 ]
 
 _PROBE = textwrap.dedent(
@@ -43,8 +47,11 @@ _PROBE = textwrap.dedent(
     import importlib, json, os, sys
     sys.path.insert(0, os.getcwd())
     PRELOAD = (
-        "routers", "routers.chat", "routers.admin", "services",
-        "services.journey_watch", "services.local_tools", "services.dev_skills",
+        "routers", "routers.chat", "routers.admin", "routers.cto_projects",
+        "routers.cto_projects.github_browse", "routers.cto_projects.brain",
+        "main", "services",
+        "services.github_api_writer", "services.ora_chat.session",
+        "services.ora_chat_v2.engine", "services.journey_watch", "services.local_tools", "services.dev_skills",
         "services.web_skills", "services.llm", "services.retry_guard",
         "services.ora_chat", "services.ora_chat_v2", "services.usage",
         "cto_services", "cto_services.auth", "cto_services.db", "core.task_type",
@@ -55,7 +62,7 @@ _PROBE = textwrap.dedent(
         except Exception:
             pass
     WATCH = tuple(sorted(n for n in sys.modules
-                         if n.split(".")[0] in ("routers", "services", "core",
+                         if n.split(".")[0] in ("main", "routers", "services", "core",
                                                 "cto_services")))
     before = {n: id(sys.modules[n]) for n in WATCH}
 
@@ -69,7 +76,7 @@ _PROBE = textwrap.dedent(
                 out.append(n + " (replaced)")
         for n, m in list(sys.modules.items()):
             if (n not in before
-                    and n.split(".")[0] in ("routers", "services", "core", "cto_services")
+                    and n.split(".")[0] in ("main", "routers", "services", "core", "cto_services")
                     and getattr(m, "__spec__", None) is None):
                 out.append(n + " (fake added)")
         return out
