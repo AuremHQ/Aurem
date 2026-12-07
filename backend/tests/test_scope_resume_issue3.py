@@ -7,13 +7,14 @@ import asyncio
 import json
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import env_cfg
 import httpx
 import pytest
 import pytest_asyncio
+from dotenv import dotenv_values
 from fastapi import FastAPI, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
 from starlette.requests import Request
@@ -29,8 +30,13 @@ async def env(monkeypatch):
     from services import chat_helpers, ora_context, session_summary
     from services.ora_chat_v2 import llm_client
 
-    cfg = env_cfg.load()
-    mongo = AsyncIOMotorClient(cfg["MONGO_URL"], serverSelectionTimeoutMS=5000)
+    cfg = dotenv_values(Path(__file__).parents[1] / ".env")
+    # backend/.env is gitignored and absent in CI checkouts — the CI
+    # workflow sets MONGO_URL as a job env var instead, so fall back
+    # to os.environ when the file has no value.
+    import os as _os
+    mongo_url = cfg.get("MONGO_URL") or _os.environ["MONGO_URL"]
+    mongo = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=5000)
     db = mongo[f"scope_resume_test_{uuid.uuid4().hex[:12]}"]
     project = {"project_id": "p1", "user_id": "u1", "github_owner": "fixture",
                "github_repo": "repo", "branch": "test-branch", "installation_id": 123}

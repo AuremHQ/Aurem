@@ -129,12 +129,18 @@ async def test_visibility_kit_rerun_same_project_reuses_pr_not_duplicate(monkeyp
     day) and confirm it lands on the SAME branch and reuses the SAME
     PR instead of opening a second one."""
     from services.seo import visibility_apply as kit_apply
+    from services.seo import kit_engine as kit_facade
 
-    monkeypatch.setattr(kit_apply, "fetch_file", AsyncMock(return_value=None))
-    monkeypatch.setattr(kit_apply, "commit_files", AsyncMock(return_value={"sha": "abc"}))
-    monkeypatch.setattr(kit_apply, "resolve_git_identity",
+    # The Kit resolves its GitHub helpers through the kit_engine
+    # facade namespace at call time (kit_build/kit_ship import
+    # `services.seo.kit_engine as _facade`), so the mocks must land
+    # there — visibility_apply is only a thin delegate since the
+    # kit_engine split and patching names on it has no effect.
+    monkeypatch.setattr(kit_facade, "fetch_file", AsyncMock(return_value=None))
+    monkeypatch.setattr(kit_facade, "commit_files", AsyncMock(return_value={"sha": "abc"}))
+    monkeypatch.setattr(kit_facade, "resolve_git_identity",
                          AsyncMock(return_value=("ORA", "ora@aurem.dev")))
-    monkeypatch.setattr(kit_apply, "create_or_reuse_branch", AsyncMock(return_value=(True, None)))
+    monkeypatch.setattr(kit_facade, "create_or_reuse_branch", AsyncMock(return_value=(True, None)))
 
     call_log = []
 
@@ -146,7 +152,7 @@ async def test_visibility_kit_rerun_same_project_reuses_pr_not_duplicate(monkeyp
         return {"ok": True, "pr_url": "https://github.com/o/r/pull/55",
                 "pr_number": 55, "reused": True, "error": None}
 
-    monkeypatch.setattr(kit_apply, "open_or_reuse_pr", fake_open_or_reuse)
+    monkeypatch.setattr(kit_facade, "open_or_reuse_pr", fake_open_or_reuse)
 
     class _DB:
         class _State:

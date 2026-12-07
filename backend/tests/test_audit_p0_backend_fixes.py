@@ -313,26 +313,29 @@ def _state_as_of_line(user_tz):
     # 2026-12-07 CI fix: this used to install a sys.modules fake for
     # services.journey_watch with no restore — it shadowed the real
     # module for every later test file. Restore whatever was there.
+    # 2026-12-07 CI fix (round 2): install the fake UNCONDITIONALLY
+    # (saving + restoring the prior entry) instead of only when the
+    # name is absent — with the real module present, the helper used
+    # to run the REAL compute_journey_watch_card against _FakeDB,
+    # whose stub collections cannot satisfy its count_documents /
+    # find calls, so the clock test depended on sys.modules state
+    # left behind by whichever file ran before it.
     _jw_prior = sys.modules.get("services.journey_watch")
-    _jw_installed = False
-    if "services.journey_watch" not in sys.modules:
-        _jw = types.ModuleType("services.journey_watch")
+    _jw = types.ModuleType("services.journey_watch")
 
-        async def _fake_card(db, period_days=7):
-            return {"stalls_flagged": 0, "stalls_resolved": 0,
-                    "hardbreaks": 0, "active_stalls": 0, "by_stage": []}
+    async def _fake_card(db, period_days=7):
+        return {"stalls_flagged": 0, "stalls_resolved": 0,
+                "hardbreaks": 0, "active_stalls": 0, "by_stage": []}
 
-        _jw.compute_journey_watch_card = _fake_card
-        sys.modules["services.journey_watch"] = _jw
-        _jw_installed = True
+    _jw.compute_journey_watch_card = _fake_card
+    sys.modules["services.journey_watch"] = _jw
     try:
         block = asyncio.run(build_state_block(_FakeDB(), user_tz=user_tz))
     finally:
-        if _jw_installed:
-            if _jw_prior is None:
-                sys.modules.pop("services.journey_watch", None)
-            else:
-                sys.modules["services.journey_watch"] = _jw_prior
+        if _jw_prior is None:
+            sys.modules.pop("services.journey_watch", None)
+        else:
+            sys.modules["services.journey_watch"] = _jw_prior
     lines = block.splitlines()
     assert lines[0].startswith("[SYSTEM STATE")
     return lines[1]

@@ -55,6 +55,18 @@ class _FakeDB:
         self.cto_projects = _FakeColl(projs)
         self.dev_users    = _FakeColl([user])
 
+    def __getitem__(self, name):
+        return getattr(self, name)
+
+    def __getattr__(self, name):
+        # Unknown collections behave as empty — the Iter 307
+        # revocation gate in current_dev looks up `revoked_tokens`
+        # via db[...] on every authed request; without this the gate
+        # fails closed with 503 (Part VII fix 1(b)).
+        coll = _FakeColl([])
+        self.__dict__[name] = coll
+        return coll
+
 
 @pytest.fixture
 def client(monkeypatch):
@@ -80,11 +92,21 @@ def client(monkeypatch):
     ]
     db = _FakeDB(projs, user)
 
-    # Force the crypto.decrypt to just echo back a known token so we
-    # can match in the mocked httpx call.
-    async def fake_decrypt(uid, ct, kind=None):
-        return {"enc_pat_ok": "tok_ok", "enc_pat_404": "tok_404"}.get(ct)
-    monkeypatch.setattr("routers.repo_status.decrypt", fake_decrypt)
+    # 2026-06 PAT-removal — the router no longer decrypts a per-project
+    # PAT via a module-level `decrypt` (that seam is gone); tokens now
+    # come from services.pat_vault.get_repo_token_or_error, which is
+    # App-only (a project with no github_app installation yields
+    # app_installation_missing, never an OAuth fallback). Fake that
+    # seam so the endpoint's status mapping is exercised without
+    # minting real installation tokens.
+    async def fake_get_token(project):
+        tok = {"enc_pat_ok": "tok_ok", "enc_pat_404": "tok_404"}.get(
+            project.get("github_token"))
+        if tok:
+            return tok, None, None
+        return None, "app_installation_missing", "no GitHub App installation"
+    monkeypatch.setattr(
+        "services.pat_vault.get_repo_token_or_error", fake_get_token)
     # Wipe the cache across tests — clear the dict in place so the
     # router's `_CACHE` reference still points at the same object.
     from routers import repo_status as rs
@@ -135,7 +157,10 @@ def test_mixed_results(client, monkeypatch):
 
     assert by["p_ok"]["status"]    == "connected"
     assert by["p_ok"]["http_code"] == 200
-    assert by["p_ok"]["auth"]      == "pat"
+    # 2026-06 PAT-removal — the router hardcodes auth="github_app"
+    # for every live-checked row; there is no "pat" or "oauth" label
+    # any more (see get_repo_token_or_error in services/pat_vault.py).
+    assert by["p_ok"]["auth"]      == "github_app"
 
     assert by["p_404"]["status"] == "disconnected"
     assert by["p_404"]["http_code"] == 404
@@ -144,9 +169,13 @@ def test_mixed_results(client, monkeypatch):
     assert by["p_norepo"]["status"] == "disconnected"
     assert by["p_norepo"]["error"]  == "repo_not_set"
 
-    # OAuth fallback used because project had no PAT row.
-    assert by["p_oauth_only"]["status"] == "connected"
-    assert by["p_oauth_only"]["auth"]   == "oauth"
+    # No token can be minted for this project (no GitHub App
+    # installation) — 2026-06 PAT-removal removed the OAuth fallback,
+    # so it reports disconnected/app_installation_missing, never a
+    # green "oauth" dot.
+    assert by["p_oauth_only"]["status"] == "disconnected"
+    assert by["p_oauth_only"]["error"] == "app_installation_missing"
+    assert by["p_oauth_only"]["auth"] == "none"
 
 
 def test_bad_token_returns_disconnected(client):
@@ -179,13 +208,16 @@ def test_cache_ttl_coalesces(client):
         r1 = c.get("/api/aurem-dev/cto/projects/connection-status")
         r2 = c.get("/api/aurem-dev/cto/projects/connection-status")
     assert r1.status_code == 200 and r2.status_code == 200
-    # First call should fire 3 live checks (p_ok, p_404 with token,
-    # p_oauth_only via OAuth).  Second call should hit zero — all
-    # three cached entries are <8 s old.
-    assert call_count["n"] == 3
+    # First call should fire 2 live checks (p_ok, p_404 with token —
+    # p_oauth_only mints no token, so it never reaches GitHub).
+    # Second call should hit zero — both cached entries are <8 s old.
+    assert call_count["n"] == 2
 
 
-def test_network_error_marks_disconnected(client):
+def test_network_error_marks_unreachable(client):
+    # 2026-06 — a network failure is NOT a revocation: _check_one
+    # reports it as `unreachable` (distinct from disconnected) so
+    # the UI never renders it as "access revoked".
     c, _ = client
     import httpx
     class _Ctx:
@@ -196,6 +228,6 @@ def test_network_error_marks_disconnected(client):
     with patch("routers.repo_status.httpx.AsyncClient", return_value=_Ctx()):
         r = c.get("/api/aurem-dev/cto/projects/connection-status")
     by = {s["project_id"]: s for s in r.json()["statuses"]}
-    assert by["p_ok"]["status"] == "disconnected"
+    assert by["p_ok"]["status"] == "unreachable"
     assert by["p_ok"]["error"].startswith("network: TimeoutException")
     assert by["p_ok"]["http_code"] == 0

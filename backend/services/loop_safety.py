@@ -606,16 +606,24 @@ async def add_pr_label(
     """Attach a label to a PR/issue. Returns (ok, error). Best-effort —
     a label-attach failure must never block a ship that already
     landed a real commit + PR."""
+    from services.retry_guard import BreakerOpenError
     headers = {
         "Authorization": f"token {token}",
         "Accept":        "application/vnd.github+json",
         "User-Agent":    "aurem-pr-helper",
     }
-    r = await github_request_with_retry(
-        "POST",
-        f"https://api.github.com/repos/{owner}/{repo}/issues/{pr_number}/labels",
-        headers=headers, json={"labels": [label]},
-    )
+    try:
+        r = await github_request_with_retry(
+            "POST",
+            f"https://api.github.com/repos/{owner}/{repo}/issues/{pr_number}/labels",
+            headers=headers, json={"labels": [label]},
+        )
+    except (httpx.HTTPError, BreakerOpenError) as e:
+        # Best-effort by contract (see docstring + kit_ship's
+        # "logged, never fatal" comment): a transport failure or an
+        # open GitHub breaker must surface as (False, err), never
+        # raise into the ship path and abort a landed PR.
+        return False, f"label_{type(e).__name__}: {e}"
     if r.status_code in (200, 201):
         return True, None
     return False, f"label_status_{r.status_code}"

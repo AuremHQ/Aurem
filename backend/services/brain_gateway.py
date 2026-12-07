@@ -139,8 +139,36 @@ def _prompt_hmac(system: str, user: str) -> str | None:
 
 
 def _ensure_queue() -> asyncio.Queue:
-    global _write_queue
+    global _write_queue, _dropped_count
     if _write_queue is None:
+        _write_queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
+        return _write_queue
+    # Loop-binding guard (2026-12-07): asyncio.Queue binds to the
+    # first loop that uses it (_LoopBoundMixin, CPython 3.12) — a
+    # later .get()/.put_nowait() from a DIFFERENT loop raises
+    # RuntimeError instantly instead of suspending. The module-global
+    # queue outlives any one loop (each TestClient / test spins up a
+    # fresh portal loop), so a stale queue makes the drain worker
+    # spin: get() raises synchronously on every iteration, the outer
+    # except swallows it, and the worker's __step__ never yields —
+    # the whole loop wedges and TestClient close hangs forever
+    # (reproduced: 2nd TestClient in one process, ~380k
+    # dropped/sec, loop 100% inside _drain_forever). A queue bound
+    # to a dead loop is useless — its rows can never be drained —
+    # so replace it with a fresh one for the current loop and count
+    # its pending rows as dropped (fail-open, same as a full queue).
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        return _write_queue  # sync context, no loop — keep as-is
+    bound = getattr(_write_queue, "_loop", None)
+    if bound is not None and bound is not running:
+        _dropped_count += _write_queue.qsize()
+        logger.debug(
+            "brain_gateway queue bound to a dead loop, replacing "
+            "(%d pending rows dropped)",
+            _write_queue.qsize(),
+        )
         _write_queue = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
     return _write_queue
 
@@ -218,6 +246,13 @@ async def _drain_forever() -> None:
             # and stop future drains.
             _dropped_count += 1
             logger.debug("brain_gateway drain_forever swallowed: %r", e)
+            # Yield before retrying: if the error came from get()
+            # itself raising synchronously (e.g. a queue bound to a
+            # dead loop — see _ensure_queue), a bare `continue`
+            # spins inside a single __step__ forever and wedges the
+            # whole event loop. 50ms after an error is nothing for a
+            # background writer, and it makes a wedge impossible.
+            await asyncio.sleep(0.05)
 
 
 async def drain_once_for_tests() -> bool:
@@ -226,9 +261,10 @@ async def drain_once_for_tests() -> bool:
     worker instead. Returns False if the queue is empty/unset. Never
     raises, same outer-net guarantee as _drain_forever."""
     global _dropped_count
-    if _write_queue is None or _write_queue.empty():
+    queue = _ensure_queue()
+    if queue.empty():
         return False
-    row = await _write_queue.get()
+    row = await queue.get()
     try:
         await _write_one(row)
     except Exception as e:                                       # noqa: BLE001
