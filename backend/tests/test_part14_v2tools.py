@@ -30,12 +30,34 @@ def _load(name, path):
     return mod
 
 
-# --- real codebase_index, registered under its real dotted path -------
-# The fake `services`/`services.ora_chat` packages carry the REAL
-# __path__ (not []) so submodule imports (services.llm, services.usage,
-# ...) still resolve to the real files. An empty __path__ shadowed the
-# real package and broke `from services.X import Y` for every other
-# test file collected after this one.
+# --- fakes, scoped to THIS file's tests ------------------------------
+# The fake `services.journey_watch` (and the path-loaded
+# `services.ora_chat.codebase_index`) are installed in a module-scoped
+# fixture, NOT at import time: an import-time install stayed in
+# sys.modules from collection until this file's own tests ran, so every
+# test file that ran earlier saw the fake instead of the real module
+# (`ImportError: cannot import name 'journey_watch_loop'`). The fixture
+# puts back exactly the module objects that were there before.
+#
+# The fake `services`/`services.ora_chat` packages (only used when the
+# real ones cannot be imported) carry the REAL __path__ (not []) so
+# submodule imports (services.llm, services.usage, ...) still resolve.
+import pytest as _pytest_v2
+
+_ABSENT = object()
+_FAKED_NAMES = (
+    "services",
+    "services.ora_chat",
+    "services.ora_chat.codebase_index",
+    "services.journey_watch",
+    "part14_ora_tools",
+)
+
+journey_calls = []
+codebase = None
+tools = None
+
+
 def _real_or_stub(name, fake):
     """Install `fake` ONLY if the real module cannot be imported
     (same fix as tests/p1e_stubs.py)."""
@@ -47,48 +69,41 @@ def _real_or_stub(name, fake):
         sys.modules.setdefault(name, fake)
 
 
-services = types.ModuleType("services")
-services.__path__ = [str(BACKEND / "services")]
-ora_chat = types.ModuleType("services.ora_chat")
-ora_chat.__path__ = [str(BACKEND / "services" / "ora_chat")]
-_real_or_stub("services", services)
-_real_or_stub("services.ora_chat", ora_chat)
-codebase = _load("services.ora_chat.codebase_index",
-                 BACKEND / "services" / "ora_chat" / "codebase_index.py")
-sys.modules["services.ora_chat.codebase_index"] = codebase
-
-# --- fake journey_watch (records what period_days it was given) -------
-journey_calls = []
-journey_watch = types.ModuleType("services.journey_watch")
-
-
-async def _fake_card(db, period_days=7):
-    journey_calls.append(period_days)
-    return {"ok": True, "period_days": period_days}
-
-
-journey_watch.compute_journey_watch_card = _fake_card
-sys.modules["services.journey_watch"] = journey_watch
-
-tools = _load("part14_ora_tools",
-              BACKEND / "services" / "ora_chat_v2" / "tools.py")
-
-# 2026-12-07 CI fix: the services.journey_watch fake installed above
-# (and the path-loaded services.ora_chat.codebase_index) used to stay
-# in sys.modules for the whole pytest session, shadowing the real
-# modules for every test file collected after this one. This file's
-# tests need the fake while they run (the tools module bound it at
-# load time, and journey_calls assertions read it), so the install
-# stays — but it is popped when this module's tests finish, so later
-# files import the real modules normally.
-import pytest as _pytest_v2
-
-
 @_pytest_v2.fixture(scope="module", autouse=True)
-def _restore_v2_stubs_after_module():
-    yield
-    for _name in ("services.journey_watch", "services.ora_chat.codebase_index"):
-        sys.modules.pop(_name, None)
+def _v2_fakes():
+    global codebase, tools
+    saved = {n: sys.modules.get(n, _ABSENT) for n in _FAKED_NAMES}
+    services = types.ModuleType("services")
+    services.__path__ = [str(BACKEND / "services")]
+    ora_chat = types.ModuleType("services.ora_chat")
+    ora_chat.__path__ = [str(BACKEND / "services" / "ora_chat")]
+    _real_or_stub("services", services)
+    _real_or_stub("services.ora_chat", ora_chat)
+    codebase = _load("services.ora_chat.codebase_index",
+                     BACKEND / "services" / "ora_chat" / "codebase_index.py")
+    sys.modules["services.ora_chat.codebase_index"] = codebase
+
+    # --- fake journey_watch (records what period_days it was given) ---
+    journey_calls.clear()
+    journey_watch = types.ModuleType("services.journey_watch")
+
+    async def _fake_card(db, period_days=7):
+        journey_calls.append(period_days)
+        return {"ok": True, "period_days": period_days}
+
+    journey_watch.compute_journey_watch_card = _fake_card
+    sys.modules["services.journey_watch"] = journey_watch
+
+    tools = _load("part14_ora_tools",
+                  BACKEND / "services" / "ora_chat_v2" / "tools.py")
+    try:
+        yield
+    finally:
+        for _name, _prior in saved.items():
+            if _prior is _ABSENT:
+                sys.modules.pop(_name, None)
+            else:
+                sys.modules[_name] = _prior
 
 
 # --- fake async Mongo ----------------------------------------------------

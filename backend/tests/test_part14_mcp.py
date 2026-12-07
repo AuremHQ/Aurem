@@ -18,6 +18,13 @@ from pathlib import Path
 
 import pytest
 
+import sysmodules_scope  # noqa: E402
+
+# Everything this file does to sys.modules at import time is captured and
+# reverted right after the loading block (see below), then re-applied only
+# while this file's own tests run.
+_SCOPE_SNAP = sysmodules_scope.snapshot()
+
 BACKEND = Path(os.environ.get(
     "PART14_BACKEND", Path(__file__).resolve().parents[1]))
 SERVICES = BACKEND / "services"
@@ -336,24 +343,17 @@ _restore_stubs()
 import pytest as _pytest_mcp
 
 
+_SCOPE = sysmodules_scope.capture_and_revert(_SCOPE_SNAP)
+
+
 @_pytest_mcp.fixture(scope="module", autouse=True)
-def _restore_kept_stubs_after_module():
-    yield
-    for _name, _prior in list(_SAVED.items()):
-        if _prior is not _MISSING:
-            sys.modules[_name] = _prior
-        else:
-            # 2026-12-07 CI fix: restore the fake's eagerly-resolved
-            # real module instead of popping (see _mod above).
-            _cur = sys.modules.get(_name)
-            _real = getattr(_cur, "_real_module", None) if _cur is not None else None
-            if _real is not None:
-                sys.modules[_name] = _real
-            else:
-                sys.modules.pop(_name, None)
-        del _SAVED[_name]
-    for _name in ("services.local_tools", "part14_mcp_router"):
-        sys.modules.pop(_name, None)
+def _scoped_mcp_modules():
+    """Install the stubs / path-loaded real modules this file's tests
+    address through sys.modules ONLY while they run; the exact prior
+    module objects are put back afterwards (no leak in either
+    direction — see tests/sysmodules_scope.py)."""
+    with sysmodules_scope.applied(_SCOPE):
+        yield
 
 
 def _run(coro):

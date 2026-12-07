@@ -224,6 +224,8 @@ class _StubbedLoopRouter:
     used only inside endpoint functions). Restores sys.modules on
     exit so no other test file sees the stubs."""
 
+    _ABSENT = object()
+
     def __init__(self):
         self.saved = {}
         self.added = []
@@ -243,6 +245,18 @@ class _StubbedLoopRouter:
         async def _current_dev(authorization=None):
             return {"user_id": "u1", "tier": "pro"}
 
+        # Remember the REAL routers / routers.loop (and the `loop`
+        # attribute the import binds on the routers package) so __exit__
+        # can put them back instead of popping them — popping the real
+        # `routers` package made every later file re-import a fresh copy.
+        _ABS = _StubbedLoopRouter._ABSENT
+        import routers as _routers_pkg
+        self._prior = {
+            "routers": sys.modules.get("routers", _ABS),
+            "routers.loop": sys.modules.get("routers.loop", _ABS),
+            "attr_loop": getattr(_routers_pkg, "loop", _ABS),
+        }
+        sys.modules.pop("routers.loop", None)  # import below must bind the stubs
         self._stub("cto_services")
         self._stub("cto_services.auth", current_dev=_current_dev)
         self._stub("cto_services.db", get_db=lambda: None)
@@ -260,8 +274,19 @@ class _StubbedLoopRouter:
         for name in self.added:
             sys.modules.pop(name, None)
         sys.modules.update(self.saved)
-        for name in ("routers.loop", "routers"):
-            sys.modules.pop(name, None)
+        _ABS = _StubbedLoopRouter._ABSENT
+        import routers as _routers_pkg
+        for name in ("routers", "routers.loop"):
+            prior = self._prior[name]
+            if prior is _ABS:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = prior
+        if self._prior["attr_loop"] is _ABS:
+            if hasattr(_routers_pkg, "loop"):
+                delattr(_routers_pkg, "loop")
+        else:
+            _routers_pkg.loop = self._prior["attr_loop"]
         return False
 
 
