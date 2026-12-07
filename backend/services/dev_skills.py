@@ -31,6 +31,7 @@ from typing import Optional
 
 import httpx
 
+from cto_services.db import get_db  # noqa: F401 - module attr patched by test_iter205
 from services.http import ext_client
 
 from .repo_context import _fetch_file as _gh_fetch_file
