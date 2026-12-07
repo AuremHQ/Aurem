@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import pytest_asyncio
-from dotenv import dotenv_values
+import env_cfg
 from fastapi import FastAPI, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
 
@@ -24,7 +24,7 @@ async def flow(monkeypatch):
     from routers.cto_projects import management
     from services import github_app, onboarding_first_scan, project_onboarding_scan
 
-    env = dotenv_values(Path(__file__).parents[1] / ".env")
+    env = env_cfg.load()
     mongo = AsyncIOMotorClient(env["MONGO_URL"], serverSelectionTimeoutMS=5000)
     db_name = f"{env['DB_NAME'][:20]}_connect_test_{uuid.uuid4().hex[:10]}"
     db = mongo[db_name]
@@ -93,7 +93,7 @@ async def test_regression_callback_then_explicit_add_persists_across_clients(flo
     probe.assert_awaited_once_with(42001, "fixture-org", "new-repo")
 
     # A new database client proves persistence is not an in-memory response.
-    cfg = dotenv_values(Path(__file__).parents[1] / ".env")
+    cfg = env_cfg.load()
     fresh_client = AsyncIOMotorClient(cfg["MONGO_URL"])
     try:
         persisted = await fresh_client[db.name].cto_projects.find_one({"project_id": project_id})

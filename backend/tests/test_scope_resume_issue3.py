@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import pytest_asyncio
-from dotenv import dotenv_values
+import env_cfg
 from fastapi import FastAPI, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
 from starlette.requests import Request
@@ -30,7 +30,7 @@ async def env(monkeypatch):
     from services import chat_helpers, ora_context, session_summary
     from services.ora_chat_v2 import llm_client
 
-    cfg = dotenv_values(Path(__file__).parents[1] / ".env")
+    cfg = env_cfg.load()
     mongo = AsyncIOMotorClient(cfg["MONGO_URL"], serverSelectionTimeoutMS=5000)
     db = mongo[f"scope_resume_test_{uuid.uuid4().hex[:12]}"]
     project = {"project_id": "p1", "user_id": "u1", "github_owner": "fixture",

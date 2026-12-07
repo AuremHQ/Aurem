@@ -21,8 +21,8 @@ def _email():
 
 @pytest.fixture(scope="module")
 def mongo():
-    from dotenv import dotenv_values
-    env = dotenv_values("/app/backend/.env")
+    import env_cfg
+    env = env_cfg.load("/app/backend/.env")
     client = MongoClient(env["MONGO_URL"])
     db = client[env["DB_NAME"]]
     created = []
