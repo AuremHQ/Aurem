@@ -73,3 +73,39 @@ def applied(wanted):
     finally:
         for name, mod in prior.items():
             _set(name, mod)
+
+
+def capture_names(names):
+    """Remember, for each dotted module name, the object in sys.modules
+    AND the attribute its parent package binds for it. A fresh
+    ``importlib.import_module`` of a name evicted from sys.modules
+    rebinds the parent attribute to the new copy, so restoring only
+    sys.modules leaves ``from pkg import mod`` returning a different
+    object than ``import pkg.mod`` (patches then miss)."""
+    state = {}
+    for name in names:
+        parent_name, _, leaf = name.rpartition(".")
+        parent = sys.modules.get(parent_name) if parent_name else None
+        state[name] = (
+            sys.modules.get(name, _ABSENT),
+            getattr(parent, leaf, _ABSENT) if parent is not None else _ABSENT,
+        )
+    return state
+
+
+def restore_names(state):
+    """Undo whatever happened to the names recorded by capture_names."""
+    for name, (mod, attr) in state.items():
+        _set(name, mod)
+        parent_name, _, leaf = name.rpartition(".")
+        parent = sys.modules.get(parent_name) if parent_name else None
+        if parent is None:
+            continue
+        if attr is _ABSENT:
+            if hasattr(parent, leaf):
+                try:
+                    delattr(parent, leaf)
+                except AttributeError:
+                    pass
+        else:
+            setattr(parent, leaf, attr)

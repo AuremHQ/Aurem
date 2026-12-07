@@ -68,7 +68,11 @@ def test_real_chat_package_still_exposes_deps_after_stub_roundtrip():
 def test_modules_created_by_stubs_but_absent_before_are_removed():
     _real_modules()
     p1c = _load_p1c()
-    sys.modules.pop("routers_registry", None)
-    created = p1c._install_router_stubs(include_probe=False)
-    p1c._remove_modules(created)
-    assert "routers_registry" not in sys.modules
+    prior_registry = sys.modules.pop("routers_registry", None)
+    try:
+        created = p1c._install_router_stubs(include_probe=False)
+        p1c._remove_modules(created)
+        assert "routers_registry" not in sys.modules
+    finally:
+        if prior_registry is not None:  # leave sys.modules as we found it
+            sys.modules["routers_registry"] = prior_registry

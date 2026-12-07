@@ -67,3 +67,46 @@ def test_no_changes_means_empty_scope():
     assert scope.capture_and_revert(snap) == {}
     with scope.applied({}):
         pass
+
+
+def test_capture_and_restore_names_repairs_parent_attribute_too():
+    parent = types.ModuleType("lane_d_scope_parent")
+    real = types.ModuleType("lane_d_scope_parent.child")
+    parent.child = real
+    sys.modules["lane_d_scope_parent"] = parent
+    sys.modules["lane_d_scope_parent.child"] = real
+    try:
+        state = scope.capture_names(["lane_d_scope_parent.child"])
+        # a re-import elsewhere replaces the module AND rebinds the attribute
+        second = types.ModuleType("lane_d_scope_parent.child")
+        sys.modules["lane_d_scope_parent.child"] = second
+        parent.child = second
+        scope.restore_names(state)
+        assert sys.modules["lane_d_scope_parent.child"] is real
+        assert parent.child is real
+    finally:
+        sys.modules.pop("lane_d_scope_parent", None)
+        sys.modules.pop("lane_d_scope_parent.child", None)
+
+
+def test_restore_names_removes_names_and_attributes_that_did_not_exist():
+    parent = types.ModuleType("lane_d_scope_parent2")
+    sys.modules["lane_d_scope_parent2"] = parent
+    try:
+        state = scope.capture_names(["lane_d_scope_parent2.child"])
+        new = types.ModuleType("lane_d_scope_parent2.child")
+        sys.modules["lane_d_scope_parent2.child"] = new
+        parent.child = new
+        scope.restore_names(state)
+        assert "lane_d_scope_parent2.child" not in sys.modules
+        assert not hasattr(parent, "child")
+    finally:
+        sys.modules.pop("lane_d_scope_parent2", None)
+        sys.modules.pop("lane_d_scope_parent2.child", None)
+
+
+def test_restore_names_tolerates_missing_parent_package():
+    state = scope.capture_names(["lane_d_no_parent_here.child"])
+    sys.modules["lane_d_no_parent_here.child"] = types.ModuleType("x")
+    scope.restore_names(state)
+    assert "lane_d_no_parent_here.child" not in sys.modules

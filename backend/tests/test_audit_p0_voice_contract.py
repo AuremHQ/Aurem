@@ -72,14 +72,13 @@ def _restore_service_fakes():
     """Tests below install fakes for these services via _real_or_stub;
     put the original module objects back after each test so the fakes do
     not shadow the real modules for later test files."""
-    _absent = object()
-    prior = {n: sys.modules.get(n, _absent) for n in _FAKED_SERVICE_NAMES}
+    import sysmodules_scope
+    state = sysmodules_scope.capture_names(_FAKED_SERVICE_NAMES)
     yield
-    for n, mod in prior.items():
-        if mod is _absent:
-            sys.modules.pop(n, None)
-        else:
-            sys.modules[n] = mod
+    # also repairs the parent attribute: the fakes' lazy __getattr__
+    # re-imports the real module, which rebinds `services.<name>` to a
+    # second copy that sys.modules no longer holds.
+    sysmodules_scope.restore_names(state)
 
 
 def _install_stubs():

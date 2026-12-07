@@ -28,15 +28,11 @@ def _restore_evicted_service_modules():
     services.dev_skills / services.smart_router to prove a clean import.
     Put the original module objects back afterwards so the re-imported
     copies do not replace the real ones for every later test file."""
-    names = ("services.dev_skills", "services.smart_router")
-    absent = object()
-    prior = {n: sys.modules.get(n, absent) for n in names}
+    import sysmodules_scope
+    state = sysmodules_scope.capture_names(
+        ("services.dev_skills", "services.smart_router"))
     yield
-    for n, mod in prior.items():
-        if mod is absent:
-            sys.modules.pop(n, None)
-        else:
-            sys.modules[n] = mod
+    sysmodules_scope.restore_names(state)  # sys.modules AND parent attribute
 
 sys.path.insert(0, "/app/backend")
 

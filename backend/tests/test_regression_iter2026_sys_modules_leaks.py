@@ -66,6 +66,24 @@ _PROBE = textwrap.dedent(
                                                 "cto_services")))
     before = {n: id(sys.modules[n]) for n in WATCH}
 
+    def attr_mismatches():
+        # Dotted modules whose parent package attribute is a DIFFERENT
+        # object than sys.modules[name] (a second copy was imported).
+        bad = set()
+        for n, m in list(sys.modules.items()):
+            if "." not in n or n.split(".")[0] not in ("main", "routers", "services", "core", "cto_services"):
+                continue
+            parent, leaf = n.rsplit(".", 1)
+            pm = sys.modules.get(parent)
+            if pm is None or not hasattr(pm, leaf):
+                continue
+            attr = getattr(pm, leaf)
+            if isinstance(attr, type(sys)) and attr is not m:
+                bad.add(n)
+        return bad
+
+    mismatch_before = attr_mismatches()
+
     def diff():
         out = []
         for n, i in before.items():
@@ -74,6 +92,8 @@ _PROBE = textwrap.dedent(
                 out.append(n + " (removed)")
             elif id(m) != i:
                 out.append(n + " (replaced)")
+        for n in sorted(attr_mismatches() - mismatch_before):
+            out.append(n + " (parent attribute != sys.modules)")
         for n, m in list(sys.modules.items()):
             if (n not in before
                     and n.split(".")[0] in ("main", "routers", "services", "core", "cto_services")
