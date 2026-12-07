@@ -32,10 +32,15 @@ describe("Admin → Aurem Deploy tab", () => {
     expect(item).toMatchObject({ route: "/admin/aurem-deploy", group: "CONFIG" });
   });
 
+  // Importing Admin.jsx (2793 lines + its graph) takes ~4.3s of
+  // transform even unloaded — over the 5s default timeout on a loaded
+  // machine. The assertion (loads without a missing-icon error) is
+  // unchanged; only the budget is raised so the import itself can't
+  // flake the test.
   it("Admin.jsx loads without a missing-icon reference error", async () => {
     const mod = await import("../Admin.jsx");
     expect(typeof mod.default).toBe("function");
-  });
+  }, 30000);
 
   it("opening the tab renders the Aurem Deploy settings component", async () => {
     // jsdom has no matchMedia; the admin shell asks for it
@@ -50,5 +55,5 @@ describe("Admin → Aurem Deploy tab", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByTestId("stub-aurem-deploy-admin")).toBeInTheDocument();
-  });
+  }, 30000);
 });

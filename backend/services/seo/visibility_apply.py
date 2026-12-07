@@ -11,6 +11,7 @@ from services.seo.kit_engine import (
     ADVISORY_ITEMS,
     IMPLEMENTED_AUTO_ITEMS,
     KitOptions,
+    _domain_from_url,
     run_visibility_kit,
 )
 

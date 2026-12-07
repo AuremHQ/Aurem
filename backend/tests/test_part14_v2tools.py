@@ -73,6 +73,23 @@ sys.modules["services.journey_watch"] = journey_watch
 tools = _load("part14_ora_tools",
               BACKEND / "services" / "ora_chat_v2" / "tools.py")
 
+# 2026-12-07 CI fix: the services.journey_watch fake installed above
+# (and the path-loaded services.ora_chat.codebase_index) used to stay
+# in sys.modules for the whole pytest session, shadowing the real
+# modules for every test file collected after this one. This file's
+# tests need the fake while they run (the tools module bound it at
+# load time, and journey_calls assertions read it), so the install
+# stays — but it is popped when this module's tests finish, so later
+# files import the real modules normally.
+import pytest as _pytest_v2
+
+
+@_pytest_v2.fixture(scope="module", autouse=True)
+def _restore_v2_stubs_after_module():
+    yield
+    for _name in ("services.journey_watch", "services.ora_chat.codebase_index"):
+        sys.modules.pop(_name, None)
+
 
 # --- fake async Mongo ----------------------------------------------------
 class FakeCursor:

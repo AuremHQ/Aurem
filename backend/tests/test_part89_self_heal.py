@@ -50,11 +50,11 @@ def healer(monkeypatch):
     if "core" not in sys.modules:
         core_pkg = types.ModuleType("core")
         core_pkg.__path__ = [str(_BACKEND_DIR / "core")]
-        sys.modules["core"] = core_pkg
+        monkeypatch.setitem(sys.modules, "core", core_pkg)  # 2026-12-07 CI fix: via monkeypatch so the fake package is removed after the test (it used to leak into later files).
     if "core.parliament" not in sys.modules:
         parl_pkg = types.ModuleType("core.parliament")
         parl_pkg.__path__ = [str(_PARLIAMENT_DIR)]
-        sys.modules["core.parliament"] = parl_pkg
+        monkeypatch.setitem(sys.modules, "core.parliament", parl_pkg)  # 2026-12-07 CI fix: via monkeypatch (see above).
 
     calls: list[dict] = []
 

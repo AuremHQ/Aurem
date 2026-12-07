@@ -47,7 +47,11 @@ const STALE_INSTALL = {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
-  api.post.mockResolvedValue({ data: { ok: true } });
+  // Fix #1 (2026-11-17): the hook mints a link token on mount AND in
+  // startConnect(). The mock must resolve a link_token — { ok: true }
+  // makes the mint throw "empty link token", whose .catch closes the
+  // popup and stops polling, so no poll tick ever runs.
+  api.post.mockResolvedValue({ data: { link_token: "test-link-token" } });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -82,7 +86,7 @@ describe("2026-09-09 — full isolation: freshInstallIds", () => {
   });
 
   it("t_postmessage_success_marks_exact_installation_fresh", async () => {
-    const popup = { closed: false, close: vi.fn() };
+    const popup = { closed: false, close: vi.fn(), location: {} };
     vi.spyOn(window, "open").mockReturnValue(popup);
     api.get.mockResolvedValue({
       data: { installation_active: false, installations: [], state: "pending" },
@@ -114,7 +118,7 @@ describe("2026-09-09 — full isolation: freshInstallIds", () => {
 
   it("t_poll_diff_marks_brand_new_installation_fresh_even_with_stale_history", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const fakePopup = { close: vi.fn(), closed: false };
+    const fakePopup = { close: vi.fn(), closed: false, location: {} }; // location:{} — startConnect mints a link token then sets popup.location.href; without it the mint .then throws and its .catch aborts the flow (popup closed, polling stopped).
     vi.stubGlobal("open", vi.fn(() => fakePopup));
     // Pre-existing stale installation already active at mount time.
     api.get.mockResolvedValueOnce({
@@ -162,7 +166,7 @@ describe("2026-09-09 — full isolation: freshInstallIds", () => {
     // `auravw` must become fresh; `VeroCapper` must NOT leak in just
     // because SOME connect session happened.
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const fakePopup = { close: vi.fn(), closed: false };
+    const fakePopup = { close: vi.fn(), closed: false, location: {} }; // location:{} — startConnect mints a link token then sets popup.location.href; without it the mint .then throws and its .catch aborts the flow (popup closed, polling stopped).
     vi.stubGlobal("open", vi.fn(() => fakePopup));
 
     const auravwBefore = {
@@ -224,7 +228,7 @@ describe("2026-09-09 — full isolation: freshInstallIds", () => {
     // unchanged installation — has to actually wait for something
     // new/changed.
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const fakePopup = { close: vi.fn(), closed: false };
+    const fakePopup = { close: vi.fn(), closed: false, location: {} }; // location:{} — startConnect mints a link token then sets popup.location.href; without it the mint .then throws and its .catch aborts the flow (popup closed, polling stopped).
     vi.stubGlobal("open", vi.fn(() => fakePopup));
 
     // Mount: account already has 1 pre-existing installation (from a

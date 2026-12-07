@@ -12,7 +12,12 @@ import { renderHook, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("../../lib/api", () => ({
-  api: { get: vi.fn() },
+  // Fix #1 (2026-11-17) added a link-token mint: the hook POSTs
+  // /github/oauth/link-token on mount AND in startConnect(). The mock
+  // must provide `post` resolving a link_token, otherwise startConnect
+  // throws synchronously (or its mint .catch aborts the flow: popup
+  // closed + polling stopped) and no poll tick ever runs.
+  api: { get: vi.fn(), post: vi.fn() },
   API_BASE: "https://api.test",
   getToken: () => "fake-token",
 }));
@@ -23,12 +28,16 @@ import { api } from "../../lib/api";
 import { trackFunnel } from "../../lib/githubFunnel";
 
 function fakePopup() {
-  return { closed: false, close: vi.fn() };
+  // location:{} — startConnect's mint navigates the popup via
+  // popup.location.href; without it the mint .then throws and its
+  // .catch aborts the connect flow (popup closed, polling stopped).
+  return { closed: false, close: vi.fn(), location: {} };
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  api.post.mockResolvedValue({ data: { link_token: "test-link-token" } });
 });
 afterEach(() => { vi.useRealTimers(); });
 

@@ -72,17 +72,29 @@ def _delegating_fake(name, **attrs):
     fake = types.ModuleType(name)
     for _k, _v in attrs.items():
         setattr(fake, _k, _v)
-    _real = [None]
+    # 2026-12-07 CI fix: resolve the real module ONCE, up front, and
+    # keep that exact object (also stored as fake._real_module so
+    # teardowns can restore it). The old __getattr__ popped the fake
+    # out of sys.modules and re-imported, creating a SECOND real
+    # module object — and the import system then bound the parent
+    # package's attribute to #2 while sys.modules (after teardown
+    # restore) held #1, so `from <pkg> import <name>` (package
+    # attribute) and sys.modules lookups disagreed and get_db/set_db
+    # talked to different stores (phase2c 503s in the full suite;
+    # small pair runs passed because the split needs the fake's
+    # __getattr__ to fire first). Never pop/re-import here.
+    _real = sys.modules.get(name)
+    if _real is None:
+        try:
+            _real = importlib.import_module(name)
+        except Exception:  # noqa: BLE001 — no real module: fake stands alone
+            _real = None
+    fake._real_module = _real
 
     def __getattr__(attr):
-        if _real[0] is None:
-            saved = sys.modules.pop(name, None)
-            try:
-                _real[0] = importlib.import_module(name)
-            finally:
-                if saved is not None:
-                    sys.modules[name] = saved
-        return getattr(_real[0], attr)
+        if _real is None:
+            raise AttributeError(attr)
+        return getattr(_real, attr)
 
     fake.__getattr__ = __getattr__
     return fake
@@ -163,11 +175,56 @@ def _install_stubs() -> None:
     sys.modules.setdefault("routers", routers)
 
 
-_install_stubs()
+# 2026-12-07 CI fix: the import-time sys.modules fakes are NOT
+# installed here any more. The delegating fakes above are still
+# needed by this file's own tests — the two route-invalidate /
+# purge tests call the handlers with a placeholder token and rely
+# on the fake current_dev returning the admin user, and the SWR
+# fixture patches the fake cto_services.db's get_db — but leaving
+# them installed from collection time shadowed the real modules
+# for every test file collected after this one (401/503/TypeError
+# cascades). So _install_stubs() now runs in the module-scoped
+# fixture below (setup before this file's first test, teardown
+# restores the real modules right after its last test), and the
+# router modules that bound fake names at import are evicted so
+# later files re-import them against the real modules.
 
 import services.admin_analytics_cache as swr_mod  # noqa: E402
 import services.route_cache as route_cache  # noqa: E402
 from services.admin_access_registry import ADMIN_ROUTE_REGISTRY  # noqa: E402
+
+
+_STUB_NAMES = ("cto_services", "cto_services.auth", "cto_services.db",
+               "services", "services.http", "routers")
+# Modules that bind names from the faked packages at import time
+# (imported inside this file's tests) — evicted at teardown so
+# later files re-import them against the restored real modules.
+_BOUND_MODULES = ("routers.admin_ops_config", "routers._admin_common",
+                  "routers.admin")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _part15_stubs():
+    _prior = {n: sys.modules.get(n, None) for n in _STUB_NAMES}
+    _install_stubs()
+    yield
+    for _n, _p in _prior.items():
+        if _p is not None:
+            sys.modules[_n] = _p
+        else:
+            # 2026-12-07 CI fix: do NOT just pop — the delegating fake
+            # resolved the real module eagerly at install time; restore
+            # that exact object so `from <pkg> import <name>` (package
+            # attribute) and sys.modules keep agreeing. Popping would
+            # let the next import create a second real object.
+            _cur = sys.modules.get(_n)
+            _real = getattr(_cur, "_real_module", None) if _cur is not None else None
+            if _real is not None:
+                sys.modules[_n] = _real
+            else:
+                sys.modules.pop(_n, None)
+    for _m in _BOUND_MODULES:
+        sys.modules.pop(_m, None)
 
 
 # ─── Fake Mongo (for mongo_swr_cache) ───────────────────────────────

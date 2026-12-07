@@ -684,12 +684,24 @@ class TestMcpWarmGraphAgent:
         assert "breakdown_7d" in r.json()
 
     def test_graph_status(self, client, fake_db):
+        # 2026-12-07 CI fix: this used to seed cto_projects.graph_built_at
+        # and expect has_graph True — but the endpoint was fixed
+        # 2026-08-27 (Journey Watch Finding 2) to read db.project_graphs,
+        # the collection build_graph actually writes; graph_built_at on
+        # cto_projects is a field no code path ever writes. Seed the
+        # project_graphs row the endpoint really reads.
+        now = time.time()
         fake_db.cto_projects.rows.append({
-            "project_id": "p1", "name": "Widgets", "graph_built_at": time.time(),
+            "project_id": "p1", "name": "Widgets",
+        })
+        fake_db.project_graphs.rows.append({
+            "project_id": "p1", "built_at": now, "file_count": 42,
         })
         r = client.get("/api/aurem-dev/admin/graph-status", headers=AUTH)
         assert r.status_code == 200
         assert r.json()["rows"][0]["has_graph"] is True
+        assert r.json()["rows"][0]["graph_built_at"] == now
+        assert r.json()["rows"][0]["graph_node_count"] == 42
 
     def test_agent_performance(self, client, fake_db):
         now = time.time()

@@ -189,23 +189,29 @@ def configured(rsa_pem):
 
 
 @pytest.fixture
-def client(fake_db):
+def client(fake_db, monkeypatch):
     """A minimal FastAPI app mounted with only the github_app router.
     All db dependencies point at the fake in-memory Mongo."""
     from routers import github_app as router_mod
 
     # Patch get_db / require_db in every module the router touches.
+    # 2026-12-07 CI fix: the old manual save/restore read
+    # `router_mod.get_db` — but routers/github_app.py never imports
+    # get_db at module top, so that read raised AttributeError AFTER
+    # the two _dbmod lambdas were already installed; the fixture then
+    # errored at setup, the post-yield restore never ran, and the
+    # leaked lambdas returned THIS fixture's _FakeDB (no `cto_tasks`)
+    # for every later test in the process (phase2c 101 failures in the
+    # full suite). monkeypatch restores everything at test end even
+    # when setup fails part-way, and raising=False covers the
+    # never-imported router attribute.
     from cto_services import db as _dbmod
-    old_get_db = _dbmod.get_db
-    old_require_db = _dbmod.require_db
-    _dbmod.get_db = lambda: fake_db
-    _dbmod.require_db = lambda: fake_db
+    monkeypatch.setattr(_dbmod, "get_db", lambda: fake_db)
+    monkeypatch.setattr(_dbmod, "require_db", lambda: fake_db)
 
     # Also patch the imports the router grabbed at module load time.
-    old_router_get_db = router_mod.get_db
-    old_router_require_db = router_mod.require_db
-    router_mod.get_db = lambda: fake_db
-    router_mod.require_db = lambda: fake_db
+    monkeypatch.setattr(router_mod, "get_db", lambda: fake_db, raising=False)
+    monkeypatch.setattr(router_mod, "require_db", lambda: fake_db)
 
     # Patch current_dev so we don't need real JWT machinery.
     async def _fake_current_dev(auth):
@@ -216,29 +222,27 @@ def client(fake_db):
         # Tokens map directly to user_id in tests.
         return {"user_id": token, "email": f"{token}@example.com"}
 
-    old_current_dev = router_mod.current_dev
-    router_mod.current_dev = _fake_current_dev
+    monkeypatch.setattr(router_mod, "current_dev", _fake_current_dev)
+
+    # 2026-12-07: install_kickoff resolves the user via
+    # resolve_github_nav_user (imported at router top), which calls
+    # the REAL cto_services.auth.current_dev internally — patching
+    # router current_dev alone leaves the 401 (this test failed with
+    # 401 == 302 in the full suite). Fake the nav resolver the same way.
+    async def _fake_resolve_nav(authorization=None, auth=None):
+        return await _fake_current_dev(authorization)
+
+    monkeypatch.setattr(router_mod, "resolve_github_nav_user", _fake_resolve_nav)
 
     # Silence funnel tracking so tests don't need to import anything else.
     async def _noop_track(*a, **kw):
         return None
-    old_funnel_track = router_mod._funnel_track
-    router_mod._funnel_track = _noop_track
+    monkeypatch.setattr(router_mod, "_funnel_track", _noop_track)
 
     app = FastAPI()
     app.include_router(router_mod.router, prefix="/api/aurem-dev")
     c = TestClient(app)
     yield c
-
-    _dbmod.get_db = old_get_db
-    _dbmod.require_db = old_require_db
-    # Iter212n — these 3 used to be left unrestored, leaking into every
-    # test file that ran afterward — see memory/PHASE_A_AUDIT_2026-08-24.md
-    # Category C.
-    router_mod.get_db = old_router_get_db
-    router_mod.require_db = old_router_require_db
-    router_mod.current_dev = old_current_dev
-    router_mod._funnel_track = old_funnel_track
 
 
 def _make_mock_client(handler):

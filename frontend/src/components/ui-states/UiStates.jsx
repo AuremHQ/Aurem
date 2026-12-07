@@ -163,8 +163,8 @@ export function DisabledButton({ disabled, hint, onClick, children }) {
   </span>);
 }
 
-export function ConfirmationDialog({ subject, consequence, confirmLabel, onConfirm, onCancel }) {
-  return (<div className="ora-ui-dialog-overlay" data-testid="ora-confirmation-dialog" role="presentation">
+export function ConfirmationDialog({ subject, consequence, confirmLabel, onConfirm, onCancel, testidPrefix = "ora-confirmation-dialog" }) {
+  return (<div className="ora-ui-dialog-overlay" data-testid={testidPrefix} role="presentation">
     <div className="ora-ui-dialog" role="alertdialog" aria-label={confirmLabel}>
       <h2 className="ora-ui-title">{confirmLabel}: {subject}</h2>
       <p className="ora-ui-text">{consequence}</p>

@@ -20,9 +20,20 @@ describe("Marketing/auth pages import the shared billingCopy module", () => {
   it("Signup.jsx", () => {
     const s = src("Signup.jsx");
     expect(s).toMatch(/from "\.\.\/lib\/billingCopy"/);
-    expect(s).toMatch(/title: signupFreeOfferTitle\(\)/);
-    expect(s).toMatch(/description: signupFreeOfferDescription\(\)/);
-    expect(s).toMatch(/\{freeOfferShortLine\(\)\}/);
+    // 2026-11-11 — Signup re-brands itself "Aurem Loop" for ?next=/harness
+    // arrivals, so the title/description are ternaries now, not a bare
+    // `title: signupFreeOfferTitle()` call. The non-harness branch must
+    // still come from the shared billingCopy helpers, never a hardcoded
+    // legacy string — hence `.*` between the key and the call.
+    expect(s).toMatch(/title:.*signupFreeOfferTitle\(\)/);
+    // description spans a 3-line harness ternary — `.*` can't cross
+    // the newlines, so [\s\S]* is needed here (title is single-line).
+    expect(s).toMatch(/description:[\s\S]*?signupFreeOfferDescription\(\)/);
+    // 2026-11-11 — same harness ternary: freeOfferShortLine() is now
+    // the non-harness branch (`: freeOfferShortLine()}`), not a bare
+    // `{freeOfferShortLine()}` expression. Still the shared helper,
+    // never a hardcoded string.
+    expect(s).toMatch(/freeOfferShortLine\(\)/);
   });
 
   it("Login.jsx", () => {

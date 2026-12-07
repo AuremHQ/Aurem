@@ -274,7 +274,16 @@ async def _async_user():
     return {"user_id": "u1", "tier": "free"}
 
 
-_install_stubs()
+# 2026-12-07 CI fix: import-time sys.modules fakes REMOVED. The real
+# modules exist in this tree now (the fakes predate them — "seed
+# tree" era), and the fakes stayed in sys.modules for the whole
+# pytest session, shadowing the real modules for every test file
+# collected after this one (401/503/TypeError cascades). The
+# tests below pass against the real modules; see the
+# voice_contract pair (44 failed -> 0) that proved this. Do NOT
+# re-add import-time fakes here — if a test needs a fake, scope
+# it to that test (monkeypatch) so it cannot leak.
+# _install_stubs()  # (removed 2026-12-07 — see note above)
 
 from routers.chat.session_guard import (  # noqa: E402
     assert_session_belongs_to_project,
@@ -366,8 +375,29 @@ def _send_body(session_id, project_id, **overrides):
     return ChatBody(**d)
 
 
+async def _fake_current_dev(authorization=None):
+    # 2026-12-07 CI fix: the old import-time sys.modules fake for
+    # cto_services.auth made current_dev() return None, so these W
+    # tests never got past auth (401 with the real module, TypeError
+    # with the fake's None user). Auth is NOT under test here — the
+    # session guard is — so scope a dev-returning current_dev to the
+    # handler modules under test via monkeypatch (auto-restored).
+    return {"user_id": "u1", "email": "u1@test.local", "tier": "free"}
+
+
+def _mock_on(monkeypatch):
+    # Same: these W tests exercise the mock-LLM branch, but conftest's
+    # autouse X1 fixture forces _MOCK_LLM_AT_BOOT=False before every
+    # test. Re-enable it here, scoped to the test (the documented
+    # opt-in from conftest).
+    from services.ora_chat_v2 import llm_client as _lc
+    monkeypatch.setattr(_lc, "_MOCK_LLM_AT_BOOT", True)
+
+
 def _run_send(monkeypatch, db, session_id, project_id, **overrides):
     monkeypatch.setattr(turn_mod, "get_db", lambda: db)
+    monkeypatch.setattr(turn_mod, "current_dev", _fake_current_dev)
+    _mock_on(monkeypatch)
     body = _send_body(session_id, project_id, **overrides)
     return asyncio.run(chat_send(body, authorization=None))
 
@@ -402,6 +432,9 @@ def _run_stream(monkeypatch, db, session_id, project_id, **overrides):
 
     monkeypatch.setattr(stream_mod, "get_db", lambda: db)
     monkeypatch.setattr(turn_mod, "get_db", lambda: db)
+    monkeypatch.setattr(stream_mod, "current_dev", _fake_current_dev)
+    monkeypatch.setattr(turn_mod, "current_dev", _fake_current_dev)
+    _mock_on(monkeypatch)
     body = _send_body(session_id, project_id, **overrides)
     req = Request({"type": "http", "method": "POST",
                    "path": "/chat/stream", "headers": []})

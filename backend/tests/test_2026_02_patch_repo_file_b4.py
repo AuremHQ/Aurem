@@ -110,12 +110,16 @@ async def test_patch_repo_file_re_fetches_full_file_when_read_is_truncated(monke
         return {"ok": True, "content": preview, "truncated": True, "total_lines": 302}
 
     async def fake_full(_ctx, _path):
-        return full, None
+        # Re-read after the write must see the PATCHED content (the
+        # real re-fetch does); returning the stale original made the
+        # read-back verification report verified=False. 2026-12-07.
+        return captured.get("content", full), None
 
     async def fake_write(_ctx, args):
         captured["content"] = args["content"]
         return {"ok": True, "path": args["path"], "sha": "abc123"}
 
+    import services.local_tools as lt  # 2026-12-07: sibling tests import lt
     monkeypatch.setattr(lt, "read_repo_file", fake_read)
     monkeypatch.setattr(lt, "_read_repo_file_full", fake_full)
     monkeypatch.setattr(lt, "write_repo_file", fake_write)
@@ -145,6 +149,7 @@ async def test_patch_repo_file_refuses_truncated_read_when_full_file_unavailable
         captured["calls"] += 1
         return {"ok": True, "path": args["path"], "sha": "abc123"}
 
+    import services.local_tools as lt  # 2026-12-07: sibling tests import lt
     monkeypatch.setattr(lt, "read_repo_file", fake_read)
     monkeypatch.setattr(lt, "_read_repo_file_full", fake_full)
     monkeypatch.setattr(lt, "write_repo_file", fake_write)

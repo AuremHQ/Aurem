@@ -53,7 +53,24 @@ def _stub_pkg(name, path=None):
 
 @pytest.fixture(scope="module", autouse=True)
 def _stubs():
-    _stub_pkg("cto_services")
+    # 2026-12-07 CI fix: these fakes used to leak — the fixture yielded
+    # with no teardown, so every later test file saw the fakes instead
+    # of the real modules. Save what was there first, restore it when
+    # this module's tests finish. (The guarded _stub() helpers return
+    # the existing entry when present, so the saved priors are the real
+    # modules whenever an earlier file already imported them.)
+    _names = ("cto_services", "cto_services.db", "services.ora_chat.safety",
+              "services.local_tools", "services.task_chain_logging",
+              "services.llm")
+    _prior = {n: sys.modules.get(n) for n in _names}
+    # 2026-12-07 CI fix: was _stub_pkg("cto_services") with no path,
+    # so the stub package had __path__ == [] and `import
+    # cto_services.auth` (conftest's legacy-gate fixture) raised
+    # ModuleNotFoundError whenever this file ran standalone, before
+    # any earlier file had imported the real package. Point it at the
+    # real package dir so submodule imports resolve; in the full
+    # suite _stub_pkg is a no-op here (real package already loaded).
+    _stub_pkg("cto_services", BACKEND / "cto_services")
     _stub("cto_services.db", get_db=lambda: None, set_db=lambda db: None)
     _stub("services.ora_chat.safety", KNOWN_COMMANDS=("/read", "/scan", "/image"))
     _stub("services.local_tools",
@@ -63,6 +80,11 @@ def _stubs():
               (r.get("tool") or r.get("name") or "") for r in (recs or [])})
     _stub_pkg("services.llm", BACKEND / "services" / "llm")
     yield
+    for _n, _p in _prior.items():
+        if _p is None:
+            sys.modules.pop(_n, None)
+        else:
+            sys.modules[_n] = _p
 
 
 # ─────────────────────── (a) hallucination_guard ─────────────────
@@ -353,6 +375,9 @@ class TestBasenameEvasion:
 # ─────────────────── (c1) adversarial_review ──────────────────────
 @pytest.fixture(scope="module")
 def ar():
+    # 2026-12-07 CI fix: same leak as _stubs above — restore after use.
+    _names = ("services.ora_chat.cost_tracker", "services.ora_chat.providers")
+    _prior = {n: sys.modules.get(n) for n in _names}
     _stub("services.ora_chat.cost_tracker",
           budget_status=AsyncMock(return_value={"day_cap_usd": 2.5,
                                                 "day_spent_usd": 0.10,
@@ -361,7 +386,12 @@ def ar():
     _stub("services.ora_chat.providers",
           one_shot=AsyncMock(return_value=("", {}, None)))
     import services.ora_chat.adversarial_review as m
-    return m
+    yield m
+    for _n, _p in _prior.items():
+        if _p is None:
+            sys.modules.pop(_n, None)
+        else:
+            sys.modules[_n] = _p
 
 
 DRAFT = "Humara caching cache_orchestrator.py handle karta hai."

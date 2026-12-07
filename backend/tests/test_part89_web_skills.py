@@ -95,7 +95,7 @@ def ws(monkeypatch):
     if "services" not in sys.modules:
         pkg = types.ModuleType("services")
         pkg.__path__ = [str(_SERVICES_DIR)]
-        sys.modules["services"] = pkg
+        monkeypatch.setitem(sys.modules, "services", pkg)  # 2026-12-07 CI fix: via monkeypatch so the fake package is removed after the test (it used to leak into later files).
 
     handlers: dict = {}
     clients: list[FakeClient] = []

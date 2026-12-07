@@ -86,7 +86,16 @@ def _install_stubs():
         sys.modules["services.loop_safety"] = m
 
 
-_install_stubs()
+# 2026-12-07 CI fix: import-time sys.modules fakes REMOVED. The real
+# modules exist in this tree now (the fakes predate them — "seed
+# tree" era), and the fakes stayed in sys.modules for the whole
+# pytest session, shadowing the real modules for every test file
+# collected after this one (401/503/TypeError cascades). The
+# tests below pass against the real modules; see the
+# voice_contract pair (44 failed -> 0) that proved this. Do NOT
+# re-add import-time fakes here — if a test needs a fake, scope
+# it to that test (monkeypatch) so it cannot leak.
+# _install_stubs()  # (removed 2026-12-07 — see note above)
 
 from services import loop_engine as eng  # noqa: E402
 from services.loop_engine import LoopEngine, LoopState  # noqa: E402
@@ -672,7 +681,35 @@ def test_restart_legacy_doc_without_job_rescued():
     run(go())
 
 
-def test_resume_stale_fast_path_rescues_all_three_kinds():
+def _patch_recording_safety(monkeypatch):
+    """Scope the lock-release recorder to one test.
+
+    2026-12-07 CI fix: the old import-time sys.modules fake for
+    services.loop_safety recorded releases into _RELEASES (and the
+    fake loop_token_ledger was a no-op context manager). The fakes
+    leaked into every later test file, so they were removed — the
+    real modules are used now. These two tests assert a release
+    happened, so they patch the REAL loop_safety.release_loop_lock
+    with the recorder via monkeypatch (auto-restored after the test).
+    loop_engine imports release_loop_lock at call time, so the patch
+    is seen; nothing else in the suite is affected.
+    """
+    import services.loop_safety as _ls
+
+    async def _release(db, project_id, user_id, loop_id):
+        _RELEASES.append({"project_id": project_id,
+                          "user_id": user_id, "loop_id": loop_id})
+
+    async def _record(db, proj_key, user_id, phase, reason):
+        _FAILURES.append({"project_id": proj_key, "user_id": user_id,
+                          "phase": phase, "reason": reason})
+
+    monkeypatch.setattr(_ls, "release_loop_lock", _release)
+    monkeypatch.setattr(_ls, "record_loop_failure", _record)
+
+
+def test_resume_stale_fast_path_rescues_all_three_kinds(monkeypatch):
+    _patch_recording_safety(monkeypatch)
     """One sweeper tick (the same call main.py's housekeeping makes
     on its first startup tick) rescues: a job-orphaned pipeline, a
     job-orphaned plan, and a legacy stale doc — and leaves live and
@@ -748,7 +785,8 @@ def test_reconcile_twice_second_returns_none():
     assert second is None
 
 
-def test_reconcile_mid_plan_death_fails_not_pauses():
+def test_reconcile_mid_plan_death_fails_not_pauses(monkeypatch):
+    _patch_recording_safety(monkeypatch)
     """A plan-phase orphan has no plan to resume: FAILED (visible,
     lock released), never PAUSED — retrying it would run EXECUTE
     with plan=None."""
