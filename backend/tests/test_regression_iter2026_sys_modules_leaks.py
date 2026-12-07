@@ -117,7 +117,7 @@ _PROBE = textwrap.dedent(
 def _probe(fname):
     proc = subprocess.run(
         [sys.executable, "-c", _PROBE, f"tests/{fname}"],
-        cwd=BACKEND, capture_output=True, text=True, timeout=240,
+        cwd=BACKEND, capture_output=True, text=True, timeout=240, check=False,
     )
     for line in proc.stdout.splitlines():
         if line.startswith("PROBE:"):

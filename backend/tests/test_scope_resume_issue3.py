@@ -7,14 +7,13 @@ import asyncio
 import json
 import time
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import env_cfg
 import httpx
 import pytest
 import pytest_asyncio
-import env_cfg
 from fastapi import FastAPI, HTTPException
 from motor.motor_asyncio import AsyncIOMotorClient
 from starlette.requests import Request

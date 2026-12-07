@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import env_cfg  # noqa: E402
+import env_cfg
 
 
 def test_falls_back_to_process_env_when_dotenv_missing(tmp_path, monkeypatch):

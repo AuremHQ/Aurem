@@ -17,8 +17,7 @@ import types
 from pathlib import Path
 
 import pytest
-
-import sysmodules_scope  # noqa: E402
+import sysmodules_scope
 
 # Everything this file does to sys.modules at import time is captured and
 # reverted right after the loading block (see below), then re-applied only
@@ -341,7 +340,6 @@ _restore_stubs()
 # path-loaded services.local_tools (real file) and part14_mcp_router
 # are popped too, so later files import the real modules normally.
 import pytest as _pytest_mcp
-
 
 _SCOPE = sysmodules_scope.capture_and_revert(_SCOPE_SNAP)
 
