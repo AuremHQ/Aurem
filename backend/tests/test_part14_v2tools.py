@@ -68,24 +68,31 @@ async def _fake_card(db, period_days=7):
 
 
 journey_watch.compute_journey_watch_card = _fake_card
-sys.modules["services.journey_watch"] = journey_watch
 
 tools = _load("part14_ora_tools",
               BACKEND / "services" / "ora_chat_v2" / "tools.py")
 
-# 2026-12-07 CI fix: the services.journey_watch fake installed above
-# (and the path-loaded services.ora_chat.codebase_index) used to stay
-# in sys.modules for the whole pytest session, shadowing the real
-# modules for every test file collected after this one. This file's
-# tests need the fake while they run (the tools module bound it at
-# load time, and journey_calls assertions read it), so the install
-# stays — but it is popped when this module's tests finish, so later
-# files import the real modules normally.
+# 2026-12-07 CI fix (round 2): the services.journey_watch fake above
+# used to be installed into sys.modules at import time, where it sat
+# for the whole session (collection imports every test file before
+# any test runs) — every file that boots main.app before this one
+# (e.g. test_anti_fabrication_regen_admin) then hit
+# `ImportError: cannot import name 'journey_watch_loop' from
+# 'services.journey_watch' (unknown location)` at lifespan startup,
+# because the bare fake ModuleType has no journey_watch_loop and no
+# __file__. The 2026-12-07 round-1 pop-after-module fixture was too
+# late for those earlier files. So the fake is installed ONLY while
+# this module's own tests run (tools.py resolves
+# compute_journey_watch_card at call time, inside the function under
+# test — never at tools load time — so installing it in fixture
+# setup is sufficient), and popped afterwards so later files import
+# the real module normally.
 import pytest as _pytest_v2
 
 
 @_pytest_v2.fixture(scope="module", autouse=True)
 def _restore_v2_stubs_after_module():
+    sys.modules["services.journey_watch"] = journey_watch
     yield
     for _name in ("services.journey_watch", "services.ora_chat.codebase_index"):
         sys.modules.pop(_name, None)

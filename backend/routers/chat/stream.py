@@ -19,7 +19,16 @@ from cto_services.db import get_db
 from services.orchestrator import chat_with_tools  # noqa: F401 — test patch target (monkeypatch stream.chat_with_tools)
 from services.llm import call_emergent_watchdog
 from services.repo_context import get_repo_context
-from services.usage import assert_has_budget, is_founder_email  # Iter 212m-169 — BINContext role check; assert_has_budget moved to module level (P1/L1) so tests can patch it on this namespace
+from services import usage as _usage
+from services.usage import is_founder_email  # Iter 212m-169 — BINContext role check
+# assert_has_budget is resolved via the services.usage MODULE attribute
+# (_usage.assert_has_budget) — NOT a module-level from-import — so the
+# suite-wide patch target patch("services.usage.assert_has_budget")
+# (used by phase2c waves 1+3, and matched by turn.py's function-local
+# import) actually applies here. A from-import binds the real function
+# at import time, so the patch silently missed and the real budget
+# check ran against the tests' fake DB -> 404 "User not found"
+# (services/usage.py get_usage raises when no dev_users row exists).
 from services.chat_helpers import (
     _detect_mode, _deduct_tokens,
     _safe_provenance, detect_prompt_injection,
@@ -755,7 +764,7 @@ async def _chat_stream_run_preflight(body, user, request, authorization, _r10_tu
     jwt_token, user_id, _pg_time, _pg_t0, _db_bc, _pid_stream, bin_ctx = await _chat_stream_setup_stream_context(authorization, user, body)
     _safe = await _chat_stream_define_safe()
     _, _is_founder, bin_ctx = await _gather_preflight(
-        assert_has_budget(user["user_id"]),
+        _usage.assert_has_budget(user["user_id"]),
         _chat_stream_check_injection_and_founder(body, user, request),
         _chat_stream_setup_project_context(_pid_stream, user_id, _db_bc, user, _r10_turn_t0, bin_ctx),
     )
@@ -1012,7 +1021,11 @@ async def chat_stream(
             meta = {
                 "meta": True,
                 "session_id": body.session_id,
-                "provider": "ORA",
+                # Same provider the turn is persisted with below
+                # (aurem-clarify-fix) — the SSE frames and the stored
+                # turn must agree, or the UI shows "ORA" for a turn
+                # history records as a clarify fix.
+                "provider": "aurem-clarify-fix",
                 "mode": "A",
                 "temperature": 0.0,
                 "thinking_s": 0.0,
@@ -1036,7 +1049,7 @@ async def chat_stream(
                 interaction=clarification_contract,
                 ora_panel=is_advisor,
             )
-            yield f"data: {_j.dumps({'done': True, 'content': _clarify_text, **({'interaction': clarification_contract} if clarification_contract else {})})}\n\n"
+            yield f"data: {_j.dumps({'done': True, 'provider': 'aurem-clarify-fix', 'content': _clarify_text, **({'interaction': clarification_contract} if clarification_contract else {})})}\n\n"
         return StreamingResponse(
             _clarify_stream(), media_type="text/event-stream",
         )
@@ -1393,6 +1406,15 @@ async def chat_stream(
         # turn.py's chat_send path (see chat_helpers.
         # scan_findings_context_for_grounding's docstring).
         _scan_ctx = await scan_findings_context_for_grounding(body.project_id)
+        # CitationGuard (below) must verify the model's ACTUAL draft,
+        # not the rendered text: run_rendering_pipeline's business
+        # voice filter rewrites every `*.py` path to "that file"
+        # (services/business_voice_filter.py) BEFORE the guard runs,
+        # so the guard's path check — which only matches paths with a
+        # file extension — could never fire on a customer turn and its
+        # correction/retry path was dead code. Save the pre-render
+        # draft here (post confidence gate, pre render) for the guard.
+        _content_before_render = content
         content, _render_trace = await run_rendering_pipeline(
             body.prompt or "", content, state.prior_fix_signal,
             retrieved_context_for_grounding(extra_sys, result) + "\n" + _scan_ctx,
@@ -1718,7 +1740,7 @@ async def chat_stream(
                     return content
 
             guard_out = await CitationGuard().enforce(
-                response_text=content,
+                response_text=_content_before_render,
                 tool_calls=_turn_tool_calls,
                 ctx=_ctx,
                 llm_caller=_llm_retry,

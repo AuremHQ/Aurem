@@ -22,9 +22,14 @@ def _email():
 @pytest.fixture(scope="module")
 def mongo():
     from dotenv import dotenv_values
+    # backend/.env is gitignored and absent in CI checkouts — the
+    # CI workflow sets MONGO_URL/DB_NAME as job env vars instead, so
+    # fall back to os.environ when the file has no value.
     env = dotenv_values("/app/backend/.env")
-    client = MongoClient(env["MONGO_URL"])
-    db = client[env["DB_NAME"]]
+    mongo_url = env.get("MONGO_URL") or os.environ["MONGO_URL"]
+    db_name = env.get("DB_NAME") or os.environ["DB_NAME"]
+    client = MongoClient(mongo_url)
+    db = client[db_name]
     created = []
     yield db, created
     for e in created:

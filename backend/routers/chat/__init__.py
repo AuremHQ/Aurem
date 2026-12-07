@@ -27,7 +27,7 @@ from fastapi import APIRouter
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
-from . import misc, turn, stream, history  # noqa: F401,E402 — registers routes on `router`
+from . import misc, turn, stream, history, deps  # noqa: F401,E402 — registers routes on `router`
 
 # Re-export so `from routers.chat import X` / `chat_mod.X` keep working.
 from .misc import (  # noqa: F401,E402
