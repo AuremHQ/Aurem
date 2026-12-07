@@ -29,6 +29,25 @@ import sys
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _restore_services_modules():
+    """Put the original `services.*` modules back after each test.
+
+    `_fresh_import` purges them; left purged, every later test file that
+    imported a module at collection time holds a stale object while code
+    run-time imports resolve to a fresh copy, so monkeypatches miss their
+    target (the Vanguard OFF tests then reached the real LLM path and hung
+    the backend job).
+    """
+    saved = {n: m for n, m in sys.modules.items()
+             if n == "services" or n.startswith("services.")}
+    yield
+    for name in [n for n in sys.modules
+                 if n == "services" or n.startswith("services.")]:
+        del sys.modules[name]
+    sys.modules.update(saved)
+
+
 # ── Canonical SSOT identity ────────────────────────────────────────────
 def _fresh_import(mod: str):
     """Force a fresh import so module-level constants re-read env vars.
@@ -204,3 +223,18 @@ def test_no_hardcoded_claude_or_glm_in_scanned_files():
             f"services.llm — every file listing hard-coded slugs must "
             f"resolve through SSOT."
         )
+
+
+_ORIGINAL = {}
+
+
+def test_regression_iter_ci_hang_a_purge_replaces_module():
+    from services import vanguard_config as before
+    _ORIGINAL["mod"] = before
+    _fresh_import("services.vanguard_config")
+    assert sys.modules["services.vanguard_config"] is not before
+
+
+def test_regression_iter_ci_hang_b_purge_is_undone_for_next_test():
+    # Runs after _a: the fixture must have put the original module back.
+    assert sys.modules["services.vanguard_config"] is _ORIGINAL["mod"]
