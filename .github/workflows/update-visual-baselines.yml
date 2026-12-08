@@ -1,0 +1,143 @@
+# Regenerates the public-route Playwright baselines on the SAME Linux runner
+# the visual regression gate uses, and commits them to THIS helper branch
+# only (never to a PR branch). Triggered by pushing ci/update-visual-baselines.
+name: update-visual-baselines
+on:
+  push:
+    branches: [ci/update-visual-baselines]
+permissions:
+  contents: write
+jobs:
+  visual-regression:
+    # Iter 299 — Frontend QA Charter Layer 2. Pixel-diff the 5
+    # canonical unauthenticated routes against committed baselines
+    # in frontend/tests/visual/__screenshots__/. See
+    # docs/visual_regression.md for the workflow.
+    name: Visual regression (Playwright chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 2026-08-24 · CI-job triage — this job never started a backend,
+    # so every "landing"/"why-ora"/"demo"/"login"/ship-gate screenshot
+    # was actually capturing the frontend's own error-boundary fallback
+    # ("Brief Hiccup — Reconnecting") because it couldn't reach
+    # localhost:8001. The ~4-5% pixel diffs were the spinner icon's
+    # rotation frame, not a real product regression. Root cause
+    # confirmed by downloading a failing run's playwright-report
+    # artifact and viewing both the actual + expected PNGs directly —
+    # both show the fallback screen, not the real page. Fix: boot a
+    # real backend (same mongodb-service + uvicorn pattern already
+    # used by ci.yml's "Simulated-user QA" job) before starting the
+    # frontend.
+    services:
+      mongodb:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand({ping:1})'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MONGO_URL:  mongodb://localhost:27017
+      DB_NAME:    aurem_visual_ci
+      JWT_SECRET: ci-test-secret-32-chars-minimum!!
+      FOUNDER_EMAILS: test@aurem.dev
+      ADMIN_EMAIL: test@aurem.dev
+      LOGIN_RATE_PER_MIN: "1000"
+      RATE_LIMIT_DISABLED: "1"
+      EMERGENT_LLM_KEY: ${{ secrets.EMERGENT_LLM_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend deps
+        working-directory: backend
+        run: |
+          # 2026-08-26 — CI Retry mechanism: network-install retry only,
+          # scoped exactly like ci.yml/quality-gate.yml's invariants job.
+          for attempt in 1 2 3; do
+            pip install --no-cache-dir -r requirements.txt \
+              && break
+            echo "::warning::pip install attempt $attempt failed — retrying in $((attempt * 5))s"
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep $((attempt * 5))
+          done
+          python -c "import fastapi, motor, httpx, jwt; print('import-ok')"
+      - name: Install Emergent-only deps (optional)
+        if: ${{ env.EMERGENT_LLM_KEY != '' }}
+        working-directory: backend
+        run: |
+          pip install --no-cache-dir -r requirements-emergent.txt \
+            --extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/
+      - name: Boot backend in background
+        working-directory: backend
+        run: |
+          uvicorn main:app --host 0.0.0.0 --port 8001 &
+          echo $! > /tmp/backend.pid
+          for i in {1..60}; do
+            curl -sf http://127.0.0.1:8001/health && break
+            sleep 1
+          done
+          # CI seed — the live-HTTP tests log in as the preview founder
+          # account; a fresh CI Mongo has no users, so create it here
+          # (FOUNDER_EMAILS makes the signup founder/admin + verified).
+          # Idempotent: a 409 on re-run is fine.
+          curl -sS -o /dev/null -w "seed signup -> %{http_code}\n" \
+            -X POST http://127.0.0.1:8001/api/aurem-dev/auth/signup \
+            -H "Content-Type: application/json" \
+            -d '{"email":"test@aurem.dev","password":"AuremTest2026!","name":"CI Founder"}' || true
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - name: Install frontend deps
+        working-directory: frontend
+        run: yarn install --frozen-lockfile || { echo "::warning::yarn.lock out of sync in repo - falling back to yarn install"; yarn install; }
+      - name: Install Playwright browsers (chromium only)
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Start frontend
+        working-directory: frontend
+        env:
+          # Point at the built preview so tests hit static assets;
+          # we still serve on :3000 like the pod does.
+          REACT_APP_BACKEND_URL: http://localhost:8001
+        run: |
+          yarn start &
+          echo "started; waiting for :3000 ..."
+          for i in $(seq 1 30); do
+            if curl -sSf -o /dev/null http://localhost:3000/; then
+              echo "frontend up after ${i}s"; break
+            fi
+            sleep 1
+          done
+      - name: Run visual regression
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
+        run: npx playwright test tests/visual/public_routes.spec.js --update-snapshots
+      - name: Commit regenerated baselines to the helper branch
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/tests/visual/public_routes.spec.js-snapshots
+          if git diff --cached --quiet; then echo "baselines unchanged"; exit 0; fi
+          git commit -m "ci: regenerate public-route visual baselines on Linux runner [skip ci]"
+          git push origin HEAD:ci/update-visual-baselines
+      - name: Stop backend
+        if: always()
+        run: |
+          if [[ -f /tmp/backend.pid ]]; then kill "$(cat /tmp/backend.pid)" || true; fi
+      - name: Upload HTML report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7
+
