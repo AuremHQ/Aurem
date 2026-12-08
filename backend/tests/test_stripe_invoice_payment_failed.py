@@ -42,8 +42,8 @@ from httpx import ASGITransport, AsyncClient
 from motor.motor_asyncio import AsyncIOMotorClient
 
 import routers.payments as payments_mod
+from cto_services.db import get_db, set_db
 from main import app
-from cto_services.db import set_db, get_db
 
 
 def _fake_event(etype: str, obj: dict) -> dict:
@@ -52,6 +52,17 @@ def _fake_event(etype: str, obj: dict) -> dict:
 
 def _test_user_id() -> str:
     return f"test-user-{uuid.uuid4().hex[:8]}"
+
+
+@pytest.fixture(autouse=True)
+def _stripe_test_env(monkeypatch):
+    """The webhook route refuses to run unless Stripe is configured. CI has
+    no Stripe env, so provide inert TEST values (signature verification is
+    monkeypatched in each test; no network call is made with them)."""
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_unit_dummy_not_real")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_unit_dummy_not_real")
+    from services import stripe_client
+    monkeypatch.setattr(stripe_client, "_RUNTIME_STRIPE_KEY", "", raising=True)
 
 
 @pytest.fixture(autouse=True)
@@ -326,6 +337,7 @@ def test_grace_period_line_with_future_next_attempt():
     vague 'couple of weeks'. Uses the real next_payment_attempt date
     Stripe gives us for this specific invoice."""
     import datetime as dt
+
     from services.payment_recovery_email import _grace_period_line
 
     future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=5)

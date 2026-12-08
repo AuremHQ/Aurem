@@ -17,6 +17,36 @@ from fastapi import HTTPException
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _emergentintegrations_stub(monkeypatch):
+    """`emergentintegrations` is a platform-only SDK that CI does not install.
+    Install an inert LlmChat stub chain ONLY when the real package is
+    absent; monkeypatch.setitem restores sys.modules after each test so
+    nothing leaks into other files."""
+    import importlib
+    import sys
+    import types
+    try:
+        importlib.import_module("emergentintegrations.llm.chat")
+        return
+    except ImportError:
+        pass
+    pkg = types.ModuleType("emergentintegrations")
+    llm = types.ModuleType("emergentintegrations.llm")
+    chat = types.ModuleType("emergentintegrations.llm.chat")
+    class LlmChat:  # replaced by each test's own fake
+        pass
+    class UserMessage:
+        def __init__(self, *a, **kw):
+            self.args, self.kw = a, kw
+    chat.LlmChat = LlmChat
+    chat.UserMessage = UserMessage
+    pkg.llm, llm.chat = llm, chat
+    monkeypatch.setitem(sys.modules, "emergentintegrations", pkg)
+    monkeypatch.setitem(sys.modules, "emergentintegrations.llm", llm)
+    monkeypatch.setitem(sys.modules, "emergentintegrations.llm.chat", chat)
+
+
 class _FakeDB:
     pass
 
