@@ -882,7 +882,7 @@ jobs:
           echo "FILES<<EOF" >> $GITHUB_OUTPUT
           git diff --name-only HEAD~1 HEAD >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
-            - name: Set up Node (vitest locks)
+      - name: Set up Node (vitest locks)
         uses: actions/setup-node@v4
         with:
           node-version: "22"
