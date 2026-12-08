@@ -71,6 +71,9 @@ def _stub_services(monkeypatch):
 
     helpers = types.ModuleType("services.chat_helpers")
     helpers._persist_turn = _persist_turn
+    # watchdog also imports is_advisor_turn lazily (advisor turns are not
+    # silently retried); these tests drive ordinary turns.
+    helpers.is_advisor_turn = lambda body: False
     monkeypatch.setitem(sys.modules, "services.chat_helpers", helpers)
 
     contract = types.ModuleType("services.interaction_contract")
