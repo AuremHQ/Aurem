@@ -363,3 +363,5 @@ tests/test_visual_bugfix_phase3_4_2026_09_12.py::TestVisualBugfixErrorPaths::tes
 tests/test_visual_bugfix_phase3_4_2026_09_12.py::TestVisualBugfixErrorPaths::test_preview_before_patch_returns_400
 tests/test_visual_bugfix_phase3_4_2026_09_12.py::TestVisualBugfixErrorPaths::test_status_always_200
 tests/test_visual_bugfix_phase3_4_2026_09_12.py::TestVisualBugfixErrorPaths::test_upload_ok
+
+tests/test_loop_gate_chat_stream_2026_01.py::TestChatStreamLoopGate::test_team_stream_opens
