@@ -365,3 +365,7 @@ tests/test_visual_bugfix_phase3_4_2026_09_12.py::TestVisualBugfixErrorPaths::tes
 tests/test_visual_bugfix_phase3_4_2026_09_12.py::TestVisualBugfixErrorPaths::test_upload_ok
 
 tests/test_loop_gate_chat_stream_2026_01.py::TestChatStreamLoopGate::test_team_stream_opens
+tests/test_edit_tier_path_2026_09_03.py::test_default_backend_env_file_sets_gated
+tests/test_iter212m159_parliament_v2_routing.py::test_v2_flags_in_env_file
+tests/test_iter90_stripe_real_prices.py
+tests/test_medium_batch_2026_01.py::test_coverage_ratchet_prints_tiered_floor_and_diff_coverage
