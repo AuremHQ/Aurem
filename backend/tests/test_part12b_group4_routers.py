@@ -37,6 +37,9 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 
+_NO_MODULE = object()
+
+
 def _stub(name, **attrs):
     if name in sys.modules:
         return sys.modules[name]
@@ -488,12 +491,19 @@ async def test_fold_covers_boundary_message(sess):
     db = FakeDB()
     providers_stub = types.ModuleType("services.ora_chat.providers")
     providers_stub.one_shot = fake_one_shot
+    _prior_providers = sys.modules.get("services.ora_chat.providers", _NO_MODULE)
     sys.modules["services.ora_chat.providers"] = providers_stub
     import services.ora_chat.router as _router
     with patch.object(sess, "get_db", return_value=db), \
          patch.object(_router, "resolve",
                       return_value={"top_p": 0.9, "presence_penalty": 0.0}):
-        await sess.maybe_update_summary("s1", "u1")
+        try:
+            await sess.maybe_update_summary("s1", "u1")
+        finally:
+            if _prior_providers is _NO_MODULE:
+                sys.modules.pop("services.ora_chat.providers", None)
+            else:
+                sys.modules["services.ora_chat.providers"] = _prior_providers
     prompt = seen["messages"][0]["content"]
     assert "MSG-A" in prompt and "MSG-B" in prompt and "MSG-C" in prompt
     assert "MSG-D" not in prompt, "D is the tail, not the fold"

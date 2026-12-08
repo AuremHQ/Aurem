@@ -23,15 +23,16 @@
 import re
 from pathlib import Path
 
-
 CHAT_PATH = Path(__file__).parent.parent / "routers" / "chat.py"
 ORCH_PATH = Path(__file__).parent.parent / "services" / "orchestrator.py"
+# The persona text (incl. the HARD RULES block) moved here in the orchestrator split.
+PERSONA_PATH = Path(__file__).parent.parent / "services" / "orchestrator_persona.py"
 
 
 # ── Fix 2 ─────────────────────────────────────────────────────────────
 
 def test_persona_has_rule_8_analysis_spec_contract():
-    src = ORCH_PATH.read_text()
+    src = PERSONA_PATH.read_text()
     assert "ANALYSIS → SPEC CONTRACT" in src, (
         "Rule 8 (ANALYSIS → SPEC CONTRACT) missing from CTO persona"
     )
@@ -47,7 +48,7 @@ def test_persona_has_rule_8_analysis_spec_contract():
 def test_rule_8_lives_in_core_layer():
     """Rule 8 sits inside the TOP-OF-MIND HARD RULES block which is
     pinned to L1 core — so it's always loaded, even in execute path."""
-    src = ORCH_PATH.read_text()
+    src = PERSONA_PATH.read_text()
     rules_start = src.index("TOP-OF-MIND HARD RULES")
     # Next section heading after the rules block:
     next_heading = src.index("# MODE DETECTION", rules_start)
@@ -71,7 +72,8 @@ def test_budget_hit_message_is_user_first_not_blame():
     )
     assert "the scope of your question is broader" not in src
     # Blame-tone that Iter 212m-208 reversed:
-    synth_start = src.index("_synthesise_max_iters_summary")
+    # Anchor on the DEF: the bare name now also appears earlier (docstrings/call sites).
+    synth_start = src.index("def _synthesise_max_iters_summary")
     # Walk forward to the next top-level def (or 4000 chars, safety).
     synth_end = src.find("\ndef ", synth_start + 40)
     synth_body = src[synth_start:synth_end if synth_end != -1 else synth_start + 4000]
@@ -107,7 +109,8 @@ def test_budget_hit_summary_uses_real_seen_paths():
     """The user-facing summary MUST cite files the model actually read
     this turn (via `seen_paths`) — not a generic prompt example."""
     src = ORCH_PATH.read_text()
-    synth_start = src.index("_synthesise_max_iters_summary")
+    # Anchor on the DEF: the bare name now also appears earlier (docstrings/call sites).
+    synth_start = src.index("def _synthesise_max_iters_summary")
     synth_end = src.find("\ndef ", synth_start + 40)
     synth_body = src[synth_start:synth_end if synth_end != -1 else synth_start + 4000]
     # Must derive the summary from real invocations, not a canned string.

@@ -225,6 +225,21 @@ def test_every_imported_router_is_mounted_and_vice_versa():
     assert [n for n, _ in GOLDEN_MOUNTS].count("aurem_deploy_router") == 2
 
 
+_ABSENT = object()
+
+
+class _CreatedModules(list):
+    """List of module names the stub install created/overwrote, plus the
+    objects that were in sys.modules beforehand (first sighting wins)."""
+
+    def __init__(self):
+        super().__init__()
+        self.saved = {}
+
+    def remember(self, name):
+        self.saved.setdefault(name, sys.modules.get(name, _ABSENT))
+
+
 def _install_router_stubs(include_probe):
     """Stub every router module the registry imports.
 
@@ -232,7 +247,9 @@ def _install_router_stubs(include_probe):
     encodes the bound name, so the mounted route paths prove order +
     prefix application. Returns (created_module_names, probe_stubbed).
     """
-    created = []
+    created = _CreatedModules()
+    created.remember("routers")
+    created.remember("routers_registry")
     routers_pkg = types.ModuleType("routers")
     routers_pkg.__path__ = []
     sys.modules.setdefault("routers", routers_pkg)
@@ -251,15 +268,27 @@ def _install_router_stubs(include_probe):
             router = APIRouter()
             router.add_api_route(f"/__stub__/{asname}", lambda: {}, methods=["GET"])
             setattr(mod, attr, router)
+        created.remember(module)
         sys.modules[module] = mod
         created.append(module)
     return created
 
 
 def _remove_modules(names):
-    for name in names:
-        sys.modules.pop(name, None)
-    sys.modules.pop("routers_registry", None)
+    """Undo `_install_router_stubs`: put back exactly the module objects
+    that were in sys.modules before (the REAL routers.* packages), and
+    drop only what the install itself introduced. Popping blindly
+    discarded the real modules, so later test files re-imported fresh
+    copies that lacked already-cached submodule attributes
+    (`routers.chat.deps`) — see
+    tests/test_regression_iter2026_p1c_router_stub_restore.py."""
+    saved = getattr(names, "saved", {})
+    for name in list(names) + ["routers_registry"]:
+        prior = saved.get(name, _ABSENT)
+        if prior is _ABSENT:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = prior
 
 
 def _expected_paths():

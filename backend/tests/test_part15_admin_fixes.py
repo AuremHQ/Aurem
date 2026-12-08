@@ -206,6 +206,7 @@ _BOUND_MODULES = ("routers.admin_ops_config", "routers._admin_common",
 @pytest.fixture(scope="module", autouse=True)
 def _part15_stubs():
     _prior = {n: sys.modules.get(n, None) for n in _STUB_NAMES}
+    _bound_prior = {m: sys.modules.get(m, None) for m in _BOUND_MODULES}
     _install_stubs()
     yield
     for _n, _p in _prior.items():
@@ -223,8 +224,14 @@ def _part15_stubs():
                 sys.modules[_n] = _real
             else:
                 sys.modules.pop(_n, None)
-    for _m in _BOUND_MODULES:
-        sys.modules.pop(_m, None)
+    # Evict the copies bound to the fakes, then put back the REAL ones
+    # that existed before (popping them left later files with fresh
+    # copies that no longer matched the objects patched elsewhere).
+    for _m, _p in _bound_prior.items():
+        if _p is not None:
+            sys.modules[_m] = _p
+        else:
+            sys.modules.pop(_m, None)
 
 
 # ─── Fake Mongo (for mongo_swr_cache) ───────────────────────────────

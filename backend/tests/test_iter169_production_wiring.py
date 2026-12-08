@@ -7,6 +7,7 @@
   6. cto_projects.py → Brain V1 reads retired, V2 throughout
 """
 from pathlib import Path
+
 from tests._cto_projects_src import cto_projects_src
 
 ROOT = Path(__file__).parent.parent
@@ -88,7 +89,7 @@ def test_coder_agent_injects_skills():
 # ── Fix 5 ───────────────────────────────────────────────────────────
 
 def test_orchestrator_build_persona_injects_skills():
-    text = (SERVICES / "orchestrator.py").read_text()
+    text = (SERVICES / "orchestrator_persona.py").read_text()
     # The wiring lives inside build_persona; pin both the import and the
     # call to avoid silent regressions.
     bp_start = text.index("def build_persona")

@@ -63,6 +63,13 @@ def cto_package(monkeypatch):
     """Execute the REAL routers/cto_projects/__init__.py with stubbed
     heavy deps; yield the package module; restore sys.modules after."""
     saved = {}
+    # Every routers.cto_projects* module that exists BEFORE this fixture
+    # (real package + its already-imported submodules). Teardown must put
+    # exactly these back: popping them left later test files with a fresh
+    # package object while the submodules stayed bound to the old one
+    # (`_pkg.current_dev` patches then missed -> 401s).
+    _cto_prior = {n: m for n, m in sys.modules.items()
+                  if n.startswith("routers.cto_projects")}
 
     def _set(name, mod):
         saved[name] = sys.modules.get(name, None)
@@ -123,6 +130,7 @@ def cto_package(monkeypatch):
     for name in list(sys.modules):
         if name.startswith("routers.cto_projects"):
             sys.modules.pop(name, None)
+    sys.modules.update(_cto_prior)
 
 
 def test_free_scan_import_present_in_package_init():

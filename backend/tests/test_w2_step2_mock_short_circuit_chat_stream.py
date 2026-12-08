@@ -102,8 +102,15 @@ def test_mock_off_real_path_unchanged(monkeypatch):
     assert llm_client.is_mock() is False
 
     import inspect
+
     from routers import chat as chat_router
     src = inspect.getsource(chat_router.chat_stream)
     guard_idx = src.index("_mock_llm_on()")
-    budget_idx = src.index("assert_has_budget")
+    # Budget/rate-limit now lives in the _chat_stream_run_preflight helper
+    # that chat_stream calls AFTER the mock guard (assert_has_budget moved
+    # out of chat_stream's own body), so anchor on that call.
+    budget_idx = src.index("_chat_stream_run_preflight(")
     assert guard_idx < budget_idx, "mock guard must sit BEFORE budget/provider routing"
+    from routers.chat import stream as stream_mod
+    pre = inspect.getsource(stream_mod._chat_stream_run_preflight)
+    assert "assert_has_budget" in pre
