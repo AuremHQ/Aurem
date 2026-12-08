@@ -1,3 +1,4 @@
+# static-grep-ok: 11/12 tests call the real _gh_get with a fake HTTP client and assert on the raised exception; only test_source_no_more_blanket_502_wrap reads source, as a deliberate lock on the `except HTTPException: raise` clause in codebase_health.scan.
 """
 Iter 212m-216 — GitHub error propagation regression.
 
