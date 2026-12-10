@@ -4,7 +4,7 @@ is configured and Firecrawl is reachable now that the founder upgraded
 to a paid plan.
 
 The CI-safe check is offline (key present + correct prefix + length).
-The optional `--live` check actually hits Firecrawl /v1/scrape and is
+The optional `--live` check actually hits Firecrawl /v2/scrape and is
 skipped by default so unit tests stay deterministic.
 """
 from __future__ import annotations
@@ -43,7 +43,7 @@ def test_firecrawl_scrape_returns_200_on_paid_plan():
     import httpx
     key = os.environ.get("FIRECRAWL_API_KEY", "")
     r = httpx.post(
-        "https://api.firecrawl.dev/v1/scrape",
+        "https://api.firecrawl.dev/v2/scrape",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={"url": "https://example.com", "formats": ["markdown"]},
         timeout=30,
