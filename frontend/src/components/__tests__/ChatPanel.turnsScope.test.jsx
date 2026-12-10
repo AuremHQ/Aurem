@@ -21,7 +21,9 @@ describe("ChatPanel render scope (turns crash regression)", () => {
   });
 
   it("drives the empty and loading states from the messages state", () => {
-    expect(SRC).toContain("{messages.length === 1");
+    // The "No messages yet" empty state (messages.length === 1) was removed
+    // for all users on 2026-12-09 (founder request); the loading state stays.
+    expect(SRC).not.toContain("{messages.length === 1");
     expect(SRC).toContain("{messages.length === 0");
     expect(SRC).toContain("const [messages, setMessages] = useState([WELCOME]);");
   });
