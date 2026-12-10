@@ -8,9 +8,9 @@ orchestrator's tool-call layer (see services/local_tools.py):
   • fetch_url                   Tavily /extract — clean text for any URL
   • web_search_and_summarize    /search with include_answer=True (Tavily's
                                 own 1-line summary across the result set)
-  • firecrawl_scrape            Firecrawl /v1/scrape — JS-heavy pages,
+  • firecrawl_scrape            Firecrawl /v2/scrape — JS-heavy pages,
                                 PDFs, screenshots
-  • firecrawl_crawl_site        Firecrawl /v1/crawl — full domain crawl
+  • firecrawl_crawl_site        Firecrawl /v2/crawl — full domain crawl
                                 (async + polled)
 
 All keys live in os.environ. Missing key → clean `{"ok": False,
@@ -35,7 +35,7 @@ from services.url_guard import is_safe_public_http_url
 logger = logging.getLogger(__name__)
 
 TAVILY_BASE = "https://api.tavily.com"
-FIRECRAWL_BASE = "https://api.firecrawl.dev/v1"
+FIRECRAWL_BASE = "https://api.firecrawl.dev/v2"
 
 TAVILY_TIMEOUT = 15.0     # per playbook hard cap
 FIRECRAWL_SCRAPE_TIMEOUT = 60.0
@@ -337,7 +337,7 @@ async def web_search_and_summarize(ctx: dict, args: dict) -> dict:
     }
 
 
-# ── 4. firecrawl_scrape (Firecrawl /v1/scrape) ────────────────────────
+# ── 4. firecrawl_scrape (Firecrawl /v2/scrape) ────────────────────────
 async def firecrawl_scrape(ctx: dict, args: dict) -> dict:
     """JS-rendered scrape of a single URL (Firecrawl)."""
     key = _firecrawl_key()
@@ -360,7 +360,10 @@ async def firecrawl_scrape(ctx: dict, args: dict) -> dict:
     if not formats:
         formats = ["markdown"]
 
-    payload: dict[str, Any] = {"url": url, "formats": formats}
+    # 2026-12-10 Firecrawl v1 → v2: v2 serves up to 2-day-old cached
+    # pages by default (maxAge defaults to 172800000ms); v1 always
+    # fetched fresh. maxAge 0 preserves the v1 fresh-fetch behaviour.
+    payload: dict[str, Any] = {"url": url, "formats": formats, "maxAge": 0}
     headers = {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
@@ -411,7 +414,7 @@ async def firecrawl_scrape(ctx: dict, args: dict) -> dict:
     }
 
 
-# ── 5. firecrawl_crawl_site (Firecrawl /v1/crawl async) ───────────────
+# ── 5. firecrawl_crawl_site (Firecrawl /v2/crawl async) ───────────────
 async def firecrawl_crawl_site(ctx: dict, args: dict) -> dict:
     """Crawl up to N pages from a domain (Firecrawl)."""
     key = _firecrawl_key()
@@ -430,7 +433,9 @@ async def firecrawl_crawl_site(ctx: dict, args: dict) -> dict:
     payload = {
         "url": url,
         "limit": limit,
-        "scrapeOptions": {"formats": ["markdown"]},
+        # 2026-12-10 Firecrawl v1 → v2: maxAge 0 keeps the fresh-fetch
+        # behaviour (v2 caches up to 2 days by default, v1 never did).
+        "scrapeOptions": {"formats": ["markdown"], "maxAge": 0},
     }
     headers = {
         "Authorization": f"Bearer {key}",

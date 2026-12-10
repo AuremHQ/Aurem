@@ -406,9 +406,12 @@ async def _probe_firecrawl() -> dict:
             timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
         ) as c:
             r = await c.post(
-                "https://api.firecrawl.dev/v1/scrape",
+                # 2026-12-10 Firecrawl v1 → v2; maxAge 0 keeps the probe
+                # on the live path (v2 caches up to 2 days by default).
+                "https://api.firecrawl.dev/v2/scrape",
                 headers={"Authorization": f"Bearer {key}"},
-                json={"url": "https://example.com", "formats": ["markdown"]},
+                json={"url": "https://example.com", "formats": ["markdown"],
+                      "maxAge": 0},
             )
     except httpx.TimeoutException as _te:
         diag["elapsed_ms"] = int((_t.monotonic() - t0) * 1000)
