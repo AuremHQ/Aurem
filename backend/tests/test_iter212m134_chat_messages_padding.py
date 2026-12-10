@@ -1,3 +1,4 @@
+# static-grep-ok: CSS/layout contract — the pinned behaviour lives in the browser CSSOM (container queries + the --chat-rail-x rail variable); ChatPanel.jsx cannot render in jsdom (full app context required), so these assertions stay source-level by design. The composer-form half IS covered behaviourally by frontend/src/components/__tests__/ChatComposer.formPadding.test.jsx (RTL render, ported from this file 2026-12-10).
 """
 Iter 212m-134/135 — Claude-style centered chat layout.
 
@@ -7,10 +8,11 @@ the composer (chat input) should have `padding-left: 17.25%` and
 like Claude.
 
 These tests pin the source so a future edit can't silently revert.
+The composer-form assertion used to live here too; it was ported to
+the RTL test above (rendered DOM) and removed from this file.
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -92,30 +94,6 @@ def test_composer_lives_outside_chat_messages_container(src: str) -> None:
     )
     composer_src = CHATCOMPOSER.read_text(encoding="utf-8")
     assert 'className="glass-composer"' in composer_src
-
-
-def test_composer_form_uses_17_25_percent_horizontal_padding(src: str) -> None:
-    """Iter 212m-135 / 212m-140 — composer padding lives in CSS (same
-    reason as messages: browser CSSOM quirk with shorthand vs
-    container-query longhand !important). CSS owns
-    `padding: 14px var(--chat-rail-x)` on
-    `[data-testid="chat-form"].glass-composer`, and the composer form in
-    ChatComposer.jsx must not set inline padding."""
-    composer = CHATCOMPOSER.read_text(encoding="utf-8")
-    m = re.search(
-        r'className="glass-composer"(?P<form>.+?)style=\{\{(?P<style>.+?)\}\}',
-        composer,
-        re.DOTALL,
-    )
-    if m:  # an inline style block is allowed, but it must not carry padding
-        assert "padding:" not in m.group("style"), (
-            "Inline JSX style on glass-composer must NOT contain `padding:`"
-        )
-    css = INDEX_CSS.read_text(encoding="utf-8")
-    assert (
-        '[data-testid="chat-form"].glass-composer {' in css
-        and "padding: 14px var(--chat-rail-x)" in css
-    ), "index.css must own the composer padding rule."
 
 
 def test_chat_panel_opts_into_container_queries() -> None:
