@@ -24,7 +24,6 @@ import ModeSelector from "./ModeSelector";
 import ThinkingHint from "./ThinkingHint";
 import LiveTaskPopup from "./LiveTaskPopup";
 import WarmStatusBar from "./WarmStatusBar";
-import GraphReadyCard from "./GraphReadyCard";
 import IdleStartHelper from "./IdleStartHelper";
 
 import { useWarmStart } from "../hooks/useWarmStart";
@@ -240,7 +239,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
   // preserves the app shell and lets us pass project_id explicitly.
   const navigate = useNavigate();
   const [messages, setMessages] = useState([WELCOME]);
-  // 2026-10 — "empty chat" for GraphReadyCard/IdleStartHelper means only
+  // 2026-10 — "empty chat" for IdleStartHelper means only
   // the WELCOME sentinel is present (see those render calls below) —
   // `messages` is never a literal `[]` in this component. Also treat
   // the auto-selected `onboard-nudge-{project_id}` session (services/
@@ -1286,8 +1285,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
 
   // 2026-02 — "STUCK USERS FIX" Part 1. Unlike `ora-inject` / `aurem:
   // starter-pick` above (which deliberately only prefill — "never
-  // auto-sends"), the graph-ready card's 3 starter buttons and the
-  // 3-minute idle helper's "Yes, start" button must genuinely START
+  // auto-sends"), the 3-minute idle helper's "Yes, start" button must genuinely START
   // a real task with zero typing (explicit founder requirement: "The
   // first click starts a real task immediately"). This is the one
   // place in the app that calls `send()` directly instead of just
@@ -5589,10 +5587,6 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
           practice — this card and IdleStartHelper never rendered for
           any real user. "Empty chat" means only the WELCOME sentinel
           is present, not a literal zero-length array. */}
-      <GraphReadyCard
-        projectId={activeProject?.project_id}
-        visible={isWelcomeOnlyChat && !!activeProject?.project_id}
-      />
       <IdleStartHelper
         projectId={activeProject?.project_id}
         visible={isWelcomeOnlyChat && !!activeProject?.project_id}

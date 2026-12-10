@@ -3,9 +3,17 @@
 // The render referenced turns, which only exists as a local inside
 // the history loader; the component state is messages. The crash
 // took down the whole Dashboard (RouteErrorBoundary) on every load.
-// Source-contract test, like ChatPanel.attach.test.jsx.
+// Mostly behavioural (renders ChatComposer); two history-loader checks stay source-contract.
 import { readFileSync } from "node:fs";
+import React from "react";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
+import ChatComposer from "../chat/ChatComposer.jsx";
+import { baseProps } from "./composerProps.js";
+
+// ChatComposer relies on the app build's JSX runtime; expose React for vitest.
+globalThis.React = React;
 
 // Phase 1 mobile view (2026-11-24): the composer (textarea + Send/Stop +
 // attach button) was extracted from ChatPanel.jsx into
@@ -15,14 +23,29 @@ const SRC =
   readFileSync("src/components/ChatPanel.jsx", "utf-8") +
   readFileSync("src/components/chat/ChatComposer.jsx", "utf-8");
 
+function mount(overrides = {}) {
+  return render(
+    <MemoryRouter>
+      <ChatComposer {...baseProps()} {...overrides} />
+    </MemoryRouter>,
+  );
+}
+
 describe("ChatPanel render scope (turns crash regression)", () => {
-  it("never references an out-of-scope turns variable in the render", () => {
+  it("renders the composer from the messages state without an out-of-scope turns reference", () => {
+    // The original crash was a ReferenceError thrown during render.
+    expect(() => mount({ messages: [{ role: "assistant", content: "hi" }] })).not.toThrow();
     expect(SRC).not.toContain("{turns.length");
   });
 
-  it("drives the empty and loading states from the messages state", () => {
-    expect(SRC).toContain("{messages.length === 1");
-    expect(SRC).toContain("{messages.length === 0");
+  it("drives the loading state from the messages state; a single welcome message shows no empty state", () => {
+    const { unmount } = mount({ messages: [] });
+    expect(screen.getByText(/Loading messages/i)).toBeTruthy();
+    unmount();
+    mount({ messages: [{ role: "assistant", content: "hi" }] });
+    expect(screen.queryByText(/Loading messages/i)).toBeNull();
+    // "No messages yet" empty state removed for all users on 2026-12-09.
+    expect(screen.queryByText(/No messages yet/i)).toBeNull();
     expect(SRC).toContain("const [messages, setMessages] = useState([WELCOME]);");
   });
 

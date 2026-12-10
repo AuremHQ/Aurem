@@ -31,7 +31,7 @@ import ThinkingHint from "../ThinkingHint";
 import ToolButton from "./ToolButton";
 import VisualBugAnalysisCard from "../VisualBugAnalysisCard";
 import VisualDiffWorkbench from "../VisualDiffWorkbench";
-import { EmptyState, FileTransferList, LoadingSkeleton, NoResultsState, RateLimitState } from "../ui-states/UiStates.jsx";
+import { FileTransferList, LoadingSkeleton, NoResultsState, RateLimitState } from "../ui-states/UiStates.jsx";
 
 export default function ChatComposer(props) {
   const {
@@ -393,9 +393,6 @@ export default function ChatComposer(props) {
             one rounded surface so it reads as a single chat input. */}
         {rateLimitInfo && (
           <RateLimitState retryInSeconds={rateLimitInfo.retrySecs} onUnlockAlternative={() => setRateLimitInfo(null)} alternativeLabel="Dismiss for now" />
-        )}
-        {messages.length === 1 && (
-          <EmptyState title="No messages yet" message="Describe the fix you want, or pick a starter prompt below." />
         )}
         {messages.length === 0 && (
           <LoadingSkeleton lines={3} label="Loading messages…" />
