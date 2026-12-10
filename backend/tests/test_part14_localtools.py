@@ -58,105 +58,26 @@ def _pkg(name, path=None):
     return m
 
 
-# --- stub packages / sibling imports BEFORE loading local_tools --------
-_pkg("services", SERVICES)
-# Real __path__ (not []) so submodule imports resolve to the real
-# files AND the _mod __getattr__ delegation below can load the real
-# submodule. An empty __path__ made `importlib.import_module` fail
-# with ModuleNotFoundError when a fake submodule delegated to real.
-_pkg("cto_services", BACKEND / "cto_services")
-_pkg("core", BACKEND / "core")
-_mod("cto_services.db", get_db=lambda: None)
-
-
-class _GithubAuthError(Exception):
-    pass
-
-
-async def _fake_fetch_file(*a, **k):
-    return None
-
-
-_mod("services.repo_context", _fetch_file=_fake_fetch_file,
-     GithubAuthError=_GithubAuthError)
-_mod("services.web_skills", WEB_TOOLS={}, WEB_TOOL_SPECS=[])
-
-
-async def _dummy_browser(*a, **k):
-    return {"ok": True}
-
-
-_mod("services.browser_tools", browser=_dummy_browser)
-_mod("services.dev_skills", DEV_TOOLS={}, DEV_TOOL_SPECS=[])
-_mod("services.vercel_skills", VERCEL_TOOLS={}, VERCEL_TOOL_SPECS=[])
-_mod("services.context7_skills", CONTEXT7_TOOLS={}, CONTEXT7_TOOL_SPECS=[])
-_mod("services.sequential_thinking_skills",
-     SEQUENTIAL_THINKING_TOOLS={},
-     SEQUENTIAL_THINKING_TOOL_SPECS=[])
-_mod("services.interaction_contract", enabled=lambda: False,
-     read_only_request=lambda prompt: False)
-_mod("services.task_chain_logging", redact_secrets=lambda s: s)
-
-
-async def _tx_execute(tool_name, runner, *a, **k):
-    try:
-        result = await runner(*a, **k)
-    except Exception as e:  # noqa: BLE001 - passthrough test stub
-        return {"ok": False, "tool": tool_name, "system_signal": "unknown_error",
-                "severity": "error", "error_class": type(e).__name__,
-                "error_message": str(e)[:240],
-                "llm_facing": f"Tool {tool_name} could not complete."}
-    return {"ok": True, "tool": tool_name, "data": result}
-
-
-_mod("services.tool_executor", execute=_tx_execute)
-_mod("services.vanguard_scanner", scan_file_blocks=lambda files: [],
-     has_critical_or_high=lambda findings: False)
-_mod("services.loop_diff_classifier", is_test_or_fixture=lambda p: False)
-
-
-class _WriteGuardBlockedError(Exception):
-    pass
-
-
-_mod("core.errors", WriteGuardBlockedError=_WriteGuardBlockedError)
-
-
-async def _noop_check_write_paths(*a, **k):
-    return None
-
-
-_mod("services.write_guard", check_write_paths=_noop_check_write_paths)
-_mod("services.github_cache", invalidate_repo=lambda *a, **k: None)
-_mod("services.contrast_guard",
-     check_and_nudge_css=lambda c: {"adjustments": [], "content": c},
-     describe_nudge=lambda adj: "")
+# 2026-12-07 CI fix: this file used to install ~20 sys.modules fakes
+# (_pkg/_mod stubs for services.*, cto_services.*, core.*) at import
+# time so the REAL local_tools.py could load in a "seed tree" without
+# those siblings. The fakes stayed in sys.modules for the whole pytest
+# session and shadowed the real modules for every test file collected
+# after this one. All of those siblings exist in this tree now, so the
+# real local_tools imports cleanly with no stubs at all.
+import services.local_tools as lt  # noqa: E402
 
 COMMIT_CALLS = []
 
 
 async def _fake_commit_files(*a, **k):
+    # 2026-12-07 CI fix: this recording helper survived the stub-block
+    # removal above — the _recording_commit_stub fixture installs it as
+    # services.github_api_writer.commit_files (scoped per test, with
+    # the real module restored after). It is only a recorder, not a
+    # sys.modules fake on its own.
     COMMIT_CALLS.append((a, k))
     return {"sha": "deadbeef", "html_url": "https://example/x"}
-
-
-_mod("services.github_api_writer", commit_files=_fake_commit_files)
-
-
-async def _fake_identity(db, user_id):
-    return ("A U Thor", "a@example.com")
-
-
-_mod("services.git_identity", resolve_git_identity=_fake_identity,
-     build_commit_message=lambda **k: k.get("user_message") or "x")
-
-_spec = importlib.util.spec_from_file_location(
-    "services.local_tools", str(SERVICES / "local_tools.py"))
-lt = importlib.util.module_from_spec(_spec)
-sys.modules["services.local_tools"] = lt
-_spec.loader.exec_module(lt)
-
-
 def _run(coro):
     return asyncio.run(coro)
 
@@ -170,11 +91,19 @@ import pytest as _pytest
 
 @_pytest.fixture(autouse=True)
 def _recording_commit_stub():
+    # 2026-12-07 CI fix: this used to install the fake
+    # services.github_api_writer with no restore — it leaked into
+    # every later test file. Save and restore around each test.
+    _prior = sys.modules.get("services.github_api_writer")
     sys.modules["services.github_api_writer"] = types.ModuleType(
         "services.github_api_writer")
     sys.modules["services.github_api_writer"].commit_files = \
         _fake_commit_files
     yield
+    if _prior is None:
+        sys.modules.pop("services.github_api_writer", None)
+    else:
+        sys.modules["services.github_api_writer"] = _prior
 
 
 def _bin_ctx():
@@ -292,6 +221,17 @@ def test_invoke_local_tool_enforces_empty_scope(monkeypatch):
 def _write_py(content, monkeypatch, gate_stub=None):
     if gate_stub is not None:
         monkeypatch.setattr(lt, "_run_syntax_check", gate_stub)
+    # 2026-12-07 CI fix: write_repo_file runs the Vanguard scan BEFORE
+    # the syntax gate. The old import-time fake scanner always returned
+    # no findings; the real scanner flags `def broken(:` as a
+    # python_syntax_error CRITICAL finding and blocks first, so the
+    # syntax-gate tests never reached the gate under test. Hold
+    # Vanguard open (scoped to the test via monkeypatch) so these
+    # tests exercise the gate, not the scanner.
+    import services.vanguard_scanner as _vg
+    monkeypatch.setattr(_vg, "scan_file_blocks", lambda files: [])
+    monkeypatch.setattr(_vg, "has_critical_or_high",
+                        lambda findings: False)
     COMMIT_CALLS.clear()
     ctx = _ctx(user_prompt="fix foo.py")
     return _run(lt.write_repo_file(

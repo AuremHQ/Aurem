@@ -37,6 +37,9 @@ if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 
+_NO_MODULE = object()
+
+
 def _stub(name, **attrs):
     if name in sys.modules:
         return sys.modules[name]
@@ -56,29 +59,12 @@ def _stub_pkg(name, path=None):
     return m
 
 
-# Stubs are installed at MODULE IMPORT time, not in a fixture: several
-# fixtures in this file are module-scoped and are pulled in by a
-# function-scoped autouse fixture, and pytest instantiates those before
-# a module-scoped autouse fixture would run — so a fixture-installed
-# stub arrives too late (ModuleNotFoundError on first setup).
-_stub_pkg("cto_services")
-_stub("cto_services.db", get_db=lambda: None, set_db=lambda db: None)
-_stub("services.chat_helpers",
-      classify_intent=lambda msg, payload, project: "A")
-_stub("services.loop_token_ledger",
-      current_ambient_user_id=lambda: None,
-      log_llm_usage=AsyncMock(return_value=None),
-      log_real_usage=AsyncMock(return_value=None))
-# services.llm as a stub PACKAGE (real __init__ is heavy and pulls
-# emergentintegrations): __path__ still resolves the real _state.py /
-# openrouter_client.py files underneath it.
-_stub_pkg("services.llm", BACKEND / "services" / "llm")
-# services.repo_context is NOT in this lane's seeded tree (the evals
-# runner imports it lazily inside _project_scoping_isolation_test,
-# before its db-is-None early return). The stub is never called in
-# these tests — get_db() returns None first.
-_stub("services.repo_context",
-      get_repo_context=AsyncMock(return_value=""))
+# 2026-12-07 CI fix: import-time sys.modules fakes REMOVED — the real
+# modules exist in this tree now; the fakes shadowed them for every
+# test file collected after this one (401/503/TypeError cascades).
+# Tests below pass against the real modules. Do NOT re-add
+# import-time fakes — scope any fake to the test that needs it.
+# (stub installs removed 2026-12-07 — see note above)
 
 
 # ─────────────────────── (a1) router ─────────────────────────────
@@ -191,6 +177,15 @@ def _clean_session_state(smr):
 
 @pytest.mark.asyncio
 async def test_no_session_id_shares_no_bucket(smr, monkeypatch):
+    # 2026-12-07 CI fix: this test was written against the old
+    # import-time fake services.chat_helpers.classify_intent, which
+    # always returned "A". The real classifier returns "D" for
+    # "audit the repo", so the "A" assertions failed once the fakes
+    # were removed. What this test proves is the SESSION behaviour
+    # (no shared "" bucket, _SESSION_STATE untouched) — not the
+    # keyword map — so scope the "A" classifier to this test.
+    monkeypatch.setattr(smr, "_keyword_classify_intent",
+                        lambda msg, payload, project: "A")
     monkeypatch.setenv("SEMANTIC_MODE_ROUTER_ENABLED", "1")
     monkeypatch.setenv("SEMANTIC_MODE_ROUTER_CANARY_PCT", "100")
     r1 = await smr.classify_mode_semantic("fix the login bug", None, None, None)
@@ -496,12 +491,19 @@ async def test_fold_covers_boundary_message(sess):
     db = FakeDB()
     providers_stub = types.ModuleType("services.ora_chat.providers")
     providers_stub.one_shot = fake_one_shot
+    _prior_providers = sys.modules.get("services.ora_chat.providers", _NO_MODULE)
     sys.modules["services.ora_chat.providers"] = providers_stub
     import services.ora_chat.router as _router
     with patch.object(sess, "get_db", return_value=db), \
          patch.object(_router, "resolve",
                       return_value={"top_p": 0.9, "presence_penalty": 0.0}):
-        await sess.maybe_update_summary("s1", "u1")
+        try:
+            await sess.maybe_update_summary("s1", "u1")
+        finally:
+            if _prior_providers is _NO_MODULE:
+                sys.modules.pop("services.ora_chat.providers", None)
+            else:
+                sys.modules["services.ora_chat.providers"] = _prior_providers
     prompt = seen["messages"][0]["content"]
     assert "MSG-A" in prompt and "MSG-B" in prompt and "MSG-C" in prompt
     assert "MSG-D" not in prompt, "D is the tail, not the fold"

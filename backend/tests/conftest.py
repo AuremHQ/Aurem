@@ -41,6 +41,20 @@ if _env_file.is_file():
             os.environ[k] = v
 
 
+# ── Guardrail-job env gap (2026-12-06) ──
+# cto_services/auth.py fail-fasts at import when JWT_SECRET is unset
+# (Part VII fix 1(a) — deliberate). Every other CI job sets the CI dummy
+# in its workflow env, but quality-gate.yml's guardrails job does not,
+# so tests/guardrails/test_admin_endpoints_require_admin.py errored at
+# collection with `RuntimeError: JWT_SECRET must be set` and failed the
+# whole job. Provide the same CI dummy value here (never overrides a
+# real value from the environment or backend/.env above) — the same
+# module-level setdefault pattern test files already use
+# (e.g. test_iter120_admin_users_n_plus_1.py). This only enables
+# import/collection; it does not change any assertion or auth behavior.
+os.environ.setdefault("JWT_SECRET", "ci-test-secret-32-chars-minimum!!")
+
+
 # ── 2026-08-28 · P0-4/P2-A fix — export REACT_APP_BACKEND_URL for tests ──
 # Backend .env doesn't have this key (it's a frontend-only var), but
 # ~20 test files do `os.environ.get("REACT_APP_BACKEND_URL", "")`

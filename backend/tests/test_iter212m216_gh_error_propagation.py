@@ -1,3 +1,4 @@
+# static-grep-ok: 11/12 tests call the real _gh_get with a fake HTTP client and assert on the raised exception; only test_source_no_more_blanket_502_wrap reads source, as a deliberate lock on the `except HTTPException: raise` clause in codebase_health.scan.
 """
 Iter 212m-216 — GitHub error propagation regression.
 
@@ -24,6 +25,12 @@ This suite locks the new behaviour of `_gh_get`:
 
 Each branch is exercised by monkey-patching an httpx.AsyncClient
 stub so the test never hits GitHub — deterministic, offline.
+
+NOTE: the stub URL must be a real GitHub API repo path
+(`https://api.github.com/repos/o/r`). `_gh_get` runs the Fix #11
+SSRF allowlist first (`validate_github_url` requires the `/repos/`
+prefix), so a placeholder path like `/x` is correctly rejected
+with 400 before the stub is ever consulted.
 """
 
 from __future__ import annotations
@@ -65,7 +72,7 @@ pytestmark = pytest.mark.asyncio
 async def test_401_carries_github_reason():
     c = _FakeClient(_FakeResp(401, {"message": "Bad credentials"}))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_bad")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_bad")
     assert ei.value.status_code == 401
     assert "github_pat_invalid" in str(ei.value.detail)
     assert "Bad credentials" in str(ei.value.detail)
@@ -82,7 +89,7 @@ async def test_403_rate_limited_becomes_429_with_retry_after():
                  "x-ratelimit-reset":     str(reset_at)},
     ))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 429
     body = ei.value.detail
     assert isinstance(body, dict)
@@ -99,7 +106,7 @@ async def test_403_generic_forbidden_stays_403():
         headers={},   # no rate-limit header
     ))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 403
     assert "github_forbidden" in str(ei.value.detail)
 
@@ -107,7 +114,7 @@ async def test_403_generic_forbidden_stays_403():
 async def test_404_carries_reason():
     c = _FakeClient(_FakeResp(404, {"message": "Not Found"}))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 404
     assert "github_repo_not_found" in str(ei.value.detail)
 
@@ -115,7 +122,7 @@ async def test_404_carries_reason():
 async def test_409_empty_repo_becomes_422():
     c = _FakeClient(_FakeResp(409, {"message": "Git Repository is empty."}))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 422
     assert "github_repo_empty" in str(ei.value.detail)
 
@@ -123,7 +130,7 @@ async def test_409_empty_repo_becomes_422():
 async def test_422_bad_ref():
     c = _FakeClient(_FakeResp(422, {"message": "Reference does not exist"}))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 422
     assert "github_bad_ref" in str(ei.value.detail)
 
@@ -131,7 +138,7 @@ async def test_422_bad_ref():
 async def test_5xx_stays_502_with_upstream_code():
     c = _FakeClient(_FakeResp(503, {"message": "GitHub is down"}))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 502
     assert "github_upstream_503" in str(ei.value.detail)
 
@@ -139,7 +146,7 @@ async def test_5xx_stays_502_with_upstream_code():
 async def test_timeout_becomes_504():
     c = _FakeClient(exc=httpx.ConnectTimeout("timed out"))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 504
     assert "github_upstream_timeout" in str(ei.value.detail)
 
@@ -147,7 +154,7 @@ async def test_timeout_becomes_504():
 async def test_transport_error_becomes_502_with_class_name():
     c = _FakeClient(exc=httpx.ConnectError("dns failed"))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 502
     # The class name MUST appear so a founder can grep prod logs.
     assert "github_transport_ConnectError" in str(ei.value.detail)
@@ -155,14 +162,14 @@ async def test_transport_error_becomes_502_with_class_name():
 
 async def test_200_returns_body():
     c = _FakeClient(_FakeResp(200, {"default_branch": "main"}))
-    body = await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+    body = await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert body == {"default_branch": "main"}
 
 
 async def test_200_with_bad_json_becomes_502():
     c = _FakeClient(_FakeResp(200, json_body=None, text_body="<html>proxy err</html>"))
     with pytest.raises(HTTPException) as ei:
-        await _gh_get(c, "https://api.github.com/x", "ghp_ok")
+        await _gh_get(c, "https://api.github.com/repos/o/r", "ghp_ok")
     assert ei.value.status_code == 502
     assert "github_bad_json" in str(ei.value.detail)
 

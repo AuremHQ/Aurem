@@ -17,9 +17,8 @@ from pathlib import Path
 import pytest
 
 from core import tool_router as tr
-from services import orchestrator as orch
 from services import local_tools as lt
-
+from services import orchestrator as orch
 
 _BACKEND = Path(__file__).resolve().parent.parent
 
@@ -319,6 +318,7 @@ def test_only_expected_files_mention_tool_router():
         "core/tool_router.py",
         "services/orchestrator.py",
         "routers/admin.py",   # Iter 212m-153 — read-only mention in /system-stats
+        "routers/admin_analytics.py",  # same read-only /system-stats mention, moved in the admin split
     }
     leaks = sorted(set(hits) - ALLOWED)
     assert leaks == [], f"tool_router leaked into other modules: {leaks}"
@@ -352,8 +352,11 @@ def test_loop_engine_untouched_by_iter_152():
 
 
 def test_parliament_untouched_by_iter_152():
-    text = (_BACKEND / "core" / "parliament.py").read_text()
-    assert "tool_router" not in text
+    # core/parliament is a package now: no module in it may mention tool_router.
+    files = sorted((_BACKEND / "core" / "parliament").glob("*.py"))
+    assert files, "core/parliament package not found"
+    for f in files:
+        assert "tool_router" not in f.read_text(), f.name
 
 
 def test_chat_router_untouched_by_iter_152():

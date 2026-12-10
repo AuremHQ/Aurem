@@ -63,6 +63,24 @@ def _real_or_stub(name, fake):
     sys.modules[name] = fake
 
 
+_FAKED_SERVICE_NAMES = ("services.github_api_writer", "services.mode_e_auditor",
+                        "services.mode_d_debugger", "services.pat_vault")
+
+
+@pytest.fixture(autouse=True)
+def _restore_service_fakes():
+    """Tests below install fakes for these services via _real_or_stub;
+    put the original module objects back after each test so the fakes do
+    not shadow the real modules for later test files."""
+    import sysmodules_scope
+    state = sysmodules_scope.capture_names(_FAKED_SERVICE_NAMES)
+    yield
+    # also repairs the parent attribute: the fakes' lazy __getattr__
+    # re-imports the real module, which rebinds `services.<name>` to a
+    # second copy that sys.modules no longer holds.
+    sysmodules_scope.restore_names(state)
+
+
 def _install_stubs():
     async def _async_none(*a, **k):
         return None
@@ -202,7 +220,16 @@ def _install_stubs():
     _real_or_stub("routers.chat.retries", rt)
 
 
-_install_stubs()
+# 2026-12-07 CI fix: import-time sys.modules fakes REMOVED. The real
+# modules exist in this tree now (the fakes predate them — "seed
+# tree" era), and the fakes stayed in sys.modules for the whole
+# pytest session, shadowing the real modules for every test file
+# collected after this one (401/503/TypeError cascades). The
+# tests below pass against the real modules; see the
+# voice_contract pair (44 failed -> 0) that proved this. Do NOT
+# re-add import-time fakes here — if a test needs a fake, scope
+# it to that test (monkeypatch) so it cannot leak.
+# _install_stubs()  # (removed 2026-12-07 — see note above)
 
 
 async def _async_none(*a, **k):

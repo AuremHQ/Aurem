@@ -45,6 +45,13 @@ class _FakeCollection:
             if k == "session_id" and isinstance(v, dict) and "$not" in v:
                 # E2E_SESSION_PREFIX_RE exclusion — real regex not needed here.
                 continue
+            if k == "$and":
+                # history.py chat_sessions_list combines the two
+                # $not session-prefix exclusions via $and (2026-11-27
+                # advisor-session filter) — all sub-queries must match.
+                if not all(self._match(row, sub) for sub in v):
+                    return False
+                continue
             if k == "$or":
                 if not any(self._match(row, sub) for sub in v):
                     return False
@@ -111,17 +118,20 @@ def client(fake_db):
     from routers import chat as router_mod
     from cto_services import db as _dbmod
 
-    old_dbmod_get_db = _dbmod.get_db
-    # 2026-09-08 chat.py -> chat/ package split — get_db/current_dev are
+    # 2026-09-08 chat.py -> chat/ package split — current_dev is
     # imported independently by each submodule; this shared fixture
-    # covers history/misc/stream endpoints, so patch all 4 submodules.
+    # covers history/misc/stream endpoints, so patch it on all 4.
+    # get_db is deliberately NOT replaced with a lambda here: the
+    # submodules call cto_services.db.get_db(), which returns the
+    # fake set below (db.py returns non-Motor handles as-is). A
+    # lambda leaks across files — a test that monkeypatches the same
+    # attribute restores the lambda (not the original) when its undo
+    # runs after this fixture's teardown, so later files read a stale
+    # fake db (followup 404s / empty history in combined runs).
     _submods = (router_mod.misc, router_mod.turn, router_mod.stream, router_mod.history)
-    _old_get_db = {m: m.get_db for m in _submods}
     _old_current_dev = {m: m.current_dev for m in _submods}
 
     _dbmod.set_db(fake_db)
-    for m in _submods:
-        m.get_db = lambda: fake_db
 
     async def _fake_current_dev(authorization=None):
         if not authorization:
@@ -136,9 +146,7 @@ def client(fake_db):
     yield TestClient(app)
 
     _dbmod.set_db(None)
-    _dbmod.get_db = old_dbmod_get_db
     for m in _submods:
-        m.get_db = _old_get_db[m]
         m.current_dev = _old_current_dev[m]
 
 

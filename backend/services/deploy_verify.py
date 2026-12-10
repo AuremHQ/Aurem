@@ -93,6 +93,73 @@ def _is_browser_missing_error(exc: Exception) -> bool:
     return "executable doesn't exist" in msg
 
 
+def _cached_chromium_executables() -> list[str]:
+    """Chromium binaries already installed in the standard Playwright
+    browsers cache (PLAYWRIGHT_BROWSERS_PATH, else
+    ~/.cache/ms-playwright), newest revision first.
+
+    2026-12-07 — the pinned playwright==1.61.0 expects chromium-1228,
+    but this pod's cache holds only newer revisions (1243/1255,
+    installed by other tooling). Bundled resolution then fails with
+    "Executable doesn't exist" while a perfectly launchable Chromium
+    sits one directory over. Trying the cached revisions before
+    degrading keeps a full verify possible whenever ANY Chromium is
+    installed — the same staleness class the 2026-09-13 retry fixed
+    for the env override. Only real Chromium binaries are returned
+    (headless-shell-only installs are skipped); newest first."""
+    import glob
+
+    base = _os_mod.environ.get(
+        "PLAYWRIGHT_BROWSERS_PATH",
+        _os_mod.path.expanduser("~/.cache/ms-playwright"),
+    )
+    found: list[str] = []
+    for pattern in ("chromium-*/chrome-linux64/chrome", "chromium-*/chrome-linux/chrome"):
+        found.extend(glob.glob(_os_mod.path.join(base, pattern)))
+
+    def _revision(path: str) -> int:
+        try:
+            return int(_os_mod.path.basename(
+                _os_mod.path.dirname(_os_mod.path.dirname(path))).split("-")[1])
+        except (IndexError, ValueError):
+            return 0
+
+    return sorted(
+        (p for p in found if _os_mod.path.isfile(p) and _os_mod.access(p, _os_mod.X_OK)),
+        key=_revision, reverse=True,
+    )
+
+
+async def _launch_browser(pw):
+    """Try each Chromium candidate in order; return (browser, exc).
+
+    Order: PLAYWRIGHT_CHROME_EXECUTABLE_PATH override (if set), then
+    Playwright's bundled resolution, then any Chromium already in the
+    standard browsers cache (newest revision first). Returns
+    (browser, None) on the first success, else (None, exc) where exc
+    is the first missing-binary error if any — the most canonical one
+    for the C1 degrade message — else the last error seen. Callers
+    degrade ONLY on a missing-binary error; anything else re-raises
+    and hard-fails via run_verify()'s outer handler, unchanged."""
+    override = _os_mod.environ.get("PLAYWRIGHT_CHROME_EXECUTABLE_PATH")
+    candidates: list[dict] = []
+    if override:
+        candidates.append({"headless": True, "executable_path": override})
+    candidates.append({"headless": True})
+    for exe in _cached_chromium_executables():
+        candidates.append({"headless": True, "executable_path": exe})
+    first_missing: Exception | None = None
+    last_exc: Exception | None = None
+    for kwargs in candidates:
+        try:
+            return await pw.chromium.launch(**kwargs), None
+        except Exception as e:  # noqa: BLE001 — each candidate is tried in turn
+            last_exc = e
+            if first_missing is None and _is_browser_missing_error(e):
+                first_missing = e
+    return None, first_missing if first_missing is not None else last_exc
+
+
 async def _browser_free_fallback(url: str, result: dict, exc: Exception) -> dict:
     """C1 — graceful no-browser degrade. Only reached when Chromium's
     own executable is missing at launch (see `_is_browser_missing_error`).
@@ -275,41 +342,20 @@ async def _run_verify_inner(
         # V1c rule 5 — never --no-sandbox. Identical launch args to
         # services/browser_self_test.py's D1 pattern (one browser-
         # launch code path in this codebase, not a second one).
-        # executable_path pinned to this pod's actual installed
-        # browser (PLAYWRIGHT_CHROME_EXECUTABLE_PATH env) since the
-        # bundled Playwright browser version here doesn't match what
-        # playwright==1.61.0 expects by default.
-        import os as _os
-        launch_kwargs = {"headless": True}
-        _exe = _os.environ.get("PLAYWRIGHT_CHROME_EXECUTABLE_PATH")
-        if _exe:
-            launch_kwargs["executable_path"] = _exe
-        try:
-            browser = await pw.chromium.launch(**launch_kwargs)
-        except Exception as e:
-            # 2026-09-13 — CRITICAL fix (recurrence of the exact class
-            # of bug this file's own 2026-08-31 note anticipated).
-            # PLAYWRIGHT_CHROME_EXECUTABLE_PATH is a convenience
-            # symlink maintained OUTSIDE this app (base image /
-            # preview-pod provisioning) — it goes stale independently
-            # of anything in this repo whenever the Chromium build it
-            # points at gets replaced. If the override is what failed,
-            # retry ONCE without it before giving up — Playwright's
-            # own bundled-browser resolution might still be fine.
-            if launch_kwargs.get("executable_path") and _is_browser_missing_error(e):
-                try:
-                    browser = await pw.chromium.launch(headless=True)
-                except Exception as e2:
-                    if _is_browser_missing_error(e2):
-                        return await _browser_free_fallback(url, result, e2)
-                    raise
-            elif _is_browser_missing_error(e):
+        # Launch order (see _launch_browser): the
+        # PLAYWRIGHT_CHROME_EXECUTABLE_PATH override first, then
+        # Playwright's bundled resolution, then any Chromium already
+        # in the standard browsers cache — the override and the
+        # bundled revision each go stale independently of this repo,
+        # so staleness in one path alone must not take the tool down.
+        browser, launch_exc = await _launch_browser(pw)
+        if browser is None:
+            if launch_exc is not None and _is_browser_missing_error(launch_exc):
                 # C1 — graceful degrade ONLY for a missing Chromium binary.
                 # Any other launch failure still hard-fails via the outer
                 # run_verify() try/except, unchanged.
-                return await _browser_free_fallback(url, result, e)
-            else:
-                raise
+                return await _browser_free_fallback(url, result, launch_exc)
+            raise launch_exc
         try:
             # V1c rule 4 — fresh, isolated context every run. No prior
             # session or saved credentials carried in, downloads off.
@@ -559,32 +605,17 @@ async def capture_single_screenshot(url: str, *, db=None, user_id: str = "",
     try:
         async with asyncio.timeout(30):
             from playwright.async_api import async_playwright
-            import os as _os
             async with async_playwright() as pw:
-                launch_kwargs = {"headless": True}
-                _exe = _os.environ.get("PLAYWRIGHT_CHROME_EXECUTABLE_PATH")
-                if _exe:
-                    launch_kwargs["executable_path"] = _exe
-                try:
-                    browser = await pw.chromium.launch(**launch_kwargs)
-                except Exception as e:
-                    if launch_kwargs.get("executable_path") and _is_browser_missing_error(e):
-                        try:
-                            browser = await pw.chromium.launch(headless=True)
-                        except Exception as e2:
-                            if _is_browser_missing_error(e2):
-                                result["verdict"] = "degraded"
-                                result["fail_reason"] = "browser_unavailable"
-                                result["what_happened"] = f"Chromium not launchable: {str(e2)[:200]}"
-                                return result
-                            raise
-                    elif _is_browser_missing_error(e):
+                # Same launch chain as _run_verify_inner (see
+                # _launch_browser): override, bundled, cached Chromium.
+                browser, launch_exc = await _launch_browser(pw)
+                if browser is None:
+                    if launch_exc is not None and _is_browser_missing_error(launch_exc):
                         result["verdict"] = "degraded"
                         result["fail_reason"] = "browser_unavailable"
-                        result["what_happened"] = f"Chromium not launchable: {str(e)[:200]}"
+                        result["what_happened"] = f"Chromium not launchable: {str(launch_exc)[:200]}"
                         return result
-                    else:
-                        raise
+                    raise launch_exc
                 try:
                     context = await browser.new_context(
                         viewport=DEVICE_VIEWPORTS.get(viewport, DEVICE_VIEWPORTS["desktop"]),

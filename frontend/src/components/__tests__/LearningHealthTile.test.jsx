@@ -7,7 +7,12 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 
-vi.mock("../../lib/api", () => ({ api: { get: vi.fn() } }));
+vi.mock("../../lib/api", () => ({
+  // 2026-11-21 — Admin.jsx imports API_BASE (same-origin base);
+  // the mock must export it or vitest throws at import time.
+  API_BASE: "https://api.test",
+  api: { get: vi.fn() },
+}));
 
 import { LearningHealthTile } from "../../pages/Admin.jsx";
 import { api } from "../../lib/api";

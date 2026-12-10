@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from routers import admin as admin_router
+from routers import admin_users as admin_users_router
 
 
 class _AsyncCursor:
@@ -62,11 +63,17 @@ async def _ok_guard(_authz):
 # by monkeypatching `mongo_swr_cache` to just call the builder
 # directly — the tests are exercising the COMPUTATION, not the cache
 # invalidation behaviour (that has its own suite).
+# NOTE (admin split): the route handler + mongo_swr_cache call live in
+# routers/admin_users.py now; routers/admin.py only keeps the
+# _compute_activation_funnel builder (whose require_db IS still
+# patched on admin_router below). Patch the SWR + _require_admin
+# names on admin_users_router, where the handler resolves them.
 @pytest.fixture(autouse=True)
 def _bypass_swr_cache(monkeypatch):
-    async def _direct(key, ttl_seconds, builder, *, hard_timeout=4.0):
+    async def _direct(key, ttl_seconds, builder, *, hard_timeout=4.0,
+                      max_stale_seconds=None, **_kw):
         return await builder()
-    monkeypatch.setattr(admin_router, "mongo_swr_cache", _direct)
+    monkeypatch.setattr(admin_users_router, "mongo_swr_cache", _direct)
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -75,9 +82,9 @@ def _bypass_swr_cache(monkeypatch):
 
 
 def test_activation_funnel_route_registered():
-    paths = {r.path for r in admin_router.router.routes}
+    paths = {r.path for r in admin_users_router.router.routes}
     assert "/admin/insights/activation-funnel" in paths
-    assert hasattr(admin_router, "activation_funnel")
+    assert hasattr(admin_users_router, "activation_funnel")
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -101,11 +108,11 @@ async def test_activation_funnel_5_step_counts(monkeypatch):
     # No one shipped code yet.
     tasks    = []
 
-    monkeypatch.setattr(admin_router, "_require_admin", _ok_guard)
+    monkeypatch.setattr(admin_users_router, "_require_admin", _ok_guard)
     monkeypatch.setattr(admin_router, "require_db",
                         lambda: _FunnelDB(users, projects, sessions, tasks))
 
-    res = await admin_router.activation_funnel(authorization="Bearer x")
+    res = await admin_users_router.activation_funnel(authorization="Bearer x")
     assert res["ok"] is True
 
     funnel = res["funnel"]
@@ -141,11 +148,11 @@ async def test_activation_funnel_conversion_rates(monkeypatch):
     sessions = []                     # 0 of 1 → 0.0%.
     tasks    = []                     # 0 of 0 → 0.0% (zero-prev guard).
 
-    monkeypatch.setattr(admin_router, "_require_admin", _ok_guard)
+    monkeypatch.setattr(admin_users_router, "_require_admin", _ok_guard)
     monkeypatch.setattr(admin_router, "require_db",
                         lambda: _FunnelDB(users, projects, sessions, tasks))
 
-    res = await admin_router.activation_funnel(authorization="Bearer x")
+    res = await admin_users_router.activation_funnel(authorization="Bearer x")
     steps = res["funnel_steps"]
     # signed_up
     assert steps[0]["pct_of_prev"] == 100.0
@@ -178,11 +185,11 @@ async def test_activation_funnel_biggest_dropoff(monkeypatch):
     sessions = [{"user_id": f"u{i}", "turns": [{}]} for i in range(1, 4)]
     tasks    = [{"user_id": "u1"}, {"user_id": "u2"}]
 
-    monkeypatch.setattr(admin_router, "_require_admin", _ok_guard)
+    monkeypatch.setattr(admin_users_router, "_require_admin", _ok_guard)
     monkeypatch.setattr(admin_router, "require_db",
                         lambda: _FunnelDB(users, projects, sessions, tasks))
 
-    res = await admin_router.activation_funnel(authorization="Bearer x")
+    res = await admin_users_router.activation_funnel(authorization="Bearer x")
     steps = res["funnel_steps"]
     # Drops:
     #   step1 (github):  10 - 9 = 1
@@ -211,11 +218,11 @@ async def test_activation_funnel_excludes_test_accounts(monkeypatch):
         {"user_id": "audit", "email": "audit_xx@aurem.dev"},                     # excluded
         {"user_id": "synth", "email": "u_abcdef123@aurem.test"},                 # excluded
     ]
-    monkeypatch.setattr(admin_router, "_require_admin", _ok_guard)
+    monkeypatch.setattr(admin_users_router, "_require_admin", _ok_guard)
     monkeypatch.setattr(admin_router, "require_db",
                         lambda: _FunnelDB(users, [], [], []))
 
-    res = await admin_router.activation_funnel(authorization="Bearer x")
+    res = await admin_users_router.activation_funnel(authorization="Bearer x")
     assert res["funnel"]["signed_up"]        == 1
     assert res["funnel"]["connected_github"] == 1   # only real1
     assert res["totals"]["all_users"] == 5
@@ -229,10 +236,10 @@ async def test_activation_funnel_excludes_test_accounts(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_activation_funnel_empty_db(monkeypatch):
-    monkeypatch.setattr(admin_router, "_require_admin", _ok_guard)
+    monkeypatch.setattr(admin_users_router, "_require_admin", _ok_guard)
     monkeypatch.setattr(admin_router, "require_db", lambda: _FunnelDB([], [], [], []))
 
-    res = await admin_router.activation_funnel(authorization="Bearer x")
+    res = await admin_users_router.activation_funnel(authorization="Bearer x")
     assert res["ok"] is True
     # All counts zero, no biggest-dropoff (no users dropped because no
     # users entered the funnel).

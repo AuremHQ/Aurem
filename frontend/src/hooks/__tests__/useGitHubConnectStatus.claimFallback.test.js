@@ -34,7 +34,10 @@ beforeEach(() => {
   api.get.mockResolvedValue({
     data: { installation_active: false, state: "pending", installations: [] },
   });
-  api.post.mockResolvedValue({ data: { ok: true } });
+  // Fix #1 (2026-11-17): the hook mints a link token on mount AND in
+  // startConnect(). The mock must resolve a link_token — { ok: true }
+  // makes the mint throw "empty link token".
+  api.post.mockResolvedValue({ data: { link_token: "test-link-token" } });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -43,7 +46,9 @@ afterEach(() => {
 
 describe("2026-09-04 — claim fallback for GitHub's dropped `state`", () => {
   it("t_postMessage_success_claims_installation_before_refreshing_status", async () => {
-    const popup = { closed: false, close: vi.fn() };
+    // location:{} — startConnect mints a link token then sets
+    // popup.location.href; without it the mint .then throws.
+    const popup = { closed: false, close: vi.fn(), location: {} };
     vi.spyOn(window, "open").mockReturnValue(popup);
     const { result } = renderHook(() => useGitHubConnectStatus());
     await act(async () => { await Promise.resolve(); }); // initial mount fetch
@@ -71,6 +76,12 @@ describe("2026-09-04 — claim fallback for GitHub's dropped `state`", () => {
   it("t_postMessage_error_does_not_claim_anything", async () => {
     renderHook(() => useGitHubConnectStatus());
     await act(async () => { await Promise.resolve(); });
+    // Fix #1 (2026-11-17): the mount itself mints a link token, so
+    // api.post was legitimately called once before this test's event.
+    // Clear that mount call so the assertion below still proves the
+    // error message triggers NO further POST (in particular no
+    // /github/app/claim).
+    api.post.mockClear();
 
     await act(async () => {
       window.dispatchEvent(new MessageEvent("message", {
@@ -105,6 +116,11 @@ describe("2026-09-04 — claim fallback for GitHub's dropped `state`", () => {
 
     renderHook(() => useGitHubConnectStatus());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // Fix #1 (2026-11-17): the mount itself mints a link token, so
+    // api.post was legitimately called once before this landing is
+    // processed. Clear that mount call so the assertion below still
+    // proves the error landing triggers NO claim POST.
+    api.post.mockClear();
 
     expect(api.post).not.toHaveBeenCalled();
     expect(window.location.search).toBe("");
@@ -115,6 +131,10 @@ describe("2026-09-04 — claim fallback for GitHub's dropped `state`", () => {
 
     renderHook(() => useGitHubConnectStatus());
     await act(async () => { await Promise.resolve(); });
+    // Fix #1 (2026-11-17): the mount itself mints a link token — see
+    // the sibling test above; clear it so this assertion still proves
+    // a non-flow landing triggers NO POST at all.
+    api.post.mockClear();
 
     expect(api.post).not.toHaveBeenCalled();
     expect(window.location.search).toBe("?other=1");

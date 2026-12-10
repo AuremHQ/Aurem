@@ -17,6 +17,12 @@ import types
 from pathlib import Path
 
 import pytest
+import sysmodules_scope
+
+# Everything this file does to sys.modules at import time is captured and
+# reverted right after the loading block (see below), then re-applied only
+# while this file's own tests run.
+_SCOPE_SNAP = sysmodules_scope.snapshot()
 
 BACKEND = Path(os.environ.get(
     "PART14_BACKEND", Path(__file__).resolve().parents[1]))
@@ -34,18 +40,24 @@ def _mod(name, **attrs):
     # DANGEROUS_PATTERNS) and core.errors (no BinaryFileError) broke
     # those imports for later files. Defined attributes win, so the
     # MCP tests still see the fakes.
-    _real = [None]
+    # 2026-12-07 CI fix: resolve the real module ONCE, up front (see
+    # the note in tests/test_part15_admin_fixes.py::_delegating_fake).
+    # The old __getattr__ popped the fake and re-imported, creating a
+    # SECOND real module object and splitting the parent package's
+    # attribute from sys.modules (phase2c 503s in the full suite).
+    import importlib
+    _real = sys.modules.get(name)
+    if _real is None:
+        try:
+            _real = importlib.import_module(name)
+        except Exception:  # noqa: BLE001 — no real module: fake stands alone
+            _real = None
+    m._real_module = _real
 
-    def __getattr__(attr, _name=name, _real=_real):
-        if _real[0] is None:
-            import importlib
-            saved = sys.modules.pop(_name, None)
-            try:
-                _real[0] = importlib.import_module(_name)
-            finally:
-                if saved is not None:
-                    sys.modules[_name] = saved
-        return getattr(_real[0], attr)
+    def __getattr__(attr, _real=_real):
+        if _real is None:
+            raise AttributeError(attr)
+        return getattr(_real, attr)
 
     m.__getattr__ = __getattr__
     _save(name)
@@ -108,10 +120,18 @@ def _restore_stubs():
     for name, prior in list(_SAVED.items()):
         if name in _KEEP_EXACT or name.startswith(_KEEP_PREFIXES):
             continue
-        if prior is _MISSING:
-            sys.modules.pop(name, None)
-        else:
+        if prior is not _MISSING:
             sys.modules[name] = prior
+        else:
+            # 2026-12-07 CI fix: restore the fake's eagerly-resolved
+            # real module instead of popping (see _mod above) — popping
+            # would let the next import create a second real object.
+            _cur = sys.modules.get(name)
+            _real = getattr(_cur, "_real_module", None) if _cur is not None else None
+            if _real is not None:
+                sys.modules[name] = _real
+            else:
+                sys.modules.pop(name, None)
         del _SAVED[name]
 
 
@@ -309,6 +329,29 @@ _spec.loader.exec_module(mcp)
 # fastapi / httpx / cto_services / services modules are visible to
 # every other test file in this pytest process again (see _SAVED).
 _restore_stubs()
+
+# 2026-12-07 CI fix: _restore_stubs() above deliberately KEEPS the
+# services.* submodule fakes (the router lazily imports them inside
+# its endpoints and the tests depend on the fake behaviours) — but
+# "kept" used to mean "kept for the whole pytest session", shadowing
+# the real services.* modules for every test file collected after this
+# one. Restore them when this module's tests finish; the router keeps
+# its own bound references, so these tests observe no change. The
+# path-loaded services.local_tools (real file) and part14_mcp_router
+# are popped too, so later files import the real modules normally.
+import pytest as _pytest_mcp
+
+_SCOPE = sysmodules_scope.capture_and_revert(_SCOPE_SNAP)
+
+
+@_pytest_mcp.fixture(scope="module", autouse=True)
+def _scoped_mcp_modules():
+    """Install the stubs / path-loaded real modules this file's tests
+    address through sys.modules ONLY while they run; the exact prior
+    module objects are put back afterwards (no leak in either
+    direction — see tests/sysmodules_scope.py)."""
+    with sysmodules_scope.applied(_SCOPE):
+        yield
 
 
 def _run(coro):

@@ -73,14 +73,11 @@ def _stub(name, **attrs):
 def _load_orchestrator():
     """Import services.orchestrator with its heavy siblings stubbed."""
     import services.orchestrator_persona as persona  # real module, no stubs needed
-    _noop = lambda *a, **k: None
-    _stub("services.llm", call_llm_with_meta=_noop)
-    _stub("services.tools_bridge",
-          list_tools=_noop, invoke_tool=_noop, extract_tool_calls=_noop,
-          strip_tool_calls=_noop, detect_unsourced_citations=_noop)
-    _stub("services.local_tools",
-          TOOL_SPECS=[], invoke_local_tool=_noop, _is_safe_repo_path=lambda p: True)
-    _stub("services.skill_usage", log_skill_use=_noop)
+    # 2026-12-07 CI fix: the _stub() calls that used to sit here installed
+    # sys.modules fakes for services.llm/tools_bridge/local_tools/
+    # skill_usage at import time; they shadowed the real modules for
+    # every test file collected after this one. The real modules exist
+    # now, so services.orchestrator imports cleanly without them.
     import services.orchestrator as orch
     return persona, orch
 

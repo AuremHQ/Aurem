@@ -194,6 +194,18 @@ jobs:
           pip install --quiet ruff
           npm install -g eslint@8 --quiet
 
+      # 2026-12-07 — services/deploy_verify.py runs a real headless
+      # Chromium (V1a engine + Ticket D capture). The runner image
+      # ships NO Playwright browser, and playwright==1.61.0 expects
+      # chromium-1228, so without this step every launch fails with
+      # "Executable doesn't exist" and the 10 V1 deploy-verify tests
+      # degrade to 'degraded' instead of exercising the engine — a
+      # CI-tooling gap, not an app bug. Same shape as the ruff/eslint
+      # install above; --with-deps matches the frontend visual jobs.
+      - name: Install Playwright Chromium (for deploy_verify tests)
+        working-directory: backend
+        run: python -m playwright install --with-deps chromium
+
       - name: Map workspace to /app (legacy hardcoded test paths)
         run: sudo ln -sfn "$GITHUB_WORKSPACE" /app
 

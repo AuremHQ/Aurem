@@ -29,6 +29,23 @@ import sys
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _restore_services_modules():
+    """`_fresh_import` below deletes every `services.*` entry from
+    sys.modules to re-read env vars at import time. Restore the original
+    module objects after each test so the fresh copies do not replace the
+    real ones for every later test file (identity/attribute mismatches,
+    lost patches)."""
+    prior = {n: m for n, m in sys.modules.items()
+             if n == "services" or n.startswith("services.")}
+    yield
+    for n in [n for n in sys.modules
+              if n == "services" or n.startswith("services.")]:
+        if n not in prior:
+            del sys.modules[n]
+    sys.modules.update(prior)
+
+
 # ── Canonical SSOT identity ────────────────────────────────────────────
 def _fresh_import(mod: str):
     """Force a fresh import so module-level constants re-read env vars.

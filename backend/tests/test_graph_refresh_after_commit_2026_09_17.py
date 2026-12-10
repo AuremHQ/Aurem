@@ -116,17 +116,32 @@ async def test_none_db_is_a_safe_noop():
 # test_iter52_production_bug_fixes.py) — avoids needing to simulate a
 # real `git`/GitHub-API commit end-to-end just to prove the wiring.
 
+def _read_src(rel):
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", rel)
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
 def test_git_worker_calls_refresh_after_done_status():
-    src = open("routers/cto_projects/worker_git.py").read()
-    idx = src.index('status="done", result=summary,\n                          commit_sha=sha,\n                          files_changed_simple=list(edits.keys()),\n                          edits=_frontend_subset(edits),\n                          completed_at=time.time())')
-    tail = src[idx:idx + 900]
-    assert "refresh_graph_after_commit" in tail
-    assert "asyncio.create_task" in tail
+    # Since the Fix #15 unification the git worker is a thin adapter: it
+    # must delegate to the shared pipeline (which owns the refresh), not
+    # carry its own commit path that could skip the graph refresh.
+    src = _read_src("routers/cto_projects/worker_git.py")
+    assert "from .worker_api import _run_task_via_api" in src
+    assert 'commit_mode="git"' in src
+    assert "_set_status" not in src, \
+        "git worker grew its own completion path - it must also refresh the graph"
 
 
 def test_api_worker_calls_refresh_after_done_status():
-    src = open("routers/cto_projects/worker_api.py").read()
-    idx = src.index('status="done", result=summary,\n                          commit_sha=sha,\n                          files_changed_simple=list(edits.keys()),\n                          edits=_frontend_subset(edits),\n                          verified=True,')
-    tail = src[idx:idx + 900]
+    src = _read_src("routers/cto_projects/worker_api.py")
+    # The refresh follows the success `_set_status(... status="done" ...)`
+    # of the shared pipeline (the LAST done-status write precedes it).
+    call = src.index("asyncio.create_task(refresh_graph_after_commit(")
+    done = src.rindex('status="done"', 0, call)
+    assert 0 < call - done < 2500, "refresh must directly follow the done status"
+    tail = src[call - 200:call + 700]
     assert "refresh_graph_after_commit" in tail
     assert "asyncio.create_task" in tail
+    assert "except Exception" in src[call:call + 900], "must be fire-and-forget"

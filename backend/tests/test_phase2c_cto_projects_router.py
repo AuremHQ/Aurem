@@ -1111,10 +1111,20 @@ class TestSubmitTask:
         return base
 
     def test_rate_limited(self, client, fake_db):
+        # 2026-12-07 CI fix: this test never seeded project p1, so the
+        # Iter 212m-169 ownership check inside build_ora_context 403'd
+        # before the rate-limit check could run (assert 403 == 429).
+        # Seed the project and stub build_ora_context like the sibling
+        # test_success_queues_task does — the rate limit is still the
+        # only thing under test here.
+        fake_db.cto_projects.rows.append({"project_id": "p1", "user_id": "u1"})
+        fake_ctx = type("Ctx", (), {"pat": "tok"})()
         with patch("services.rate_limiter.check_rate_limit_async",
                   AsyncMock(return_value=False)), \
              patch("routers.cto_projects.assert_has_budget", AsyncMock(return_value=None)), \
-             patch("routers.cto_projects.assert_has_task_budget", AsyncMock(return_value=None)):
+             patch("routers.cto_projects.assert_has_task_budget", AsyncMock(return_value=None)), \
+             patch("services.ora_context.build_ora_context",
+                  AsyncMock(return_value=fake_ctx)):
             r = client.post("/api/aurem-dev/cto/tasks/submit", headers=AUTH,
                             json=self._body())
         assert r.status_code == 429
@@ -1873,7 +1883,13 @@ class TestEnqueueCtoTask:
             with patch("services.pat_vault.get_repo_token_or_error",
                       AsyncMock(return_value=("tok", None, None))), \
                  patch("routers.cto_projects._run_task", AsyncMock(return_value=None)):
-                result = await m._enqueue_cto_task("u1", "does-not-exist", "fix it")
+                # 2026-12-07 CI fix: was _enqueue_cto_task("u1",
+                # "does-not-exist", ...) — an explicit-but-missing
+                # project deliberately returns no_project (fail loudly
+                # instead of silently filing under another project).
+                # The most-recent-project fallback only applies when
+                # NO project is named (home chat), so call it that way.
+                result = await m._enqueue_cto_task("u1", None, "fix it")
         finally:
             _dbmod.set_db(None)
         assert result["ok"] is True

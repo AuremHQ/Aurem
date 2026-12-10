@@ -16,6 +16,9 @@ const get = vi.fn();
 const post = vi.fn();
 const del = vi.fn();
 vi.mock("../../lib/api", () => ({
+  // 2026-11-21 — AdminPricingPanel imports API_BASE (same-origin
+  // base); the mock must export it or vitest throws at import time.
+  API_BASE: "https://api.test",
   api: {
     get: (...args) => get(...args),
     post: (...args) => post(...args),

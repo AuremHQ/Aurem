@@ -97,11 +97,18 @@ class TestPreviewUrlSetsSiteMetaDomain:
         fake_db.cto_projects.rows.append({
             "project_id": "p1", "user_id": "u1", "name": "demo",
         })
-        resp = client.patch(
-            "/api/aurem-dev/cto/projects/p1",
-            json={"preview_url": "https://my-app.vercel.app/dashboard"},
-            headers=AUTH,
-        )
+        # my-app.vercel.app is a placeholder that doesn't actually
+        # resolve — mock DNS so the Part2c C8 SSRF guard (which fails
+        # closed on a DNS error) sees it as a safe public host rather
+        # than rejecting the PATCH outright (same mock as the
+        # overwrite test below).
+        with patch("socket.getaddrinfo",
+                   MagicMock(return_value=[(2, None, None, "", ("93.184.216.34", 0))])):
+            resp = client.patch(
+                "/api/aurem-dev/cto/projects/p1",
+                json={"preview_url": "https://my-app.vercel.app/dashboard"},
+                headers=AUTH,
+            )
         assert resp.status_code == 200
         row = fake_db.cto_projects.rows[0]
         assert row["preview_url"] == "https://my-app.vercel.app/dashboard"

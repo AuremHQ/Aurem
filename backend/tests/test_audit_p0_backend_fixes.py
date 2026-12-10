@@ -172,7 +172,10 @@ def _stub_orchestrator_imports():
 def test_b4_max_calls_per_tool_per_turn_is_10():
     """The template tells the model to emit 7+ read_repo_file blocks;
     the old cap of 3 aborted the turn for following it."""
-    _stub_orchestrator_imports()
+    # 2026-12-07 CI fix: _stub_orchestrator_imports() used to install
+    # sys.modules fakes for services.tools_bridge/local_tools/skill_usage
+    # here (no restore — they leaked into every later test file). The
+    # real modules exist now, so the real orchestrator imports directly.
     import services.orchestrator as orch
 
     assert orch._MAX_CALLS_PER_TOOL_PER_TURN == 10
@@ -242,7 +245,9 @@ def test_d1_casual_reply_without_tz_falls_back_to_toronto(monkeypatch):
 def test_d2_base_system_carries_runtime_clock(monkeypatch):
     """The primary chat/advisor base system (persona + extra +
     SECURITY + MEMORY) used to contain no date/time at all."""
-    _stub_orchestrator_imports()
+    # 2026-12-07 CI fix: _stub_orchestrator_imports() removed here —
+    # the sys.modules fakes it installed leaked into later test files;
+    # the real tools_bridge/local_tools/skill_usage modules exist now.
     from services.orchestrator import _chat_with_tools_build_base_system
 
     monkeypatch.delenv("ORA_USER_TZ", raising=False)
@@ -260,7 +265,9 @@ def test_d2_base_system_carries_runtime_clock(monkeypatch):
 
 
 def test_d2_base_system_clock_without_tz_falls_back_to_toronto(monkeypatch):
-    _stub_orchestrator_imports()
+    # 2026-12-07 CI fix: _stub_orchestrator_imports() removed here —
+    # the sys.modules fakes it installed leaked into later test files;
+    # the real tools_bridge/local_tools/skill_usage modules exist now.
     from services.orchestrator import _chat_with_tools_build_base_system
 
     monkeypatch.delenv("ORA_USER_TZ", raising=False)
@@ -303,16 +310,32 @@ def _state_as_of_line(user_tz):
     # _funnel_7d imports services.journey_watch at its top (outside
     # its try/except); that module is not in this seed tree and the
     # funnel numbers are irrelevant to the state_as_of clock test.
-    if "services.journey_watch" not in sys.modules:
-        _jw = types.ModuleType("services.journey_watch")
+    # 2026-12-07 CI fix: this used to install a sys.modules fake for
+    # services.journey_watch with no restore — it shadowed the real
+    # module for every later test file. Restore whatever was there.
+    # 2026-12-07 CI fix (round 2): install the fake UNCONDITIONALLY
+    # (saving + restoring the prior entry) instead of only when the
+    # name is absent — with the real module present, the helper used
+    # to run the REAL compute_journey_watch_card against _FakeDB,
+    # whose stub collections cannot satisfy its count_documents /
+    # find calls, so the clock test depended on sys.modules state
+    # left behind by whichever file ran before it.
+    _jw_prior = sys.modules.get("services.journey_watch")
+    _jw = types.ModuleType("services.journey_watch")
 
-        async def _fake_card(db, period_days=7):
-            return {"stalls_flagged": 0, "stalls_resolved": 0,
-                    "hardbreaks": 0, "active_stalls": 0, "by_stage": []}
+    async def _fake_card(db, period_days=7):
+        return {"stalls_flagged": 0, "stalls_resolved": 0,
+                "hardbreaks": 0, "active_stalls": 0, "by_stage": []}
 
-        _jw.compute_journey_watch_card = _fake_card
-        sys.modules["services.journey_watch"] = _jw
-    block = asyncio.run(build_state_block(_FakeDB(), user_tz=user_tz))
+    _jw.compute_journey_watch_card = _fake_card
+    sys.modules["services.journey_watch"] = _jw
+    try:
+        block = asyncio.run(build_state_block(_FakeDB(), user_tz=user_tz))
+    finally:
+        if _jw_prior is None:
+            sys.modules.pop("services.journey_watch", None)
+        else:
+            sys.modules["services.journey_watch"] = _jw_prior
     lines = block.splitlines()
     assert lines[0].startswith("[SYSTEM STATE")
     return lines[1]

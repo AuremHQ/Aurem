@@ -17,6 +17,9 @@ import OraChatDrawer from "../OraChatDrawer.jsx";
 
 vi.mock("../../lib/api", () => ({
   api: { get: vi.fn(), post: vi.fn() },
+  // 2026-11-21 — OraChatDrawer imports API_BASE (same-origin base);
+  // the mock must export it or vitest throws at import time.
+  API_BASE: "https://api.test",
   getToken: () => "fake-token",
 }));
 

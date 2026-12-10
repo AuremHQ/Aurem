@@ -70,14 +70,14 @@ def eng(monkeypatch):
     if "services" not in sys.modules:
         pkg = types.ModuleType("services")
         pkg.__path__ = [str(_SERVICES_DIR)]
-        sys.modules["services"] = pkg
+        monkeypatch.setitem(sys.modules, "services", pkg)  # 2026-12-07 CI fix: via monkeypatch so the fake package is removed after the test (it used to leak into later files).
     for pkg_name, path in (
             ("services.ora_chat_v2", _SERVICES_DIR / "ora_chat_v2"),
             ("services.ora_chat", _SERVICES_DIR / "ora_chat")):
         if pkg_name not in sys.modules:
             pkg = types.ModuleType(pkg_name)
             pkg.__path__ = [str(path)]
-            sys.modules[pkg_name] = pkg
+            monkeypatch.setitem(sys.modules, pkg_name, pkg)  # 2026-12-07 CI fix: via monkeypatch (see above).
 
     llm = types.SimpleNamespace()
     tools = types.SimpleNamespace(
@@ -85,13 +85,17 @@ def eng(monkeypatch):
         execute_calls=[],
     )
 
-    async def _execute_tool(db, name, args, user_id=""):
+    # 2026-12-07 CI fix: also accept local_ctx — engine.py:565 passes
+    # it to execute_tool (local-tools context for the Dot P0 wiring).
+    # The stub ignores it, like user_id.
+    async def _execute_tool(db, name, args, user_id="", local_ctx=None):
         tools.execute_calls.append({"name": name, "args": args})
         return {"ok": True, "result": "done"}
 
     tools.execute_tool = _execute_tool
+    llm_client_fake = types.SimpleNamespace(stream_chat=None)
     monkeypatch.setitem(sys.modules, "services.ora_chat_v2.llm_client",
-                        types.SimpleNamespace(stream_chat=None))
+                        llm_client_fake)
     monkeypatch.setitem(sys.modules, "services.ora_chat_v2.tools", tools)
     catalog = types.SimpleNamespace(
         catalog_prompt_block=lambda: "[CATALOG]",
@@ -103,13 +107,18 @@ def eng(monkeypatch):
     async def _log_event(db, **kwargs):
         return "prop-1"
 
+    audit_fake = types.SimpleNamespace(log_event=_log_event)
     monkeypatch.setitem(sys.modules, "services.ora_chat_v2.audit",
-                        types.SimpleNamespace(log_event=_log_event))
+                        audit_fake)
 
     # Combiner fold note (2026-11-26): the stub accepts user_tz because
     # the folded engine.py passes it (backend lane D3: state_as_of in
     # the user's zone). The real build_state_block takes user_tz=None.
-    async def _build_state_block(db, user_tz=None):
+    # 2026-12-07 CI fix: also accept repo_line — engine.py:287 has
+    # passed it since 2026-11-29 (ORA Dot P0 GitHub wiring: the
+    # connected-repo line for the state block). The stub ignores it;
+    # the tests below assert on the state_as_of line, unchanged.
+    async def _build_state_block(db, user_tz=None, repo_line=None):
         return "STATE BLOCK\nas of 2026-11-25"
 
     monkeypatch.setitem(
@@ -131,6 +140,25 @@ def eng(monkeypatch):
     grounding.run_post_response_check = _grounding_ok
     monkeypatch.setitem(sys.modules, "services.ora_chat.grounding_check",
                         grounding)
+
+    # 2026-12-07 CI fix: `from <pkg> import <submodule>` resolves via
+    # the package ATTRIBUTE first, not sys.modules. conftest's autouse
+    # fixture imports the REAL services.ora_chat_v2.llm_client (and
+    # services.ora_chat) before this fixture runs, so the real package
+    # already carries real submodule attributes — the sys.modules fakes
+    # above were invisible to engine.py:17 (`from services.ora_chat_v2
+    # import llm_client, tools, catalog, audit`) and :19 (`from
+    # services.ora_chat import grounding_check`), and the engine ran
+    # against the real LLM client (llm_api_key_missing) and the real
+    # grounding check instead of the scripted fakes. Mirror each fake
+    # onto the parent package too; monkeypatch restores both.
+    _pkg_v2 = sys.modules["services.ora_chat_v2"]
+    for _name, _fake in (("llm_client", llm_client_fake),
+                         ("tools", tools), ("catalog", catalog),
+                         ("audit", audit_fake)):
+        monkeypatch.setattr(_pkg_v2, _name, _fake, raising=False)
+    monkeypatch.setattr(sys.modules["services.ora_chat"],
+                        "grounding_check", grounding, raising=False)
 
     async def _get_effective_text(admin_id):
         return ""
@@ -160,7 +188,7 @@ def eng(monkeypatch):
         _SERVICES_DIR / "ora_chat_v2" / "engine.py")
     assert spec is not None and spec.loader is not None
     engine = importlib.util.module_from_spec(spec)
-    sys.modules["services.ora_chat_v2.engine"] = engine
+    monkeypatch.setitem(sys.modules, "services.ora_chat_v2.engine", engine)  # restored after the test
     spec.loader.exec_module(engine)
 
     async def run(script, **kwargs):
@@ -306,7 +334,9 @@ async def test_close_out_grounding_failure_marks_unchecked(eng, monkeypatch):
 async def test_large_tool_result_is_valid_json_with_marker(eng, monkeypatch):
     """A >12,000-char tool result reaches the model as valid JSON
     with an explicit truncation marker — not a silent Python repr."""
-    async def _big_tool(db, name, args, user_id=""):
+    # 2026-12-07 CI fix: accept local_ctx like the fixture stub
+    # above (engine.py:565 passes it to every execute_tool call).
+    async def _big_tool(db, name, args, user_id="", local_ctx=None):
         eng["tools"].execute_calls.append({"name": name, "args": args})
         return {"data": "x" * 15000}
 
@@ -362,7 +392,7 @@ def test_session_estimate_tokens_counts_list_content(monkeypatch):
         _SERVICES_DIR / "ora_chat" / "session.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["services.ora_chat.session"] = mod
+    monkeypatch.setitem(sys.modules, "services.ora_chat.session", mod)  # restored after the test
     spec.loader.exec_module(mod)
     content = [{"type": "text", "text": "x" * 7000},
                {"type": "image_url", "image_url": {"url": "u"}}]

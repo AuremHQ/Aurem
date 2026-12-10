@@ -296,7 +296,7 @@ describe("HarnessPage — real authenticated download + congratulations", () => 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/harness/download", {}, { responseType: "blob" }));
     await waitFor(() => expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob)));
     await waitFor(() => expect(screen.getByTestId("harness-download-success")).toHaveTextContent(
-      "🎊 Congratulations! Successfully downloaded",
+      "🎉 Congratulations! Successfully downloaded",
     ));
   });
 
@@ -328,7 +328,7 @@ describe("HarnessPage — real authenticated download + congratulations", () => 
     api.post.mockResolvedValueOnce({ data: new Blob(["exe-bytes"]), headers: {} });
     fireEvent.click(screen.getByTestId("harness-download-exe-btn"));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/harness/download-exe", {}, { responseType: "blob" }));
-    await waitFor(() => expect(screen.getByTestId("harness-download-success")).toHaveTextContent("🎊 Congratulations! Successfully downloaded"));
+    await waitFor(() => expect(screen.getByTestId("harness-download-success")).toHaveTextContent("🎉 Congratulations! Successfully downloaded"));
   });
 
   it("keeps the .zip as the primary download when no installer is attached", async () => {
