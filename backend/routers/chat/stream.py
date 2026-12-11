@@ -1352,6 +1352,12 @@ async def chat_stream(
         # a friendly message.
         _hard_error = result.get("error") or None
         _failure_mode = _classify_failure_mode(_hard_error, result) if _hard_error else None
+        # A turn that ran out of steps is "partial", not an error, but the
+        # client must still be told WHY (this must not depend on the
+        # INTERACTION_CONTRACT_V1 flag, which is off by default). Only
+        # this one known tag is forwarded from the orchestrator result.
+        if not _failure_mode and result.get("failure_mode") == "budget_exhausted":
+            _failure_mode = "budget_exhausted"
 
         # Iter 212m-155 — SAFETY NET against silent SSE close.
         # On PROD, the agentic tier occasionally returned an empty

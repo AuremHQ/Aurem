@@ -856,7 +856,9 @@ async def chat_send(
     if _pre.forced_read_context:
         extra_sys = (extra_sys + "\n\n" + _pre.forced_read_context).strip()
     if result is None:
-        _max_iters_eff = 3 if _tier == "query" else min(body.max_tool_iters, 4)
+        # Iter 424 — server-side profile; the client value is ignored.
+        from services.turn_budget import iteration_budget
+        _max_iters_eff = iteration_budget(_tier)
         # 2026-09-04 — FIX for the "promise-then-silence" hang
         # (diagnosis in services/local_tools.py's module-level
         # 2026-09-04 comment): unlike chat_stream (which has a real
@@ -953,6 +955,8 @@ async def chat_send(
         "ok": result.get("ok", True),
         **({"interaction": interaction, "turn_state": interaction["turn_state"],
             "continue_available": interaction["continue_available"]} if interaction else {}),
+        **({"failure_mode": "budget_exhausted"}
+           if result.get("failure_mode") == "budget_exhausted" else {}),
         "content": content,
         # 2026-09-28 MASTER TASK Part A1 — was the raw internal
         # provider/model codename (e.g. "claude-sonnet-maxx-direct",

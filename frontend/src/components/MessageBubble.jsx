@@ -1150,7 +1150,9 @@ export default function MessageBubble({
               }}
             >
               <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-                I paused partway through — that was my next planned step, not a finished result.
+                {m.failureMode === "budget_exhausted"
+                  ? "I ran out of steps before finishing — this is not a complete answer."
+                  : "I paused partway through — that was my next planned step, not a finished result."}
               </span>
               <button
                 type="button"

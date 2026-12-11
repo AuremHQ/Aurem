@@ -79,9 +79,16 @@ def test_chat_router_caps_iters() -> None:
         "non-streaming chat route doesn't cap max_tool_iters at "
         "<=6 — request bodies can drive chat latency unbounded."
     )
-    # Streaming path uses min(max(N, lo), hi) — hi must be <= budget.
-    assert "min(max(body.max_tool_iters, 4), 6)" in src or \
-           "min(max(body.max_tool_iters, 5), 6)" in src, (
-        "streaming chat route's max_iters cap exceeds the budget. "
-        "See Iter 129."
+    # Streaming path (iter424): the budget is a SERVER-side profile, the
+    # client's max_tool_iters no longer feeds it at all, and the profile
+    # itself is clamped to <= 12 (behaviour is proven in
+    # test_regression_iter424_budget_honesty_and_final_round.py).
+    assert "iteration_budget(_tier)" in src, (
+        "streaming chat route no longer takes its iteration budget from "
+        "services.turn_budget. See Iter 129 / iter424."
     )
+    assert "min(max(body.max_tool_iters" not in src, (
+        "streaming chat route lets the client lift its own iteration cap."
+    )
+    from services.turn_budget import iteration_budget
+    assert iteration_budget("agentic") <= 12 and iteration_budget("query") <= 12
