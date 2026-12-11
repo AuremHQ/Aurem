@@ -82,20 +82,17 @@ def test_synthesiser_empty_invocations_stays_actionable():
 # --------------------------------------------------------------------- #
 
 def test_query_tier_max_iters_bumped_to_three():
-    """The exact value the router assigns to query-tier turns.  If
-    someone reverts the fix to `_max_iters_eff = 2` this assertion
-    fires.  We match on the source since the value is set inline in
-    the SSE handler."""
+    """The router must never send query-tier turns back to max_iters=2
+    (Bug 12 loops again). Since iter424 the value comes from the
+    server-side profile (services/turn_budget.py) instead of an inline
+    literal, so assert the behaviour: the profile gives query turns at
+    least 3 rounds and the routers take it from there."""
+    from services.turn_budget import iteration_budget
+    assert iteration_budget("query") >= 3
     src = "".join(open(f"/app/backend/routers/chat/{_f}.py", encoding="utf-8").read() for _f in ("__init__","misc","turn","stream","history","worker"))
-    assert 'if _tier == "query":' in src
-    # The literal that has to be present.
-    assert "_max_iters_eff = 3" in src
-    # And the old value must be gone from the query branch (a bare
-    # "_max_iters_eff = 2" would silently downgrade it again).
-    idx = src.find('if _tier == "query":')
-    branch = src[idx:idx + 1500]
-    assert "_max_iters_eff = 2" not in branch, (
-        "query branch reverted to max_iters=2 — Bug 12 will loop again"
+    assert "iteration_budget(_tier)" in src
+    assert "_max_iters_eff = 2" not in src, (
+        "a router reverted to max_iters=2 — Bug 12 will loop again"
     )
 
 
