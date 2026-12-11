@@ -40,10 +40,14 @@ TOOL_GROUPS: dict[str, list[str]] = {
         "firecrawl_scrape", "firecrawl_crawl_site",
     ],
     "deploy": [
-        "vercel_list_projects", "vercel_get_project",
+        # Only names that exist in services.local_tools.TOOL_SPECS
+        # (Fix #19 SSOT). vercel_get_project_details is the project
+        # lookup; vercel_get_deployment_logs is the only logs tool —
+        # there is no separate build-logs / runtime-logs tool, and no
+        # single-deployment getter (list_deployments covers that).
+        "vercel_list_projects", "vercel_get_project_details",
         "vercel_trigger_deploy_hook", "vercel_list_deployments",
-        "vercel_get_deployment", "vercel_get_deployment_build_logs",
-        "vercel_get_runtime_errors", "vercel_get_runtime_logs",
+        "vercel_get_deployment_logs",
     ],
     "debug": [
         "read_repo_file", "search_repo", "semantic_search_repo",
