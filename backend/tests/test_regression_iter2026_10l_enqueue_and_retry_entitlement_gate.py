@@ -87,6 +87,11 @@ class _FakeDB:
         object.__setattr__(self, name, coll)
         return coll
 
+    def __getitem__(self, name):
+        # current_dev's fail-closed revocation gate does `db[REVOKED_COLL]`
+        # (Part VII 1(b)); a fake DB must be subscriptable like a Motor handle.
+        return getattr(self, name)
+
 
 # ─── _enqueue_cto_task direct unit tests ───────────────────────────────
 
