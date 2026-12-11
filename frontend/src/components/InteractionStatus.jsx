@@ -12,7 +12,9 @@ export const InteractionStatus = ({ interaction, index }) => {
   return (
     <div data-testid={`interaction-status-${index}`} role="status"
       style={{ fontSize: 12, marginBottom: 8, color: interaction.turn_state === "success" ? "var(--text-muted)" : "var(--warning, #ad6500)", overflowWrap: "anywhere" }}>
-      {LABELS[interaction.turn_state] || "Completion not verified"}
+      {interaction.turn_state === "partial" && interaction.failure_mode === "budget_exhausted"
+        ? "Incomplete — ran out of steps"
+        : (LABELS[interaction.turn_state] || "Completion not verified")}
     </div>
   );
 };

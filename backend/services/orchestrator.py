@@ -981,7 +981,13 @@ from .orchestrator_persona import (
 )
 
 
-async def _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt):
+# Iter 422 — tiers a caller may hand in to widen the tool catalog. Exact
+# match only: anything else (wrong case, padding, non-str) is ignored so a
+# malformed value can never escalate the toolset.
+_CALLER_TIERS_THAT_NEED_EDIT_TOOLS = frozenset({"agentic", "clarify"})
+
+
+async def _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt, intent_tier=None):
     tools = list(tools or []) + list(LOCAL_TOOL_SPECS)
 
     # Iter 212m-168 — PRIVACY GATE.  `execute_bash` inspects the LOCAL
@@ -1039,6 +1045,12 @@ async def _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt):
             pick_group as _tool_router_group,
         )
         _intent_tier = (classify_heuristic_sync(prompt) or {}).get("tier", "agentic")
+        # Iter 422 — re-deriving the tier from the raw prompt dropped the
+        # pre-LLM offer-confirmation override: "Please continue..." / "yes"
+        # re-classified casual -> read-only group, so a confirmed fix could
+        # only read files. The caller's resolved tier can only upgrade.
+        if isinstance(intent_tier, str) and intent_tier in _CALLER_TIERS_THAT_NEED_EDIT_TOOLS:
+            _intent_tier = "agentic"
         # The router is wired downstream of the gateway's casual
         # short-circuit, so we only ever see query/agentic/clarify here.
         # `clarify` is treated as `agentic` because the user might still
@@ -1579,10 +1591,13 @@ async def _chat_with_tools_finalize_output(content, prompt, invocations, explici
     # (e.g. "Let me grab the remaining directories..." next to a tool
     # call that never got to run) must still never close the turn
     # silently.
-    _turn_state_mx = "success"
+    # Iter 424 — this exit is only reachable when the loop ran out of
+    # rounds without the model ever producing a final answer (an answering
+    # turn returns from inside the loop). It was labelled "success", so a
+    # canned summary showed up as "Response delivered". It is partial.
+    _turn_state_mx = "partial"
     if _is_intent_only_announcement(clean):
         clean = _wrap_as_explicit_partial(clean, invocations, prompt, explicit_steps)
-        _turn_state_mx = "partial"
     assert_turn_completion_contract(clean, {
         "turn_state": _turn_state_mx, "continue_available": _turn_state_mx == "partial",
     })
@@ -1795,6 +1810,10 @@ async def chat_with_tools(
                                         # router; threaded into the base-system
                                         # clock block. None → env / Toronto
                                         # fallback inside build_runtime_context.
+    intent_tier: Optional[str] = None,  # Iter 422 — tier the router already
+                                        # resolved pre-LLM (a confirmed offer
+                                        # / Continue is promoted to agentic).
+                                        # Only ever UPGRADES the tool catalog.
 ) -> dict:
     """Run the LLM tool-call loop until final answer (no more tool calls)
     or `max_iters` cap is hit.  Every tool call goes through `tools_bridge`
@@ -1942,7 +1961,9 @@ async def chat_with_tools(
         logger.warning("list_tools upstream failed: %r", e)
         tools = []
     # Local tools are always available regardless of upstream state
-    tools, catalog_text = await _chat_with_tools_setup_tools_catalog(tools, is_founder, prompt)
+    tools, catalog_text = await _chat_with_tools_setup_tools_catalog(
+        tools, is_founder, prompt, intent_tier=intent_tier,
+    )
 
     # Iter 130 — LAYERED PERSONA + TOOL HELP ONLY ON FIRST ITER.
     #
@@ -1975,6 +1996,9 @@ async def chat_with_tools(
     transcript, invocations, final_provider, iters, fallback_chain, use_code_model, token_budget, llm_mode, council_letter, _ORCH_BUDGET_S, _ORCH_FINAL_ROUND_RESERVE_S, _orch_started_at = await _chat_with_tools_init_loop_state(first_iter_system, prompt, history_lines, session_summary, live_invocations_ref, mode, task_type, tools, activity_hook, step_hook, local_ctx, jwt_token)
     # Iter 422 — Fix 6: one plan extension per turn, granted below.
     _plan_extension_granted = False
+    # Iter 424 — one answer-only round, granted at the end of the last
+    # budgeted round (see the bottom of the loop).
+    _final_round_forced = False
 
     def _tool_loop_guard_response(hard_capped_tool):
         # The tool-loop guard's exit shape, shared by the pre-batch
@@ -2042,6 +2066,7 @@ async def chat_with_tools(
                 # summary is always genuinely partial, never silent.
                 "turn_state": "partial",
                 "continue_available": True,
+                "failure_mode": "budget_exhausted",
                 "tool_calls": invocations or local_ctx.get("tool_calls") or [],
                 "sequential_thoughts": local_ctx.get("sequential_thoughts") or [],
             }
@@ -2082,6 +2107,15 @@ async def chat_with_tools(
                 "and re-emit the call; do not apologise, just correct it:\n"
                 + "\n".join(f"• {e}" for e in parse_errors)
             )
+
+        # Iter 424 — the answer-only round. The model was told this is
+        # its last reply; any tool call it still emits is discarded, never
+        # executed. If nothing but tool calls came back there is no answer
+        # to show, so leave the loop for the honest budget-exhausted exit.
+        if _final_round_forced and iters >= max_iters:
+            calls = []
+            if not strip_tool_calls(content).strip():
+                break
 
         # Tool-loop guard. If the model is asking for the same tool
         # with the same args it already ran this turn, it's stuck —
@@ -2362,6 +2396,10 @@ async def chat_with_tools(
                 "fallback_chain": fallback_chain,
                 "iterations": iters,
                 "tool_calls_run": len(invocations),
+                # The forced answer-only round produced only an intent
+                # announcement: still a budget exhaustion, say so.
+                **({"failure_mode": "budget_exhausted"}
+                   if _final_round_forced and _turn_state == "partial" else {}),
                 "tool_invocations": invocations,
                 # Iter 85 — paths the model actually read this turn.
                 # Frontend cross-checks any path quoted inside a
@@ -2637,6 +2675,20 @@ async def chat_with_tools(
                 iters, max_iters,
             )
 
+        # Iter 424 — the budget is spent and the model still asked for a
+        # tool instead of answering (the last-round instruction is only a
+        # prompt). Grant ONE answer-only round: its tool calls are
+        # discarded above, so this adds at most one LLM call and never
+        # another tool run. Whatever the model says there is the answer;
+        # if it says nothing usable, the budget-exhausted exit is honest.
+        if iters >= max_iters and not _final_round_forced:
+            _final_round_forced = True
+            max_iters += 1
+            logger.info(
+                "answer-only final round granted at iter %d — max_iters now %d",
+                iters, max_iters,
+            )
+
     # Hit max_iters. Two pathologies to handle at the ROOT here:
     #
     # (1) Raw tool_call leakage. If the LLM's final output is *just* a
@@ -2671,6 +2723,7 @@ async def chat_with_tools(
         # 2026-09-08 — Turn-Completion Contract state.
         "turn_state": _turn_state_mx,
         "continue_available": _turn_state_mx == "partial",
+        "failure_mode": "budget_exhausted",
         # Iter 210 — propagate even on max-iter hit so users still get
         # the typed banner instead of a generic timeout.
         "system_signals": local_ctx.get("system_signals") or [],
