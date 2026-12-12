@@ -22,11 +22,18 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 
+_STUBS: dict = {}
+
+
 def _stub(name, **attrs):
+    # Collected here and installed into sys.modules ONLY while the router is
+    # imported (see below). Writing them straight into sys.modules at import
+    # time leaked fake `services`/`routers` packages into every other test
+    # in the run (iter428).
     mod = types.ModuleType(name)
     for k, v in attrs.items():
         setattr(mod, k, v)
-    sys.modules[name] = mod
+    _STUBS[name] = mod
     return mod
 
 
@@ -73,7 +80,21 @@ import importlib.util  # noqa: E402
 _spec = importlib.util.spec_from_file_location(
     "mcp_ora_chat_under_test", BACKEND / "routers" / "mcp_ora_chat.py")
 mcp = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(mcp)
+_MISSING = object()
+_saved = {k: sys.modules.get(k, _MISSING) for k in _STUBS}
+sys.modules.update(_STUBS)
+try:
+    # The router imports everything at module top, so the stubs are only
+    # needed while it loads. Restore ONLY the stubbed keys afterwards
+    # (a wholesale sys.modules restore would also drop fastapi/starlette
+    # submodules first imported by the router and split class identity).
+    _spec.loader.exec_module(mcp)
+finally:
+    for _k, _v in _saved.items():
+        if _v is _MISSING:
+            sys.modules.pop(_k, None)
+        else:
+            sys.modules[_k] = _v
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
