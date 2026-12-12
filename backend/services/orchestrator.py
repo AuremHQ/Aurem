@@ -2335,8 +2335,12 @@ async def chat_with_tools(
                         timeout=20.0,
                     )
                     if tail.get("content"):
+                        # Iter 431 — clear the cut-off flag only when the
+                        # reviewer really rewrote the text. Maxx (and an
+                        # un-reviewed pass) hands back the SAME draft.
+                        if tail["content"] != content:
+                            _final_finish[0] = None
                         content = tail["content"]
-                        _final_finish[0] = None  # reviewer rewrote it: not a cut-off draft
                     agent_meta = {
                         "agent_was_reviewed": bool(tail.get("was_reviewed")),
                         "agent_providers": tail.get("providers_used") or [],

@@ -549,7 +549,7 @@ async def stream_openrouter_model(
     usage on streams that request it).
     """
     from services.llm import _openrouter_key
-    from ._state import _set_last_provider, get_prompt_cache_context, prompt_caching_enabled
+    from ._state import _set_finish_reason, _set_last_provider, get_prompt_cache_context, prompt_caching_enabled
 
     api_key = _openrouter_key()
     if not api_key:
@@ -603,6 +603,7 @@ async def stream_openrouter_model(
         _saw_first = False
         _usage: dict = {}
         _generation_id = None
+        _finish = None  # Iter 430 — why this stream ended
         try:
             async with client.stream(
                 "POST", OPENROUTER_URL, headers=headers, json=payload,
@@ -625,6 +626,8 @@ async def stream_openrouter_model(
                         _choice0 = choices[0] if choices else {}
                         delta = ((_choice0.get("delta") or {}).get("content")
                                  if isinstance(_choice0, dict) else None)
+                        if isinstance(_choice0, dict) and _choice0.get("finish_reason"):
+                            _finish = _choice0.get("finish_reason")
                         if delta:
                             _saw_first = True
                             yield delta
@@ -652,6 +655,9 @@ async def stream_openrouter_model(
                     model, candidate,
                 )
             _set_last_provider("openrouter", candidate)
+            # Iter 430 — same contract as the buffered client (iter 427):
+            # "length" means the reply was cut at the output-token cap.
+            _set_finish_reason(_finish)
             return
         except Exception as e:
             last_exc = e
