@@ -82,8 +82,11 @@ async def get_state(project_id: str, authorization: str = Header(None)):
     policy = await db.visibility_bot_policies.find_one(
         {"project_id": project_id}, {"_id": 0},
     )
-    from services.feature_flags import is_enabled as _kit_flag_enabled
-    apply_enabled = await _kit_flag_enabled("kit_apply_enabled", user_id=user_id)
+    # Iter 434 - same gate as POST /apply (no network fetch on a read).
+    from services.seo.kit_engine import kit_apply_enabled
+    gate = await kit_apply_enabled(
+        db, user_id=user_id, project=proj, http_get=None, check_live=False)
+    apply_enabled = bool(gate["enabled"])
     return {
         "ok": True, "score": score, "items": rows,
         "bot_policy": (policy or {}).get("training_choice", {}),
@@ -191,7 +194,8 @@ async def apply_kit(project_id: str, body: ApplyBody, authorization: str = Heade
     # once R9 is proven live on production (a real ship, PR->merge->Live,
     # not just the flag being on). See LOOP-STATE.md R9 carry-forward note.
     from services.seo.kit_engine import kit_apply_enabled
-    gate = await kit_apply_enabled(db, user_id=user_id, project=proj, http_get=None)
+    gate = await kit_apply_enabled(
+        db, user_id=user_id, project=proj, http_get=None)
     if not gate["enabled"]:
         raise HTTPException(403, {
             "error": "apply_not_yet_enabled",
