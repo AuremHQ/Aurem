@@ -177,14 +177,14 @@ _AI_COMMENT = "<!-- AI crawlers: see robots.txt (managed by AUREM) -->"
 
 
 def render_sitemap(urls: list[dict], scan_date: str) -> str:
-    """`urls` = [{loc}], deduped + sorted for determinism (R6)."""
-    seen = []
+    """`urls` = [{loc, lastmod?}], deduped + sorted for determinism
+    (R6). A per-URL lastmod wins over scan_date: untouched pages
+    keep their real date instead of a dishonest freshness stamp."""
+    seen: dict[str, str] = {}
     for u in urls:
-        loc = u["loc"]
-        if loc not in seen:
-            seen.append(loc)
+        seen.setdefault(u["loc"], u.get("lastmod") or scan_date)
     entries = "\n".join(
-        f"  <url>\n    <loc>{loc}</loc>\n    <lastmod>{scan_date}</lastmod>\n  </url>"
+        f"  <url>\n    <loc>{loc}</loc>\n    <lastmod>{seen[loc]}</lastmod>\n  </url>"
         for loc in sorted(seen)
     )
     return (
@@ -200,6 +200,16 @@ def _existing_locs(existing_xml: str | None) -> list[str]:
     if not existing_xml:
         return []
     return re.findall(r"<loc>\s*(.*?)\s*</loc>", existing_xml)
+
+
+def _existing_lastmods(existing_xml: str | None) -> dict[str, str]:
+    """loc -> its current <lastmod>, for entries that carry one."""
+    if not existing_xml:
+        return {}
+    pairs = re.findall(
+        r"<loc>\s*(.*?)\s*</loc>\s*<lastmod>\s*(.*?)\s*</lastmod>",
+        existing_xml)
+    return {loc.rstrip("/") or loc: date for loc, date in pairs}
 
 
 def merge_lastmod(existing_xml: str | None, urls: list[dict], scan_date: str) -> str:
@@ -218,5 +228,12 @@ def merge_lastmod(existing_xml: str | None, urls: list[dict], scan_date: str) ->
         _norm(u["loc"]) for u in urls
         if not any(h in u["loc"] for h in _PLACEHOLDER_HOSTS)
     ]
+    existing_dates = _existing_lastmods(existing_xml)
     merged_locs = list(dict.fromkeys(fresh + [_norm(l) for l in _existing_locs(existing_xml)]))
-    return render_sitemap([{"loc": loc} for loc in merged_locs], scan_date)
+    # Freshly scanned URLs earn the scan date; existing-only entries
+    # keep their real per-URL lastmod (SEO content fix, Dec 12).
+    return render_sitemap(
+        [{"loc": loc,
+          "lastmod": scan_date if loc in fresh else existing_dates.get(loc)}
+         for loc in merged_locs],
+        scan_date)
