@@ -542,6 +542,11 @@ async def _call_deepseek_direct(
     # an uncaught AttributeError.
     if not isinstance(msg, dict):
         raise TypeError(f"DeepSeek-direct malformed response: message is {type(msg).__name__}, not dict")
+    from ._state import _set_finish_reason
+    try:
+        _set_finish_reason(data["choices"][0].get("finish_reason"))  # Iter 427
+    except Exception:                                              # noqa: BLE001
+        _set_finish_reason(None)
     # 2026-09-27 MASTER TASK Part A — this path bypasses OpenRouter
     # entirely (own vendor API), so it's the ONE non-OpenRouter leaf
     # transport that must self-log — no outer caller sees `data` to
@@ -894,6 +899,8 @@ async def _call_deepseek(messages: list, system: str = "",
         # task-failure text shown live in the chat bubble.
         if not isinstance(msg, dict):
             raise TypeError(f"message is {type(msg).__name__}, expected dict")
+        from ._state import _set_finish_reason
+        _set_finish_reason(data["choices"][0].get("finish_reason"))  # Iter 427
         # If DeepSeek returned native tool_calls, serialize them back to
         # markdown fence so extract_tool_calls() in tools_bridge.py can
         # parse them with its existing Shape-1/2/3 logic.

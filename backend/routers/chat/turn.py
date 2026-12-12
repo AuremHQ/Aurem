@@ -32,7 +32,7 @@ from services.chat_helpers import (
 from services.user_response_sanitizer import sanitize_provider_for_user
 
 from . import router
-from .misc import PLAIN_ENGLISH_EXPLAIN_CONTRACT, BUSINESS_OWNER_VOICE_CONTRACT, business_voice_applies
+from .misc import PLAIN_ENGLISH_EXPLAIN_CONTRACT, BUSINESS_OWNER_VOICE_CONTRACT, business_voice_applies, _forwardable_failure_mode, _partial_state_fields
 
 logger = logging.getLogger(__name__)
 
@@ -955,8 +955,11 @@ async def chat_send(
         "ok": result.get("ok", True),
         **({"interaction": interaction, "turn_state": interaction["turn_state"],
             "continue_available": interaction["continue_available"]} if interaction else {}),
-        **({"failure_mode": "budget_exhausted"}
-           if result.get("failure_mode") == "budget_exhausted" else {}),
+        **({"failure_mode": _fm} if (_fm := _forwardable_failure_mode(result)) else {}),
+        # Without INTERACTION_CONTRACT_V1 there is no `interaction`, but a
+        # truncated/budget-exhausted turn must still reach the client as
+        # partial so the Continue banner can render.
+        **_partial_state_fields(result, interaction),
         "content": content,
         # 2026-09-28 MASTER TASK Part A1 — was the raw internal
         # provider/model codename (e.g. "claude-sonnet-maxx-direct",

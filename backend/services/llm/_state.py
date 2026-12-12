@@ -53,6 +53,9 @@ from typing import Optional
 # request's context BEFORE children are spawned, and children
 # inherit that same dict object by reference.
 def _new_provenance_slot() -> dict:
+    # `finish_reason` is added lazily by `_set_finish_reason` (kept out of
+    # the default so the documented 3-key provenance shape is unchanged
+    # for callers that never see a completion).
     return {"provider": "openrouter", "model": "", "is_emergency": False}
 
 
@@ -72,6 +75,28 @@ def _set_last_provider(provider: str, model: str) -> None:
     slot["provider"]     = provider
     slot["model"]        = model
     slot["is_emergency"] = (provider == "groq")
+
+
+# Provider spellings that all mean "the model hit the output-token cap".
+_LENGTH_REASONS = frozenset({"length", "max_tokens", "max_output_tokens"})
+
+
+def _set_finish_reason(raw) -> None:
+    """Record WHY the last completion ended ("length" = cut off at the
+    output-token cap, otherwise the provider's own word, lower-cased).
+    Anything that is not a short string (missing, None, junk) records
+    None, so a malformed upstream body can never raise or smuggle an
+    arbitrary value into the turn contract."""
+    slot = _last_provider_ctx.get()
+    if slot is None:
+        slot = _new_provenance_slot()
+        _last_provider_ctx.set(slot)
+    value = None
+    if isinstance(raw, str) and 0 < len(raw) <= 40:
+        value = raw.strip().lower()
+        if value in _LENGTH_REASONS:
+            value = "length"
+    slot["finish_reason"] = value
 
 
 def get_last_provider() -> dict:

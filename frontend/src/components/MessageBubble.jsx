@@ -1152,6 +1152,8 @@ export default function MessageBubble({
               <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
                 {m.failureMode === "budget_exhausted"
                   ? "I ran out of steps before finishing — this is not a complete answer."
+                  : m.failureMode === "output_truncated"
+                  ? "This reply was cut off before the end — press Continue to get the rest."
                   : "I paused partway through — that was my next planned step, not a finished result."}
               </span>
               <button
