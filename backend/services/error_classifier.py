@@ -26,14 +26,16 @@ from typing import Optional
 
 _STATUS_RE = re.compile(r"\b(?:HTTP|status)[\s:]*?(\d{3})\b", re.IGNORECASE)
 
-CATEGORIES = ("network", "auth", "quota", "internal", "input")
+CATEGORIES = ("network", "auth", "quota", "credits", "internal", "input")
 
 _TEMPLATES = {
     "network": "We couldn't reach an external service just now. Please try again in a moment.",
     "auth":    "Your session isn't valid or has expired. Please sign in again.",
     "quota":   "You've hit a rate or usage limit. Please wait a moment and try again.",
+    "credits": "You're out of credits. Please recharge to continue.",
     "input":   "That request couldn't be processed as sent. Please check the details and try again.",
     "internal": "An internal error occurred. Please try again.",
+    "storage": "The server couldn't save working files. This is on our side, not your account. Please try again in a moment.",
 }
 
 
@@ -74,6 +76,18 @@ def classify_error(exc: Exception) -> dict:
     if isinstance(exc, BreakerOpenError):
         return {"category": "quota", "user_message": _TEMPLATES["quota"],
                 "http_status": 503, "exc_class": exc_name}
+    # Iter 429 — the user's own wallet is empty: the wallet raises
+    # HTTPException(402, tokens_exhausted) or InsufficientTokens. A 402 that
+    # comes back from an upstream provider (a real `response`) is the
+    # PLATFORM's problem and is deliberately not matched here.
+    try:
+        from services.wallet import InsufficientTokens
+    except Exception:                                           # noqa: BLE001
+        InsufficientTokens = ()  # noqa: N806
+    if (InsufficientTokens and isinstance(exc, InsufficientTokens)) or (
+            response is None and exc_name == "HTTPException" and status == 402):
+        return {"category": "credits", "user_message": _TEMPLATES["credits"],
+                "http_status": 402, "exc_class": exc_name}
     if ExternalCallError and isinstance(exc, ExternalCallError):
         return {"category": "network", "user_message": _TEMPLATES["network"],
                 "http_status": status or 502, "exc_class": exc_name}
@@ -116,7 +130,12 @@ def classify_error(exc: Exception) -> dict:
             "httpx" in exc_mod and response is None):
         return {"category": "network", "user_message": _TEMPLATES["network"],
                 "http_status": status or 502, "exc_class": exc_name}
-    if "jwt" in exc_mod or "JWT" in exc_name or exc_name in ("PermissionError",):
+    # Iter 429 — OSError/PermissionError (Errno 13, disk full, ...) is a
+    # server-side filesystem problem, never "your session expired".
+    if isinstance(exc, OSError):
+        return {"category": "internal", "user_message": _TEMPLATES["storage"],
+                "http_status": 500, "exc_class": exc_name}
+    if "jwt" in exc_mod or "JWT" in exc_name:
         return {"category": "auth", "user_message": _TEMPLATES["auth"],
                 "http_status": status or 401, "exc_class": exc_name}
     if status == 429:
