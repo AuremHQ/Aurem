@@ -96,8 +96,10 @@ if not _GIT_AVAILABLE:
 # short rather than "as long as possible."
 PENDING_EDITS_TTL_S = 15 * 60
 
-WORKSPACE = Path(os.getenv("WORKSPACE_PATH", "/tmp/aurem-dev-projects"))
-WORKSPACE.mkdir(parents=True, exist_ok=True)
+from services.workspace_dir import resolve_workspace  # noqa: E402
+
+# Iter 429 — verified writable (falls back to a per-user dir), not just "exists".
+WORKSPACE = resolve_workspace(os.getenv("WORKSPACE_PATH", "/tmp/aurem-dev-projects"))
 
 # 2026-08-25 — Priority 2 (ambiguity-gate). Now a shared, single-
 # source-of-truth module (`services/ambiguity_gate.py`) so this logic
