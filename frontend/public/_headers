@@ -8,3 +8,5 @@
   Content-Type: application/json
 /.well-known/http-message-signatures-directory
   Content-Type: application/http-message-signatures-directory+json
+/.well-known/openid-configuration
+  Content-Type: application/json

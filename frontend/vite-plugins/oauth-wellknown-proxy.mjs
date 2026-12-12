@@ -26,6 +26,12 @@ const PROXIED_PATHS = new Set([
   "/.well-known/oauth-authorization-server",
   "/.well-known/oauth-protected-resource",
   "/.well-known/openid-configuration",
+  // RFC 8414/9728 path-inserted forms — spec-compliant MCP clients
+  // may probe these; proxy them to the backend root aliases
+  // (backend/main.py) instead of returning the SPA shell.
+  "/.well-known/oauth-authorization-server/api/aurem-dev",
+  "/.well-known/openid-configuration/api/aurem-dev",
+  "/.well-known/oauth-protected-resource/api/aurem-dev/mcp/ora-chat",
 ]);
 
 const BACKEND_INTERNAL_URL = "http://localhost:8001";
