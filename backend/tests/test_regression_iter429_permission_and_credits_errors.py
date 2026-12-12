@@ -21,11 +21,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import pytest
 from fastapi import HTTPException
 
 from services.error_classifier import classify_error
-
 
 # ── 1A. PermissionError is not an auth problem ───────────────────────
 
