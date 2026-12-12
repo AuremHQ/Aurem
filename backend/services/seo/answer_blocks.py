@@ -96,6 +96,31 @@ def default_faqs(
     return out
 
 
+def _howto_steps(howto: dict | list | None) -> list[str]:
+    raw = howto.get("steps") if isinstance(howto, dict) else howto
+    return [str(step).strip() for step in (raw or []) if str(step).strip()]
+
+
+def mine_paa_questions(
+    site_name: str, *, description: str = "", pricing_note: str = "",
+    howto: dict | list | None = None,
+) -> list[dict]:
+    """People-Also-Ask style questions mined ONLY from supplied
+    facts (AEO completion, Dec 12). Each mined question's answer
+    IS a supplied fact — description, pricing note, or the how-to
+    steps joined — so nothing is invented; a fact that is missing
+    mines no question. Downstream _normalise_faq still enforces
+    40-60 words + a real number before anything is written."""
+    mined = default_faqs(site_name, description, pricing_note)
+    steps = _howto_steps(howto)
+    if steps:
+        mined.append({
+            "question": f"How does {site_name} work?",
+            "answer": ". ".join(step.rstrip(".") for step in steps) + ".",
+        })
+    return mined
+
+
 def build_answer_blocks(
     *,
     site_name: str,
@@ -103,6 +128,7 @@ def build_answer_blocks(
     description: str = "",
     pricing_note: str = "",
     faqs: list[dict] | None = None,
+    howto: dict | list | None = None,
     max_faqs: int = 10,
 ) -> dict:
     """Build the answer-block artefacts for a project.
@@ -117,16 +143,23 @@ def build_answer_blocks(
     used: list[dict] = []
     skipped: list[dict] = []
     source = list(faqs or [])
-    if not source:
-        # Deterministic template from README/pricing facts only.
-        for faq in default_faqs(site_name, description, pricing_note):
+    # PAA mining: fact-backed template questions join the source
+    # FAQs (deduped by normalised question) instead of only
+    # filling an empty list — a site with 1 FAQ still gets its
+    # "What is X?" / "How much does X cost?" answer blocks.
+    asked = {str((f or {}).get("question") or "").strip().lower().rstrip("?")
+             for f in source}
+    for faq in mine_paa_questions(
+            site_name, description=description,
+            pricing_note=pricing_note, howto=howto):
+        if faq["question"].lower().rstrip("?") not in asked:
             source.append(faq)
-        if not source:
-            skipped.append({
-                "question": "(template)",
-                "reason": "no source FAQs and no description/pricing "
-                          "fact carrying a real number",
-            })
+    if not source:
+        skipped.append({
+            "question": "(template)",
+            "reason": "no source FAQs and no description/pricing "
+                      "fact carrying a real number",
+        })
     for faq in source[:max_faqs]:
         clean = _normalise_faq(faq)
         if clean:

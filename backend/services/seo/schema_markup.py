@@ -126,20 +126,44 @@ _START = "<!-- AUREM Visibility Kit — auremcto.com (managed block) -->"
 _END = "<!-- end AUREM Visibility Kit -->"
 
 
+def _howto_block(site: dict) -> dict | None:
+    """HowTo JSON-LD (AEO) from supplied steps ONLY — no steps on
+    file, no block; steps are never invented."""
+    howto = site.get("howto") or {}
+    raw = howto.get("steps") if isinstance(howto, dict) else howto
+    steps = [str(step).strip() for step in (raw or []) if str(step).strip()]
+    if not steps:
+        return None
+    name = (howto.get("name") if isinstance(howto, dict) else None) \
+        or f"How to use {site['name']}"
+    return {
+        "@context": "https://schema.org",
+        "@type": "HowTo",
+        "name": name,
+        "step": [{"@type": "HowToStep", "position": i + 1, "text": step}
+                 for i, step in enumerate(steps)],
+    }
+
+
 def render_json_ld(site: dict) -> str:
-    """`site` = {name, url, logo_url, sameAs, faqs, author}."""
+    """`site` = {name, url, description, logo_url, sameAs, faqs,
+    author, howto, speakable}. Optional blocks render ONLY when
+    their source fact is present — hollow schema is the bug this
+    fixes, invented schema would be worse."""
     org_id = f"{site['url'].rstrip('/')}/#organization"
+    description = {"description": site["description"]} \
+        if site.get("description") else {}
     blocks = [{
         "@context": "https://schema.org",
         "@type": "Organization",
         "@id": org_id,
-        "name": site["name"], "url": site["url"],
+        "name": site["name"], "url": site["url"], **description,
         **({"logo": site["logo_url"]} if site.get("logo_url") else {}),
         **({"sameAs": site["sameAs"]} if site.get("sameAs") else {}),
     }, {
         "@context": "https://schema.org",
         "@type": "WebSite",
-        "name": site["name"], "url": site["url"],
+        "name": site["name"], "url": site["url"], **description,
         "potentialAction": {
             "@type": "SearchAction",
             "target": f"{site['url'].rstrip('/')}/?q={{search_term_string}}",
@@ -155,6 +179,22 @@ def render_json_ld(site: dict) -> str:
                 "@type": "Question", "name": f["question"],
                 "acceptedAnswer": {"@type": "Answer", "text": f["answer"]},
             } for f in faqs],
+        })
+    howto = _howto_block(site)
+    if howto:
+        blocks.append(howto)
+    if site.get("speakable"):
+        # Speakable (AEO voice answers) points at the visible
+        # #ai-answers section the Kit injects — caller sets this
+        # only when that section will really be on the page.
+        blocks.append({
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+            "name": site["name"], "url": site["url"],
+            "speakable": {
+                "@type": "SpeakableSpecification",
+                "cssSelector": ["#ai-answers"],
+            },
         })
     author = site.get("author")
     if author and author.get("name"):
