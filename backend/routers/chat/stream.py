@@ -40,6 +40,7 @@ from services.chat_helpers import (
     scan_findings_context_for_grounding,
 )
 from .misc import (
+    _forwardable_failure_mode,
     PLAIN_ENGLISH_EXPLAIN_CONTRACT, BUSINESS_OWNER_VOICE_CONTRACT,
     ORA_PANEL_TONE, business_voice_applies,
 )
@@ -1356,8 +1357,8 @@ async def chat_stream(
         # client must still be told WHY (this must not depend on the
         # INTERACTION_CONTRACT_V1 flag, which is off by default). Only
         # this one known tag is forwarded from the orchestrator result.
-        if not _failure_mode and result.get("failure_mode") == "budget_exhausted":
-            _failure_mode = "budget_exhausted"
+        if not _failure_mode:
+            _failure_mode = _forwardable_failure_mode(result)
 
         # Iter 212m-155 — SAFETY NET against silent SSE close.
         # On PROD, the agentic tier occasionally returned an empty

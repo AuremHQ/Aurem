@@ -139,6 +139,12 @@ async def _call_groq(
     )
     _latency_ms = (time.monotonic() - _t0) * 1000
     content = (completion.choices[0].message.content or "").strip()
+    # Iter 427 — record whether Groq cut the reply off at the output cap.
+    from ._state import _set_finish_reason
+    try:
+        _set_finish_reason(getattr(completion.choices[0], "finish_reason", None))
+    except Exception:                                          # noqa: BLE001
+        _set_finish_reason(None)
     # 2026-09-27 MASTER TASK Part A — Groq is a non-OpenRouter leaf
     # transport (own vendor API/SDK); self-log real usage the same
     # way `_call_deepseek_direct` does, since no outer caller sees the

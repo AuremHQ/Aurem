@@ -14,6 +14,8 @@ export const InteractionStatus = ({ interaction, index }) => {
       style={{ fontSize: 12, marginBottom: 8, color: interaction.turn_state === "success" ? "var(--text-muted)" : "var(--warning, #ad6500)", overflowWrap: "anywhere" }}>
       {interaction.turn_state === "partial" && interaction.failure_mode === "budget_exhausted"
         ? "Incomplete — ran out of steps"
+        : interaction.turn_state === "partial" && interaction.failure_mode === "output_truncated"
+        ? "Incomplete — reply was cut off"
         : (LABELS[interaction.turn_state] || "Completion not verified")}
     </div>
   );

@@ -2093,6 +2093,9 @@ async def chat_with_tools(
         meta = await _chat_with_tools_call_llm(prompt_cache_context, session_id, iters, first_iter_system, max_iters, followup_iter_system, transcript, token_budget, llm_mode, user_id, mode, step_hook)
         parse_errors: list[str] = []
         content, final_provider, calls = await _chat_with_tools_parse_llm_response(iters, max_iters, _r10_llm_t0, use_code_model, llm_mode, meta, final_provider, fallback_chain, parse_errors)
+        # Iter 427 — finish_reason of the text that will actually be shown;
+        # replaced if a later step swaps `content` for a new completion.
+        _final_finish = [meta.get("finish_reason")]
         # Iter 422 — Fix 3 (2026-11-29 retest): a malformed fence is no
         # longer a silent drop — hand the EXACT parse error back to the
         # model in the transcript so it can fix the JSON and retry
@@ -2276,6 +2279,9 @@ async def chat_with_tools(
                             review_mode=(mode if mode in {"swift", "pro", "maxx"} else None),
                             step_hook=step_hook,
                         )
+                        # Iter 427: the retried text is a new completion; its
+                        # own finish_reason decides whether it was cut off.
+                        _final_finish[0] = (retry_meta or {}).get("finish_reason")
                         return (retry_meta or {}).get("content", "") or ""
 
                     enforced = await CitationGuard().enforce(
@@ -2330,6 +2336,7 @@ async def chat_with_tools(
                     )
                     if tail.get("content"):
                         content = tail["content"]
+                        _final_finish[0] = None  # reviewer rewrote it: not a cut-off draft
                     agent_meta = {
                         "agent_was_reviewed": bool(tail.get("was_reviewed")),
                         "agent_providers": tail.get("providers_used") or [],
@@ -2385,6 +2392,16 @@ async def chat_with_tools(
             if _is_intent_only_announcement(content):
                 content = _wrap_as_explicit_partial(content, invocations, prompt, explicit_steps)
                 _turn_state = "partial"
+            # Iter 427 — the provider says this final answer was cut off
+            # at the output-token cap: it is not a finished reply.
+            _output_truncated = _final_finish[0] == "length" and bool(content.strip())
+            if _output_truncated:
+                _turn_state = "partial"
+                logger.warning(
+                    "orchestrator: final answer truncated at output cap "
+                    "(provider=%s, chars=%d, iters=%d)",
+                    final_provider, len(content), iters,
+                )
             assert_turn_completion_contract(content, {
                 "turn_state": _turn_state, "continue_available": _turn_state == "partial",
             })
@@ -2398,7 +2415,8 @@ async def chat_with_tools(
                 "tool_calls_run": len(invocations),
                 # The forced answer-only round produced only an intent
                 # announcement: still a budget exhaustion, say so.
-                **({"failure_mode": "budget_exhausted"}
+                **({"failure_mode": "output_truncated"} if _output_truncated else
+                   {"failure_mode": "budget_exhausted"}
                    if _final_round_forced and _turn_state == "partial" else {}),
                 "tool_invocations": invocations,
                 # Iter 85 — paths the model actually read this turn.

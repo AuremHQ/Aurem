@@ -189,7 +189,7 @@ async def call_openrouter_model(
         _DEEPSEEK_DIRECT_MODEL, _GROQ_MODEL,
         _call_deepseek_direct, _call_groq,
     )
-    from ._state import _set_last_provider, get_prompt_cache_context, prompt_caching_enabled
+    from ._state import _set_finish_reason, _set_last_provider, get_prompt_cache_context, prompt_caching_enabled
 
     api_key = _openrouter_key()
     if not api_key:
@@ -320,6 +320,12 @@ async def call_openrouter_model(
             if not isinstance(_msg, dict):
                 raise TypeError(f"message is {type(_msg).__name__}, expected dict")
             content = (_msg.get("content") or "").strip()
+            # Iter 427 — remember whether the model was cut off at the
+            # output cap (finish_reason == "length").
+            try:
+                _set_finish_reason(data["choices"][0].get("finish_reason"))
+            except Exception:                                # noqa: BLE001
+                _set_finish_reason(None)
             if _caching_enabled:
                 # 2026-09-22 — measurement hook. Anthropic/OpenRouter
                 # surface cache hit/write token counts inside `usage`

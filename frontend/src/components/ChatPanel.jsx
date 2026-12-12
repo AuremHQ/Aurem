@@ -11,6 +11,7 @@
  *   sessionId   (required) — UUID of the active chat thread
  *   onTurnSaved (optional) — fired after persist, lets sidebar refresh
  */
+import { buildContinuePrompt } from "../lib/continuePrompt.js";
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Send, Loader2, Square, Paperclip, Github, Zap,
@@ -3570,7 +3571,8 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
   // a turn is in flight).
   function continueTurn() {
     if (busy) return;
-    send(null, { promptOverride: "Please continue from where you left off." });
+    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+    send(null, { promptOverride: buildContinuePrompt(lastAssistant) });
   }
 
   // 2026-09-08 — Turn-Completion Contract, EXPLICIT FAILURE recovery.

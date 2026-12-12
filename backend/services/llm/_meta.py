@@ -76,11 +76,24 @@ async def call_llm_with_meta(system: str, user: str,
         import time as _time
         async with claim_recording() as _already_claimed:
             _t0 = _time.monotonic()
+            # Iter 427 — clear any finish_reason left by an earlier call
+            # in this context, so a stale "length" can never be blamed
+            # on this call. The client that actually serves it sets it.
+            from ._state import _set_finish_reason, get_last_provider
+            _set_finish_reason(None)
             result = await _call_llm_with_meta_impl(
                 system, user, max_tokens=max_tokens, mode=mode, user_id=user_id,
                 review_mode=review_mode, step_hook=step_hook, feature=feature,
                 temperature=temperature,
             )
+            if isinstance(result, dict) and result.get("finish_reason") is None:
+                result["finish_reason"] = get_last_provider().get("finish_reason")
+            if result.get("finish_reason") == "length" if isinstance(result, dict) else False:
+                logger.warning(
+                    "llm output truncated: finish_reason=length mode=%s "
+                    "max_tokens=%s provider=%s", mode, max_tokens,
+                    result.get("provider"),
+                )
             if not _already_claimed:
                 try:
                     from services.loop_token_ledger import current_surface_context
