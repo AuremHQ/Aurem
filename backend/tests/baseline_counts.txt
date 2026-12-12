@@ -22,7 +22,14 @@
 #
 # Locked from: full run, 2026-08-25, 1186.51s (0:19:46), git-stash
 # isolated from this session's Fix 1/2/3 changes.
-failed=321
-errors=62
-passed=5888
-locked_at=2026-08-25T22:29:00Z
+# RE-BASELINED 2026-12-12 with founder sign-off (chat, "merge krdo" in reply to
+# the re-lock question). Source: fresh full-suite CI run on main @ aa9f4099
+# (Backend - pytest job 150718932752): 516 failed, 10319 passed, 16 errors.
+# Why: the 321 baseline was stale (main has been ~515-518 failed since 2026-12-10,
+# so every merge was red and Deploy gate skipped). About 195 of these failures
+# are NOT triaged individually; this lock only stops the red from growing.
+# errors tightened 62 -> 16 (test-pollution fix, #426).
+failed=516
+errors=16
+passed=10319
+locked_at=2026-12-12T17:20:00Z
