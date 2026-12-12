@@ -54,5 +54,9 @@ def apply_managed_block(existing_html: str, domain: str, site_name: str | None =
     if _START in existing_html and _END in existing_html:
         pre, rest = existing_html.split(_START, 1)
         _, post = rest.split(_END, 1)
+        # Iter 432 - the block already ends with its own newline; eat the one
+        # that followed the old _END so re-apply is byte-idempotent.
+        if block.endswith("\n") and post.startswith("\n"):
+            post = post[1:]
         return pre + block + post
     return existing_html.replace("</body>", block + "</body>", 1)

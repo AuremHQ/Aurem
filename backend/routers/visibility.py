@@ -4,6 +4,7 @@ routers/visibility.py — Visibility Kit (SEO+GEO+AEO) Phase B API (spec §5).
 GET  /visibility/catalog                       → 7-item catalog
 GET  /visibility/projects/{pid}/state           → score + per-item status
 PUT  /visibility/projects/{pid}/bot-policy      → save training-bot choices
+PUT  /visibility/projects/{pid}/local-business  → owner's LocalBusiness facts (JSON-LD input)
 POST /visibility/projects/{pid}/apply           → apply engine (task-quota gated)
 POST /visibility/applications/{id}/revert       → close PR + delete branch
 """
@@ -12,7 +13,7 @@ from __future__ import annotations
 import time
 
 from fastapi import APIRouter, HTTPException, Header
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from cto_services.auth import current_dev
 from cto_services.db import get_db
@@ -117,6 +118,51 @@ async def set_bot_policy(project_id: str, body: BotPolicyBody, authorization: st
         {"project_id": project_id},
         {"$set": {"training_choice": body.training_choice, "updated_at": time.time()}},
         upsert=True,
+    )
+    return {"ok": True}
+
+
+class _Address(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    streetAddress: str = Field(min_length=1, max_length=200)
+    addressLocality: str = Field(min_length=1, max_length=200)
+    addressRegion: str = Field(default="", max_length=100)
+    postalCode: str = Field(default="", max_length=20)
+    addressCountry: str = Field(default="", max_length=100)
+
+
+class LocalBusinessBody(BaseModel):
+    """Iter 433 - facts the OWNER types in; the Kit never invents any of it."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    telephone: str = Field(min_length=3, max_length=40)
+    address: _Address
+    sameAs: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("sameAs")
+    @classmethod
+    def _http_only(cls, v):
+        for u in v:
+            if not (u.lower().startswith(("http://", "https://")) and len(u) <= 500):
+                raise ValueError("sameAs entries must be http(s) URLs")
+        return v
+
+
+@router.put("/projects/{project_id}/local-business")
+async def set_local_business(project_id: str, body: LocalBusinessBody, authorization: str = Header(None)):
+    user = await current_dev(authorization)
+    ctx = await check_permission(user, "projects", "write", db=get_db())
+    user_id = ctx["effective_account_id"]
+    db = get_db()
+    proj = await db.cto_projects.find_one(
+        {"project_id": project_id, "user_id": user_id}, {"_id": 0, "project_id": 1},
+    )
+    if not proj:
+        raise HTTPException(404, "project_not_found_or_not_yours")
+    await db.cto_projects.update_one(
+        {"project_id": project_id, "user_id": user_id},
+        {"$set": {"site_meta.schema.local_business": body.model_dump(),
+                  "updated_at": time.time()}},
     )
     return {"ok": True}
 

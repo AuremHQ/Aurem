@@ -126,6 +126,51 @@ _START = "<!-- AUREM Visibility Kit — auremcto.com (managed block) -->"
 _END = "<!-- end AUREM Visibility Kit -->"
 
 
+_MAX_FIELD = 200
+
+
+def _clean(value) -> str:
+    """Owner-supplied string -> trimmed, length-capped str; anything that
+    is not a non-empty string becomes ''."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:_MAX_FIELD]
+
+
+def _local_business_block(site: dict):
+    """Iter 432 - LocalBusiness JSON-LD, ONLY from facts the owner supplied.
+    Needs name + phone + street + locality; otherwise emits nothing (a
+    half-filled record is never padded with invented values)."""
+    rec = site.get("local_business")
+    if not isinstance(rec, dict):
+        return None
+    addr = rec.get("address")
+    if not isinstance(addr, dict):
+        return None
+    name, phone = _clean(rec.get("name")), _clean(rec.get("telephone"))
+    street, city = _clean(addr.get("streetAddress")), _clean(addr.get("addressLocality"))
+    if not (name and phone and street and city):
+        return None
+    address = {"@type": "PostalAddress", "streetAddress": street,
+               "addressLocality": city}
+    for key in ("addressRegion", "postalCode", "addressCountry"):
+        val = _clean(addr.get(key))
+        if val:
+            address[key] = val
+    block = {
+        "@context": "https://schema.org",
+        "@type": "LocalBusiness",
+        "@id": f"{site['url'].rstrip('/')}/#localbusiness",
+        "name": name, "url": site["url"],
+        "telephone": phone, "address": address,
+    }
+    same = [u.strip()[:500] for u in (rec.get("sameAs") or [])
+            if isinstance(u, str) and u.strip().lower().startswith(("http://", "https://"))]
+    if same:
+        block["sameAs"] = same
+    return block
+
+
 def render_json_ld(site: dict) -> str:
     """`site` = {name, url, logo_url, sameAs, faqs, author}."""
     org_id = f"{site['url'].rstrip('/')}/#organization"
@@ -146,7 +191,10 @@ def render_json_ld(site: dict) -> str:
             "query-input": "required name=search_term_string",
         },
     }]
-    faqs = site.get("faqs") or []
+    # Iter 432 - drop empty Q/A items; no FAQPage block if none survive.
+    faqs = [f for f in (site.get("faqs") or [])
+            if isinstance(f, dict) and _clean(f.get("question"))
+            and _clean(f.get("answer"))]
     if faqs:
         blocks.append({
             "@context": "https://schema.org",
@@ -156,6 +204,9 @@ def render_json_ld(site: dict) -> str:
                 "acceptedAnswer": {"@type": "Answer", "text": f["answer"]},
             } for f in faqs],
         })
+    local = _local_business_block(site)
+    if local:
+        blocks.append(local)
     author = site.get("author")
     if author and author.get("name"):
         # t_author_schema — Person+sameAs emitted ONLY when author data present.
@@ -176,5 +227,9 @@ def apply_managed_block(existing_head: str, site: dict) -> str:
     if _START in existing_head and _END in existing_head:
         pre, rest = existing_head.split(_START, 1)
         _, post = rest.split(_END, 1)
+        # Iter 432 - the block already ends with its own newline; eat the one
+        # that followed the old _END so re-apply is byte-idempotent.
+        if block.endswith("\n") and post.startswith("\n"):
+            post = post[1:]
         return pre + block + post
     return existing_head.rstrip("\n") + "\n" + block
