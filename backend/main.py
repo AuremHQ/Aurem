@@ -4068,6 +4068,27 @@ app.add_route(
     openid_configuration_root,
     methods=["GET"],
 )
+# 2026-12-11 connector fix — RFC 8414/9728 path-INSERTED discovery
+# forms (well-known segment before the issuer/resource path).
+# Spec-compliant MCP clients may probe these; they must answer JSON,
+# never the SPA shell. In production the static copies under
+# frontend/public/.well-known/ answer the root forms; these aliases
+# keep the backend correct wherever it is reached directly.
+app.add_route(
+    "/.well-known/oauth-authorization-server/api/aurem-dev",
+    oauth_discovery_root,
+    methods=["GET"],
+)
+app.add_route(
+    "/.well-known/openid-configuration/api/aurem-dev",
+    openid_configuration_root,
+    methods=["GET"],
+)
+app.add_route(
+    "/.well-known/oauth-protected-resource/api/aurem-dev/mcp/ora-chat",
+    oauth_protected_resource_root,
+    methods=["GET"],
+)
 app.add_route(
     "/.well-known/api-catalog",
     api_catalog_root,
