@@ -53,4 +53,8 @@ async def test_well_known_oauth_authorization_server_is_json():
         resp = await client.get("/.well-known/oauth-authorization-server")
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("application/json")
-        assert resp.json().get("issuer") == "https://auremcto.com/api/aurem-dev"
+        # #424 moved the issuer to the site root on purpose: with a path in
+        # the issuer, RFC 8414 discovery goes to a URL that returns the SPA
+        # in production (see routers/oauth.py::_issuer). Endpoints stay
+        # under /api/aurem-dev.
+        assert resp.json().get("issuer") == "https://auremcto.com"
