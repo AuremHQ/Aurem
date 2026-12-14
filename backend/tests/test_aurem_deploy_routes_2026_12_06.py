@@ -97,7 +97,7 @@ async def test_deploy_links_triggers_and_returns_queued(world):
     created = world.server.calls("POST", "/projects")
     assert [c.url.path for c in created if c.url.path == "/projects"] == ["/projects"]
     proj_body = json.loads(next(c for c in created if c.url.path == "/projects").content)
-    assert proj_body == {"name": "ora-p_a", "repo_url": "https://github.com/acme/app", "branch": "main"}
+    assert proj_body == {"name": "ora-p-a", "repo_url": "https://github.com/acme/app", "branch": "main"}
     trig = world.server.calls("POST", "/projects/dp_1/deploy")
     assert len(trig) == 1 and json.loads(trig[0].content) == {}
     assert all(req.headers.get("authorization") == f"Bearer {KEY}" for req in world.server.requests)

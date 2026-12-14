@@ -8,6 +8,7 @@ from there.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import unicodedata
@@ -84,10 +85,27 @@ def validate_branch(branch: Any) -> str:
 
 
 def deployer_project_name(project_id: Any) -> str:
-    """Deterministic, so a project created just before a crash can be found again."""
+    """Deterministic, so a project created just before a crash can be found again.
+
+    The deployer only accepts DNS-label names (^[a-z0-9][a-z0-9-]{0,63}$) and
+    Ora ids are p_<10 hex>, so the underscore becomes a hyphen: ora-p-<hex>.
+    Lowercasing / swapping "_" for "-" is lossy when the id already contains
+    "-" or uppercase (a-b vs a_b, AB vs ab would collide), and a 60-char id
+    would push the label past 63 chars, so those ids get a hash suffix of the
+    exact id instead. Clean lowercase ids keep the plain name, so adoption by
+    name stays deterministic and unchanged for ids that were already valid.
+    """
     if not isinstance(project_id, str) or not _PROJECT_ID_RE.fullmatch(project_id):
         raise ValueError("invalid project id")
-    return f"ora-{project_id}"
+    slug = project_id.lower().replace("_", "-")
+    name = f"ora-{slug}"
+    lossy = (project_id != project_id.lower() or "-" in project_id
+             or slug.startswith("-") or slug.endswith("-"))
+    if not lossy and len(name) <= 63:
+        return name
+    digest = hashlib.sha256(project_id.encode()).hexdigest()[:10]
+    base = slug.strip("-")[:48].rstrip("-")  # "ora-" + 48 + "-" + 10 <= 63
+    return f"ora-{base}-{digest}" if base else f"ora-{digest}"
 
 
 def normalize_status(raw: Any) -> str:
