@@ -881,6 +881,9 @@ async def flag_user_override_set(
         }},
         upsert=True,
     )
+    # iter443 — drop the 60s in-process flag cache so the change applies now.
+    from services.feature_flags import invalidate_cache as _ff_invalidate
+    _ff_invalidate()
     # 2026-09-28 MASTER TASK Part B — unified admin audit feed.
     from services.admin_audit_log import record_event
     await record_event(
@@ -908,6 +911,9 @@ async def flag_user_override_remove(
         {"flag": flag},
         {"$unset": {f"user_overrides.{bin_id}": ""}},
     )
+    # iter443 — same cache drop as the set path.
+    from services.feature_flags import invalidate_cache as _ff_invalidate
+    _ff_invalidate()
     # 2026-09-28 MASTER TASK Part B — unified admin audit feed.
     from services.admin_audit_log import record_event
     await record_event(
