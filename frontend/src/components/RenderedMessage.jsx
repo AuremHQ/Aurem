@@ -196,6 +196,13 @@ function _safeHref(url) {
   return _SAFE_URL_RE.test((url || "").trim()) ? url : undefined;
 }
 
+// Images: only http(s) or site-relative sources may reach <img src>
+// (blocks javascript:, data:, vbscript: — CodeQL client-side XSS/redirect).
+const _SAFE_IMG_RE = /^(https?:\/\/|\/(?!\/))/i;
+function _safeImgSrc(url) {
+  return _SAFE_IMG_RE.test((url || "").trim()) ? url : undefined;
+}
+
 function renderInline(text, keyPrefix) {
   if (!text) return null;
   // Iter 388t — Bug 21 follow-up.  Table-cell contents (and any other
@@ -224,8 +231,9 @@ function renderInline(text, keyPrefix) {
     if (badgeM) {
       const [, alt, src, href] = badgeM;
       const safeHref = _safeHref(href);
-      const img = (
-        <img key={`${keyPrefix}-${i}-img`} src={src} alt={alt} loading="lazy" decoding="async"
+      const safeSrc = _safeImgSrc(src);
+      const img = !safeSrc ? <span>{alt}</span> : (
+        <img key={`${keyPrefix}-${i}-img`} src={safeSrc} alt={alt} loading="lazy" decoding="async"
              style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle" }} />
       );
       return safeHref ? (
@@ -238,8 +246,10 @@ function renderInline(text, keyPrefix) {
     const imgM = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(p);
     if (imgM) {
       const [, alt, src] = imgM;
+      const safeSrc = _safeImgSrc(src);
+      if (!safeSrc) return <span key={`${keyPrefix}-${i}`}>{alt}</span>;
       return (
-        <img key={`${keyPrefix}-${i}`} src={src} alt={alt} loading="lazy" decoding="async"
+        <img key={`${keyPrefix}-${i}`} src={safeSrc} alt={alt} loading="lazy" decoding="async"
              style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle" }} />
       );
     }
