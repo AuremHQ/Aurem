@@ -32,4 +32,4 @@ Triaged every `continue-on-error` / `|| true` across `.github/workflows/`. None 
 - Benign, keep: `git fetch ... || true`, `kill ... || true`, `tail`/`cat` of logs, Slack posts, visual rebaseline helpers, bootstrap `curl` register in quality-gate, auto-qa report commit.
 - Advisory by design, keep until pins are bumped: Guard 15 dependency CVE scan (`.github/workflows/ci.yml`), `pip-audit` in `.github/workflows/lock-check.yml`, Legacy lane (`pytest -m legacy`).
 - Real hole, needs a decision: `.github/workflows/deploy.yml` step "Run backend tests" ends in `|| true`, so a red test run does not stop a deploy. Making it blocking can stop a deploy, so it waits for an explicit GO.
-- `.claude/settings.local.json` is now untracked and git-ignored (personal permissions must not be shared). `.claude/settings.json` allow/deny rules are not changed here.
+- The personal Claude Code local settings file (settings.local.json under .claude) is now untracked and git-ignored (personal permissions must not be shared). `.claude/settings.json` allow/deny rules are not changed here.
