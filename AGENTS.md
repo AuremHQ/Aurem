@@ -127,3 +127,9 @@ State deployment status via a freshly re-checked `build_hash` (`/api/health`)
 — never assume it's current after a restart (`.build_info` can go stale;
 see ROADMAP F34). State exactly which parts of a multi-part ticket are
 done vs. not; never bundle an unrelated ticket into one report.
+
+## 12. Scaffold pointers (added 2026-12-15 — index only, nothing above changed)
+- Knowledge index: `MEMORY.md` · decisions: `DECISIONS.md` · workflows and gate commands: `WORKFLOWS.md`
+- Machine-enforced standards: `standards.config` (CI: `.github/workflows/scaffold-gates.yml`)
+- Five-stage agent roles (Design → Arch → Dev → QA → Deploy): `.claude/agents/`
+- Skills/MCP audit: `.claude/skills-mcp-audit.md` · verified docs: `references/README.md`
