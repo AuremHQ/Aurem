@@ -118,6 +118,26 @@ async def persist_findings_to_backlog(
         return 0
     now = datetime.now(timezone.utc)
     count = 0
+    _KEEP_SEV = ("critical", "high", "medium", "unknown")
+    # iter439 — ONE read for every finding's existing row instead of one
+    # find_one per finding (N+1). `None` means the batched read failed;
+    # the loop then falls back to the old per-finding read.
+    existing_map: dict | None = {}
+    _ids = {
+        finding_id_for(f) for f in findings
+        if (f.get("severity") or "").lower() in _KEEP_SEV
+    }
+    if _ids:
+        try:
+            async for _row in db.cto_open_findings.find(
+                {"user_id": user_id, "project_id": project_id,
+                 "finding_id": {"$in": list(_ids)}},
+                {"finding_id": 1, "exposure_count": 1, "status": 1},
+            ):
+                existing_map[_row.get("finding_id")] = _row
+        except Exception as e:                          # noqa: BLE001
+            logger.warning("[full-scan] batched backlog read failed: %r", e)
+            existing_map = None
     for f in findings:
         sev = (f.get("severity") or "").lower()
         # 2026-10 — widened critical/high -> critical/high/medium so
@@ -149,11 +169,14 @@ async def persist_findings_to_backlog(
             # $inc caps at 4 via a $min-style upsert would need a
             # pipeline update; simpler: pre-read exposure_count and
             # bump only when < 4. Do it in two steps for clarity.
-            existing = await db.cto_open_findings.find_one(
-                {"user_id": user_id, "project_id": project_id,
-                 "finding_id": finding_id},
-                projection={"exposure_count": 1, "status": 1},
-            )
+            if existing_map is None:
+                existing = await db.cto_open_findings.find_one(
+                    {"user_id": user_id, "project_id": project_id,
+                     "finding_id": finding_id},
+                    projection={"exposure_count": 1, "status": 1},
+                )
+            else:
+                existing = existing_map.get(finding_id)
             new_exposure = min(
                 4, int((existing or {}).get("exposure_count") or 0) + 1
             )
@@ -199,6 +222,14 @@ async def persist_findings_to_backlog(
                 },
                 upsert=True,
             )
+            if existing_map is not None:
+                # Same scan can carry one finding_id twice; the old
+                # sequential code saw its own earlier write, so keep that.
+                existing_map[finding_id] = {
+                    "finding_id": finding_id,
+                    "exposure_count": new_exposure,
+                    "status": (existing or {}).get("status") or "open",
+                }
             count += 1
         except Exception as e:                          # noqa: BLE001
             logger.warning(
