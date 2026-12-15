@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import ratchet  # noqa: E402
+import ratchet
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ratchet.py"
 
@@ -89,10 +89,10 @@ def test_audit_malformed_input_fails_closed(tmp_path):
 def test_cli_exit_codes(tmp_path):
     (tmp_path / "x.txt").write_text("1\n")
     r = subprocess.run([sys.executable, "-I", str(SCRIPT), "count", "x", "2",
-                        "--dir", str(tmp_path)], capture_output=True, text=True)
+                        "--dir", str(tmp_path)], capture_output=True, text=True, check=False)
     assert r.returncode == 1
     r = subprocess.run([sys.executable, "-I", str(SCRIPT), "count", "x", "1",
-                        "--dir", str(tmp_path)], capture_output=True, text=True)
+                        "--dir", str(tmp_path)], capture_output=True, text=True, check=False)
     assert r.returncode == 0
 
 

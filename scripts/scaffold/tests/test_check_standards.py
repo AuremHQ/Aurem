@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import check_standards as cs  # noqa: E402
+import check_standards as cs
 
 SCRIPT = Path(__file__).resolve().parents[1] / "check_standards.py"
 ROLES = ["design", "arch", "dev", "qa", "deploy"]
@@ -125,10 +125,10 @@ def test_missing_config_fails(tmp_path):
 
 def test_cli_exit_code(tmp_path):
     r = _repo(tmp_path)
-    ok = subprocess.run([sys.executable, "-I", str(SCRIPT), str(r)], capture_output=True, text=True)
+    ok = subprocess.run([sys.executable, "-I", str(SCRIPT), str(r)], capture_output=True, text=True, check=False)
     assert ok.returncode == 0
     (r / "AGENTS.md").unlink()
-    bad = subprocess.run([sys.executable, "-I", str(SCRIPT), str(r)], capture_output=True, text=True)
+    bad = subprocess.run([sys.executable, "-I", str(SCRIPT), str(r)], capture_output=True, text=True, check=False)
     assert bad.returncode == 1 and "AGENTS.md" in bad.stdout
 
 
