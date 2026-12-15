@@ -351,3 +351,21 @@ async def get_dedup_index_report(db) -> dict:
         "all_present":     all(present.values()),
         "dup_counts":      dup_counts,
     }
+
+
+async def run_index_steps(db, steps) -> dict:
+    """Run named `ensure_indexes`-style coroutines one by one, each isolated.
+
+    One failing step (for example an index conflict on a collection that
+    already has a differently-shaped index) must not skip the steps after it,
+    and the failure must be visible. Returns {name: "ok" | "error"}.
+    """
+    results: dict = {}
+    for name, fn in steps:
+        try:
+            await fn(db)
+            results[name] = "ok"
+        except Exception as e:  # noqa: BLE001
+            results[name] = "error"
+            logger.warning("index step %s failed (others still run): %r", name, e)
+    return results

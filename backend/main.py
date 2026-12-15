@@ -1105,10 +1105,19 @@ async def lifespan(app: FastAPI):
                 loop_outcomes as _lo,
                 loop_audit_log as _lal,
             )
-            await _lts.ensure_indexes(app.state.db)
-            await _liv.ensure_indexes(app.state.db)
-            await _lo.ensure_indexes(app.state.db)
-            await _lal.ensure_indexes(app.state.db)
+            # iter447 - each step isolated: one index conflict used to skip
+            # every later collection silently (prod loop_outcomes had no
+            # indexes besides _id_).
+            from services.db_indexes import run_index_steps as _run_steps
+            _res = await _run_steps(app.state.db, [
+                ("loop_task_specs", _lts.ensure_indexes),
+                ("loop_verification_log", _liv.ensure_indexes),
+                ("loop_outcomes", _lo.ensure_indexes),
+                ("loop_run_log", _lal.ensure_indexes),
+            ])
+            _bad = [k for k, v in _res.items() if v != "ok"]
+            if _bad:
+                logger.warning("iter272 indexes: steps with errors: %s", _bad)
             # Iter 274 — origin backfill. Idempotent, cheap, safe on
             # every boot. Any pre-Iter-274 row missing `origin` is
             # stamped `loop_mode` (the only mode that existed then).
