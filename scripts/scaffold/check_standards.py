@@ -50,7 +50,7 @@ def _walk_soft(node, path="") -> list[str]:
         for k, v in node.items():
             if k == "continue-on-error" and v not in (False, "false"):
                 hits.append(path or "?")
-            if k == "run" and isinstance(v, str) and re.search(r"\|\|\s*(true|:)\s*$", v, re.M):
+            if k == "run" and isinstance(v, str) and re.search(r"\|\|\s*(true|:)\s*$", v, re.MULTILINE):
                 hits.append(f"{path} (|| true)")
             hits += _walk_soft(v, f"{path}/{k}")
     elif isinstance(node, list):
@@ -103,8 +103,8 @@ def run(root: Path) -> list[str]:
             out.append(f"missing agent role: {role}")
             continue
         text = f.read_text()
-        m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-        if not m or not re.search(rf"^name:\s*{re.escape(role)}\s*$", m.group(1), re.M):
+        m = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+        if not m or not re.search(rf"^name:\s*{re.escape(role)}\s*$", m.group(1), re.MULTILINE):
             out.append(f"agent role {role}: frontmatter must contain 'name: {role}'")
 
     ci = cfg.get("ci", {})
@@ -152,12 +152,12 @@ def run(root: Path) -> list[str]:
             text = _read(p)
             if text is None:
                 continue
-            text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+            text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
             rel = p.relative_to(root).as_posix()
-            if re.search(r"<html\b", text, re.I) and not re.search(r"<html[^>]*\blang=", text, re.I):
+            if re.search(r"<html\b", text, re.IGNORECASE) and not re.search(r"<html[^>]*\blang=", text, re.IGNORECASE):
                 out.append(f"a11y: {rel} <html> has no lang")
-            for tag in re.findall(r"<img\b[^>]*>", text, re.I):
-                if not re.search(r"\balt=", tag, re.I):
+            for tag in re.findall(r"<img\b[^>]*>", text, re.IGNORECASE):
+                if not re.search(r"\balt=", tag, re.IGNORECASE):
                     out.append(f"a11y: {rel} <img> without alt")
                     break
     out += _check_index_links(root, cfg.get("index_links", {}).get("files", []))
