@@ -193,3 +193,5 @@ async def ensure_indexes(db) -> None:
     await db[_COLL].create_index("file_paths")
     await db[_COLL].create_index("repeat_touch")
     await db[_COLL].create_index("reverted")
+    # iter438 — loop_safety.py looks an outcome up by the shipped branch.
+    await db[_COLL].create_index("ship_branch", sparse=True)
