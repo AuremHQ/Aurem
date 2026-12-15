@@ -32,9 +32,9 @@ export const BeforeAfterViewer = ({ beforeUrl, afterUrl }) => {
       ) : (
         <div style={{ position: "relative", width: "100%", maxWidth: 480, aspectRatio: "16/10",
                       borderRadius: 8, overflow: "hidden", border: "1px solid rgba(255,255,255,0.12)" }}>
-          <img src={beforeUrl} alt="Before" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
+          <img src={beforeUrl} alt="Before" loading="lazy" decoding="async" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />
           <div style={{ position: "absolute", inset: 0, width: `${slider}%`, overflow: "hidden" }}>
-            <img src={afterUrl} alt="After" style={{ width: `${10000 / slider}%`, maxWidth: "none", height: "100%", objectFit: "cover" }} />
+            <img src={afterUrl} alt="After" loading="lazy" decoding="async" style={{ width: `${10000 / slider}%`, maxWidth: "none", height: "100%", objectFit: "cover" }} />
           </div>
           <input
             type="range" min={0} max={100} value={slider}
@@ -52,8 +52,8 @@ const Frame = ({ label, url, testId }) => (
   <div style={{ flex: 1 }}>
     <div style={{ fontSize: 11, opacity: 0.6, marginBottom: 4 }}>{label}</div>
     {url ? (
-      <img data-testid={testId} src={url} alt={label}
-           style={{ width: "100%", borderRadius: 8, border: "1px solid rgba(255,255,255,0.12)" }} />
+      <img data-testid={testId} src={url} alt={label} loading="lazy" decoding="async"
+           style={{ width: "100%", aspectRatio: "auto 16/10", borderRadius: 8, border: "1px solid rgba(255,255,255,0.12)" }} />
     ) : (
       <div data-testid={testId} style={{ width: "100%", aspectRatio: "16/10", borderRadius: 8,
                     border: "1px dashed rgba(255,255,255,0.15)", display: "flex",

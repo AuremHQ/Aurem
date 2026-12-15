@@ -225,7 +225,7 @@ function renderInline(text, keyPrefix) {
       const [, alt, src, href] = badgeM;
       const safeHref = _safeHref(href);
       const img = (
-        <img key={`${keyPrefix}-${i}-img`} src={src} alt={alt}
+        <img key={`${keyPrefix}-${i}-img`} src={src} alt={alt} loading="lazy" decoding="async"
              style={{ maxWidth: "100%", verticalAlign: "middle" }} />
       );
       return safeHref ? (
@@ -239,7 +239,7 @@ function renderInline(text, keyPrefix) {
     if (imgM) {
       const [, alt, src] = imgM;
       return (
-        <img key={`${keyPrefix}-${i}`} src={src} alt={alt}
+        <img key={`${keyPrefix}-${i}`} src={src} alt={alt} loading="lazy" decoding="async"
              style={{ maxWidth: "100%", verticalAlign: "middle" }} />
       );
     }

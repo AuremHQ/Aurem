@@ -205,7 +205,7 @@ export function FileTransferList({ files = [], onCancel, onRetry }) {
   return (<section className="ora-ui-card" data-testid="ora-file-transfer-list" aria-label="File transfers">
     <h2 className="ora-ui-title">Files</h2>
     {files.map((f) => (<div key={f.id} style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 12 }}>
-      {f.thumb && <img src={f.thumb} alt={""} width="48" height="48" style={{ borderRadius: 8, objectFit: "cover" }} />} 
+      {f.thumb && <img src={f.thumb} alt={""} width="48" height="48" loading="lazy" decoding="async" style={{ borderRadius: 8, objectFit: "cover" }} />} 
       <div style={{ flex: 1 }}>
         <div style={{ fontSize: 14, fontWeight: 700 }}>{f.name} — {f.percent}% — {formatBytes(f.size)}</div>
         <div className="ora-ui-progress" role="progressbar" aria-valuenow={f.percent} aria-valuemin={0} aria-valuemax={100} aria-label={f.name}><div style={{ width: f.percent + "%" }} /></div>

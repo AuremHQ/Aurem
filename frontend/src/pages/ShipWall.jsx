@@ -232,7 +232,7 @@ function ShipCard({ ship, sharing, onShare }) {
 
 function Avatar({ name, avatar }) {
   const initials = (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-  if (avatar) return <img src={avatar} alt={name} style={{ width: 32, height: 32, borderRadius: "50%", flexShrink: 0 }} />;
+  if (avatar) return <img src={avatar} alt={name} width={32} height={32} loading="lazy" decoding="async" style={{ width: 32, height: 32, borderRadius: "50%", flexShrink: 0 }} />;
   return (
     <div style={{
       width: 32, height: 32, borderRadius: "50%", flexShrink: 0,

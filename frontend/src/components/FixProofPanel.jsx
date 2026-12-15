@@ -143,14 +143,14 @@ export function FixProofPanel({ jobId }) {
               <figcaption style={captionStyle}>Before</figcaption>
               {imgs.before
                 ? <img data-testid={`fix-proof-img-before-${device}`} src={imgs.before}
-                       alt={`Before screenshot (${device})`} style={imgStyle} />
+                       alt={`Before screenshot (${device})`} loading="lazy" decoding="async" style={imgStyle} />
                 : <div data-testid="fix-proof-img-loading-before" style={imgPlaceholderStyle}><Loader2 size={14} className="anim-spin" aria-hidden="true" /></div>}
             </figure>
             <figure style={figureStyle}>
               <figcaption style={captionStyle}>After</figcaption>
               {imgs.after
                 ? <img data-testid={`fix-proof-img-after-${device}`} src={imgs.after}
-                       alt={`After screenshot (${device})`} style={imgStyle} />
+                       alt={`After screenshot (${device})`} loading="lazy" decoding="async" style={imgStyle} />
                 : <div data-testid="fix-proof-img-loading-after" style={imgPlaceholderStyle}><Loader2 size={14} className="anim-spin" aria-hidden="true" /></div>}
             </figure>
           </div>

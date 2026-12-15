@@ -497,7 +497,8 @@ export function ReceiptCard({ verified, verifyNote, verifyUrl, receiptKey, fullp
                   data-testid="deploy-receipt-screenshot"
                   src={imgSrc || undefined}
                   alt="Viewport screenshot of your live site"
-                  style={{ width: 96, borderRadius: 4, border: "1px solid var(--border)", background: "var(--panel-2)", display: "block" }}
+                  loading="lazy" decoding="async"
+                  style={{ width: 96, aspectRatio: "auto 16/10", borderRadius: 4, border: "1px solid var(--border)", background: "var(--panel-2)", display: "block" }}
                 />
                 <div style={{ fontSize: 10, color: "var(--text-faint)", marginTop: 3 }}>Viewport</div>
               </div>
@@ -508,6 +509,7 @@ export function ReceiptCard({ verified, verifyNote, verifyUrl, receiptKey, fullp
                   data-testid="deploy-receipt-screenshot-fullpage"
                   src={fullpageSrc || undefined}
                   alt="Full page screenshot of your live site"
+                  loading="lazy" decoding="async"
                   style={{ width: 96, borderRadius: 4, border: "1px solid var(--border)", background: "var(--panel-2)", display: "block" }}
                 />
                 <div style={{ fontSize: 10, color: "var(--text-faint)", marginTop: 3 }}>Full page</div>

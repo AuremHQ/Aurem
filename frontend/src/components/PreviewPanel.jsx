@@ -924,6 +924,7 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
                           data-testid={`preview-afterfix-before-image-${route}`}
                           src={`${api.defaults.baseURL}/cto/projects/${activeProject.project_id}/preview/receipt/${beforeKey}`}
                           alt={`Live page at ${route} before this change`}
+                          loading="lazy" decoding="async"
                           style={{ maxWidth: "100%", borderRadius: 6, border: "1px solid var(--border)" }}
                         />
                       )}
@@ -932,6 +933,7 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
                           data-testid={`preview-afterfix-image-${route}`}
                           src={`${api.defaults.baseURL}/cto/projects/${activeProject.project_id}/preview/receipt/${cap.key}`}
                           alt={`Live page at ${route}`}
+                          loading="lazy" decoding="async"
                           style={{ maxWidth: "100%", borderRadius: 6, border: "1px solid var(--border)" }}
                         />
                       )}
