@@ -36,6 +36,24 @@ def _lookback() -> timedelta:
         return timedelta(hours=168)
 
 
+_IN_CHUNK = 100
+
+
+async def _rows_by_key(coll, key: str, ids: list, projection: dict):
+    """One `$in` read per chunk of ids -> {key_value: row}. Returns None if a
+    batched read fails, so the caller can fall back to per-row lookups."""
+    out: dict = {}
+    try:
+        for i in range(0, len(ids), _IN_CHUNK):
+            chunk = ids[i:i + _IN_CHUNK]
+            async for row in coll.find({key: {"$in": chunk}}, {**projection, key: 1}):
+                out.setdefault(row.get(key), row)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[G7] batched local read failed, falling back: %r", e)
+        return None
+    return out
+
+
 async def run_reconciliation(db) -> dict:
     """Return a summary dict; also persists a `payment_reconciliation_log`
     row and fires G10 alert if findings > 0."""
@@ -114,14 +132,20 @@ async def run_reconciliation(db) -> dict:
     # (2) Stripe succeeded PIs that never landed locally as "paid".
     try:
         pis = await asyncio.to_thread(_fetch_pis)
+        succeeded_ids = [pi.id for pi in pis if pi.status == "succeeded"]
+        pay_map = await _rows_by_key(
+            db.payments, "stripe_id", succeeded_ids, {"_id": 0, "status": 1}) if succeeded_ids else {}
         for pi in pis:
             checked_pi += 1
             if pi.status != "succeeded":
                 continue
-            local = await db.payments.find_one(
-                {"stripe_id": pi.id},
-                {"_id": 0, "status": 1},
-            )
+            if pay_map is not None:
+                local = pay_map.get(pi.id)
+            else:
+                local = await db.payments.find_one(
+                    {"stripe_id": pi.id},
+                    {"_id": 0, "status": 1},
+                )
             if not local:
                 findings.append({
                     "kind":       "stripe_paid_missing_locally",
@@ -142,12 +166,18 @@ async def run_reconciliation(db) -> dict:
     # (3) Stripe active subs whose local row is canceled.
     try:
         subs = await asyncio.to_thread(_fetch_active_subs)
+        sub_map = await _rows_by_key(
+            db.subscriptions, "stripe_subscription_id", [x.id for x in subs],
+            {"_id": 0, "status": 1, "user_id": 1}) if subs else {}
         for s in subs:
             checked_sub += 1
-            local = await db.subscriptions.find_one(
-                {"stripe_subscription_id": s.id},
-                {"_id": 0, "status": 1, "user_id": 1},
-            )
+            if sub_map is not None:
+                local = sub_map.get(s.id)
+            else:
+                local = await db.subscriptions.find_one(
+                    {"stripe_subscription_id": s.id},
+                    {"_id": 0, "status": 1, "user_id": 1},
+                )
             if local and local.get("status") == "canceled":
                 findings.append({
                     "kind":       "stripe_active_local_canceled",
