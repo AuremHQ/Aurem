@@ -37,7 +37,17 @@ export default function BottomTabBar({ activeTab = "chat", onTabChange }) {
             aria-label={label}
             onClick={() => onTabChange?.(id)}
           >
-            <Icon size={22} strokeWidth={2} aria-hidden="true" />
+            {/* Icon rules (2026-12-14): one 24px box for every tab
+                (Lucide glyphs sit inside the 24 grid with at least a
+                2px safe zone), one 2px stroke, filled only on the
+                active tab, outline on the rest. Fill uses currentColor
+                so the existing tab colours are untouched. */}
+            <Icon
+              size={24}
+              strokeWidth={2}
+              fill={active ? "currentColor" : "none"}
+              aria-hidden="true"
+            />
             <span className="mbb-label">{label}</span>
           </button>
         );
