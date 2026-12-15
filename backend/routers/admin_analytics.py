@@ -2612,10 +2612,34 @@ async def visibility_kit_admin_dashboard(authorization: Optional[str] = Header(N
 
     project_ids = await db.visibility_state.distinct("project_id")
     rows: list = []
+    # iter442 — was 3 queries per project (states, cto_projects, dev_users)
+    # over EVERY scanned project. Now one read per collection; grouping,
+    # the 20-states-per-project cap and first-match semantics are kept.
+    states_by_pid: dict = {}
+    proj_by_pid: dict = {}
+    email_by_uid: dict = {}
+    if project_ids:
+        for s_row in await db.visibility_state.find(
+            {"project_id": {"$in": project_ids}}, {"_id": 0},
+        ).to_list(length=None):
+            bucket = states_by_pid.setdefault(s_row.get("project_id"), [])
+            if len(bucket) < 20:
+                bucket.append(s_row)
+        for p_row in await db.cto_projects.find(
+            {"project_id": {"$in": project_ids}},
+            {"_id": 0, "project_id": 1, "user_id": 1,
+             "github_owner": 1, "github_repo": 1},
+        ).to_list(length=None):
+            proj_by_pid.setdefault(p_row.get("project_id"), p_row)
+        uids = list({p.get("user_id") for p in proj_by_pid.values()
+                     if p.get("user_id")})
+        if uids:
+            for u_row in await db.dev_users.find(
+                {"user_id": {"$in": uids}}, {"_id": 0, "user_id": 1, "email": 1},
+            ).to_list(length=None):
+                email_by_uid.setdefault(u_row.get("user_id"), u_row)
     for pid in project_ids:
-        states = await db.visibility_state.find(
-            {"project_id": pid}, {"_id": 0},
-        ).to_list(length=20)
+        states = states_by_pid.get(pid, [])
         earned = 0
         applied_keys: list = []
         pending_keys: list = []
@@ -2630,12 +2654,8 @@ async def visibility_kit_admin_dashboard(authorization: Optional[str] = Header(N
                 earned += w * 0.5
                 pending_keys.append(key)
         score = round(100 * earned / total_weight) if total_weight else 0
-        proj = await db.cto_projects.find_one(
-            {"project_id": pid}, {"_id": 0, "user_id": 1, "github_owner": 1, "github_repo": 1},
-        )
-        user_doc = await db.dev_users.find_one(
-            {"user_id": (proj or {}).get("user_id")}, {"_id": 0, "email": 1},
-        ) if proj else None
+        proj = proj_by_pid.get(pid)
+        user_doc = email_by_uid.get((proj or {}).get("user_id")) if proj else None
         rows.append({
             "project_id": pid,
             "repo": f"{(proj or {}).get('github_owner','')}/{(proj or {}).get('github_repo','')}",

@@ -68,20 +68,40 @@ async def compute_dora(db, *, period_days: int = 30, env: Optional[str] = "produ
         median_lead_time_h = round(s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2, 2)
 
     # Change Failure Rate — did a rollback or incident follow within window?
-    failed_deploys = 0
+    # iter440 — was 2 count_documents per deploy (2N queries). Now one
+    # range read per collection, then each deploy's window is checked in
+    # memory with the same inclusive ISO-string comparison Mongo used.
+    from bisect import bisect_left, bisect_right
+
+    windows: list[tuple[str, str]] = []
     for d in deploys:
         deployed = _parse_iso(d.get("timestamp"))
         if not deployed:
             continue
         window_end = (deployed + timedelta(hours=failure_window_hours)).isoformat()
-        rb = await db.rollback_attempts.count_documents({
-            "timestamp": {"$gte": d["timestamp"], "$lte": window_end},
-        })
-        inc = await db.incidents.count_documents({
-            "detected_at_iso": {"$gte": d["timestamp"], "$lte": window_end},
-        })
-        if rb > 0 or inc > 0:
-            failed_deploys += 1
+        windows.append((d["timestamp"], window_end))
+
+    failed_deploys = 0
+    if windows:
+        lo = min(w[0] for w in windows)
+        hi = max(w[1] for w in windows)
+        rb_rows = await db.rollback_attempts.find(
+            {"timestamp": {"$gte": lo, "$lte": hi}}, {"_id": 0, "timestamp": 1},
+        ).to_list(50000)
+        inc_rows = await db.incidents.find(
+            {"detected_at_iso": {"$gte": lo, "$lte": hi}},
+            {"_id": 0, "detected_at_iso": 1},
+        ).to_list(50000)
+        # Mongo only matches same-type values, so non-strings never counted.
+        rb_ts = sorted(v for r in rb_rows
+                       if isinstance(v := r.get("timestamp"), str))
+        inc_ts = sorted(v for r in inc_rows
+                        if isinstance(v := r.get("detected_at_iso"), str))
+        for start, end in windows:
+            hit_rb = bisect_left(rb_ts, start) < bisect_right(rb_ts, end)
+            hit_inc = bisect_left(inc_ts, start) < bisect_right(inc_ts, end)
+            if hit_rb or hit_inc:
+                failed_deploys += 1
     change_failure_rate_pct = (
         round(failed_deploys / deploy_count * 100, 1) if deploy_count else None
     )
