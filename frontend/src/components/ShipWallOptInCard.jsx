@@ -6,18 +6,23 @@
 import React, { useState } from "react";
 import { Trophy } from "lucide-react";
 import { api } from "../lib/api";
+import { toast } from "./Toast";
 
 export default function ShipWallOptInCard({ me, onChange }) {
   const [busy, setBusy] = useState(false);
   const optedIn = !!me?.wall_opt_in;
 
   async function toggle() {
+    if (busy) return;
+    const prev = optedIn;
     setBusy(true);
+    onChange?.(!prev);                     // optimistic: update the screen now
     try {
-      await api.post(optedIn ? "/wall/opt-out" : "/wall/opt-in");
-      onChange?.(!optedIn);
-    } catch { /* silent — non-critical toggle */ }
-    finally { setBusy(false); }
+      await api.post(prev ? "/wall/opt-out" : "/wall/opt-in");
+    } catch {
+      onChange?.(prev);                    // rollback
+      toast({ message: "Couldn't update Ship Wall setting - change reverted", kind: "error" });
+    } finally { setBusy(false); }
   }
 
   return (
