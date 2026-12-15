@@ -4,7 +4,7 @@ fixed number of queries and return the same numbers as the per-deploy rule:
 a deploy is "failed" if a rollback or incident timestamp falls inside
 [deploy.timestamp, deploy.timestamp + window] (ISO string comparison)."""
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -66,7 +66,7 @@ def _iso(dt):
 
 def _world(n_deploys, seed=7):
     rnd = random.Random(seed)
-    base = datetime.now(timezone.utc) - timedelta(days=20)
+    base = datetime.now(UTC) - timedelta(days=20)
     deploys = [{"timestamp": _iso(base + timedelta(hours=i * 3)), "env": "production"}
                for i in range(n_deploys)]
     rollbacks = [{"timestamp": _iso(base + timedelta(hours=rnd.uniform(0, n_deploys * 3)))}
@@ -113,7 +113,7 @@ async def test_no_deploys_gives_none_and_no_extra_queries():
 
 @pytest.mark.asyncio
 async def test_boundary_is_inclusive_on_both_ends():
-    base = datetime.now(timezone.utc) - timedelta(days=2)
+    base = datetime.now(UTC) - timedelta(days=2)
     s = _iso(base)
     e = _iso(base + timedelta(hours=24))
     for ts in (s, e):
@@ -130,7 +130,7 @@ async def test_boundary_is_inclusive_on_both_ends():
 
 @pytest.mark.asyncio
 async def test_non_string_timestamps_never_count():
-    base = datetime.now(timezone.utc) - timedelta(days=2)
+    base = datetime.now(UTC) - timedelta(days=2)
     s = _iso(base)
     bad = [{"timestamp": 12345}, {"timestamp": None}, {}]
     out = await compute_dora(

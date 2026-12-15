@@ -118,7 +118,7 @@ async def test_state_without_project_row_is_still_listed(run):
 
 @pytest.mark.asyncio
 async def test_per_project_state_cap_of_20_kept(run):
-    items, _, projects, users = _world(1)
+    _items, _, projects, users = _world(1)
     states = [{"project_id": "p0", "item_id": f"k{i}", "status": "live"}
               for i in range(30)]
     out, _ = await run((ITEMS, states, projects, users))

@@ -6,7 +6,6 @@ other users' / projects' rows never leak in.
 """
 import pytest
 
-from services import loop_full_scan
 from services.loop_full_scan import persist_findings_to_backlog
 
 
