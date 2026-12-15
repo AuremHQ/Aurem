@@ -924,7 +924,8 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
                           data-testid={`preview-afterfix-before-image-${route}`}
                           src={`${api.defaults.baseURL}/cto/projects/${activeProject.project_id}/preview/receipt/${beforeKey}`}
                           alt={`Live page at ${route} before this change`}
-                          style={{ maxWidth: "100%", borderRadius: 6, border: "1px solid var(--border)" }}
+                          loading="lazy" decoding="async"
+                          style={{ width: "100%", aspectRatio: "16 / 10", objectFit: "cover", objectPosition: "top", display: "block", borderRadius: 6, border: "1px solid var(--border)" }}
                         />
                       )}
                       {(!beforeKey || side === "after") && cap.status === "ok" && cap.key && (
@@ -932,7 +933,8 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
                           data-testid={`preview-afterfix-image-${route}`}
                           src={`${api.defaults.baseURL}/cto/projects/${activeProject.project_id}/preview/receipt/${cap.key}`}
                           alt={`Live page at ${route}`}
-                          style={{ maxWidth: "100%", borderRadius: 6, border: "1px solid var(--border)" }}
+                          loading="lazy" decoding="async"
+                          style={{ width: "100%", aspectRatio: "16 / 10", objectFit: "cover", objectPosition: "top", display: "block", borderRadius: 6, border: "1px solid var(--border)" }}
                         />
                       )}
                       {(!beforeKey || side === "after") && cap.status === "idle" && (

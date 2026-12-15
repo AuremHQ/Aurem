@@ -64,7 +64,7 @@ export const VisualBugAnalysisCard = ({ result, onDismiss, onGenerateFix }) => {
             <img
               data-testid="visual-bug-card-thumbnail"
               src={result.imageUrl}
-              alt="Uploaded screenshot"
+              alt="Uploaded screenshot" loading="lazy" decoding="async"
               style={{ maxWidth: 220, maxHeight: 140, borderRadius: 8, border: "1px solid rgba(255,255,255,0.1)", objectFit: "contain" }}
             />
           )}

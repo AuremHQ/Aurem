@@ -164,7 +164,7 @@ export default function VideoGenPanel() {
                       <video src={av.preview_url} muted loop autoPlay playsInline
                               style={{ width: 82, height: 82, objectFit: "cover", borderRadius: 8, display: "block" }} />
                     ) : (
-                      <img src={av.preview_url} alt={av.label}
+                      <img src={av.preview_url} alt={av.label} loading="lazy" decoding="async" width={82} height={82}
                             style={{ width: 82, height: 82, objectFit: "cover", borderRadius: 8, display: "block" }} />
                     )}
                     {active && (
