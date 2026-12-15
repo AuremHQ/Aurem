@@ -162,3 +162,6 @@ e2e_iter280_logs/
 e2e_iter280_v2_logs/
 e2e_iter280_v3_logs/
 e2e_iter280_v4_logs/
+
+# Personal Claude Code permissions (per-developer, never shared)
+.claude/settings.local.json
