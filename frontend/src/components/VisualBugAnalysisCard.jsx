@@ -61,7 +61,7 @@ export const VisualBugAnalysisCard = ({ result, onDismiss, onGenerateFix }) => {
       {status === "done" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           {result.imageUrl && (
-            <img
+            <img loading="lazy" decoding="async"
               data-testid="visual-bug-card-thumbnail"
               src={result.imageUrl}
               alt="Uploaded screenshot"

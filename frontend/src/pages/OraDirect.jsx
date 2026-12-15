@@ -1484,7 +1484,7 @@ function ImageGenBubbleContent({ content }) {
   const [, alt, dataUrl, tail] = m;
   return (
     <div data-testid="ora-msg-md" className="ora-md">
-      <img src={dataUrl} alt={alt} data-testid="ora-gen-image"
+      <img loading="lazy" decoding="async" src={dataUrl} alt={alt} data-testid="ora-gen-image"
            style={{ maxWidth: "100%", borderRadius: 12,
                       border: "1px solid #E5E5DF",
                       display: "block" }} />

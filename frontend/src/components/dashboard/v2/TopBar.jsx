@@ -196,7 +196,7 @@ export function TopBar({
             onClick={onLogoClick} title="AUREM — go to dashboard" aria-label="AUREM home"
             className="ds2-topbar-logo"
             style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, flexShrink: 0 }}>
-            <img src={LOGO_SRC} alt="AUREM"
+            <img src={LOGO_SRC} alt="AUREM" width={28} height={28} decoding="async"
               style={{ width: 28, height: 28, borderRadius: "50%", border: "1px solid rgba(255,200,120,.1)", objectFit: "cover", display: "block" }} />
           </button>
         )}

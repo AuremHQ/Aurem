@@ -625,7 +625,7 @@ export default function RailShell({
             border: "none", background: "transparent", cursor: "pointer",
             padding: 0, marginBottom: 14, display: "flex",
           }}>
-          <img src={LOGO_SRC} alt="AUREM"
+          <img src={LOGO_SRC} alt="AUREM" width={28} height={28} decoding="async"
             style={{
               width: 28, height: 28, borderRadius: "50%",
               border: `1px solid ${BORDER}`, objectFit: "cover",

@@ -128,7 +128,7 @@ export default function GitHubCard() {
         {status.connected ? (
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             {status.avatar_url && (
-              <img
+              <img loading="lazy" decoding="async"
                 src={status.avatar_url}
                 alt={status.login}
                 width={26}

@@ -493,7 +493,7 @@ export function ReceiptCard({ verified, verifyNote, verifyUrl, receiptKey, fullp
           <div data-testid="deploy-receipt-shots" style={{ display: "flex", gap: 8, flexShrink: 0 }}>
             {receiptKey && (
               <div data-testid="deploy-receipt-shot-viewport" style={{ textAlign: "center" }}>
-                <img
+                <img loading="lazy" decoding="async"
                   data-testid="deploy-receipt-screenshot"
                   src={imgSrc || undefined}
                   alt="Viewport screenshot of your live site"
@@ -504,7 +504,7 @@ export function ReceiptCard({ verified, verifyNote, verifyUrl, receiptKey, fullp
             )}
             {fullpageReceiptKey && (
               <div data-testid="deploy-receipt-shot-fullpage" style={{ textAlign: "center" }}>
-                <img
+                <img loading="lazy" decoding="async"
                   data-testid="deploy-receipt-screenshot-fullpage"
                   src={fullpageSrc || undefined}
                   alt="Full page screenshot of your live site"

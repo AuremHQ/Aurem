@@ -920,7 +920,7 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
                         </div>
                       )}
                       {beforeKey && side === "before" && (
-                        <img
+                        <img loading="lazy" decoding="async"
                           data-testid={`preview-afterfix-before-image-${route}`}
                           src={`${api.defaults.baseURL}/cto/projects/${activeProject.project_id}/preview/receipt/${beforeKey}`}
                           alt={`Live page at ${route} before this change`}
@@ -928,7 +928,7 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
                         />
                       )}
                       {(!beforeKey || side === "after") && cap.status === "ok" && cap.key && (
-                        <img
+                        <img loading="lazy" decoding="async"
                           data-testid={`preview-afterfix-image-${route}`}
                           src={`${api.defaults.baseURL}/cto/projects/${activeProject.project_id}/preview/receipt/${cap.key}`}
                           alt={`Live page at ${route}`}
