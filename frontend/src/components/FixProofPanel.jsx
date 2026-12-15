@@ -142,14 +142,14 @@ export function FixProofPanel({ jobId }) {
             <figure style={figureStyle}>
               <figcaption style={captionStyle}>Before</figcaption>
               {imgs.before
-                ? <img data-testid={`fix-proof-img-before-${device}`} src={imgs.before}
+                ? <img data-testid={`fix-proof-img-before-${device}`} src={imgs.before} loading="lazy" decoding="async"
                        alt={`Before screenshot (${device})`} style={imgStyle} />
                 : <div data-testid="fix-proof-img-loading-before" style={imgPlaceholderStyle}><Loader2 size={14} className="anim-spin" aria-hidden="true" /></div>}
             </figure>
             <figure style={figureStyle}>
               <figcaption style={captionStyle}>After</figcaption>
               {imgs.after
-                ? <img data-testid={`fix-proof-img-after-${device}`} src={imgs.after}
+                ? <img data-testid={`fix-proof-img-after-${device}`} src={imgs.after} loading="lazy" decoding="async"
                        alt={`After screenshot (${device})`} style={imgStyle} />
                 : <div data-testid="fix-proof-img-loading-after" style={imgPlaceholderStyle}><Loader2 size={14} className="anim-spin" aria-hidden="true" /></div>}
             </figure>
@@ -176,7 +176,7 @@ const rowStyle = {
 };
 const figureStyle = { flex: "1 1 160px", minWidth: 0, margin: 0 };
 const captionStyle = { fontSize: 9, color: "#64748b", marginBottom: 4, textTransform: "uppercase", letterSpacing: "0.06em" };
-const imgStyle = { width: "100%", borderRadius: 8, border: "1px solid rgba(255,255,255,0.08)", display: "block" };
+const imgStyle = { width: "100%", aspectRatio: "16 / 10", objectFit: "cover", objectPosition: "top", borderRadius: 8, border: "1px solid rgba(255,255,255,0.08)", display: "block" };
 const imgPlaceholderStyle = {
   width: "100%", aspectRatio: "16 / 10", borderRadius: 8,
   background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)",
