@@ -228,6 +228,12 @@ _BOOTSTRAP_SPEC: list[tuple[str, list[tuple[list, dict]]]] = [
     ("first_scan_results", [
         ([("project_id", 1)], {}),
     ]),
+    # iter440 — routers/team_management.py looks a pending invite up by
+    # `invite_token` (preview + accept). Sparse: the field is $unset on
+    # accept. Not unique on purpose (could fail on old duplicate rows).
+    ("team_members", [
+        ([("invite_token", 1)], {"sparse": True}),
+    ]),
     ("api_keys", [
         ([("user_id", 1)],            {}),
         ([("key_hash", 1)],           {"unique": True, "sparse": True}),
