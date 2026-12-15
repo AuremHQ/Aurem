@@ -61,3 +61,31 @@ describe("BottomTabBar — every tab wired (2026-11-25 mobile nav fix)", () => {
     expect(bar.style.display).not.toBe("none");
   });
 });
+
+describe("BottomTabBar — icon rules (2026-12-14 mobile icon refine)", () => {
+  it("every icon sits in one 24px box with one 2px stroke", () => {
+    render(<BottomTabBar activeTab="chat" onTabChange={() => {}} />);
+    for (const id of TABS) {
+      const svg = screen.getByTestId(`mobile-tab-${id}`).querySelector("svg");
+      expect(svg.getAttribute("width")).toBe("24");
+      expect(svg.getAttribute("height")).toBe("24");
+      expect(svg.getAttribute("viewBox")).toBe("0 0 24 24");
+      expect(svg.getAttribute("stroke-width")).toBe("2");
+    }
+  });
+
+  it("only the active tab icon is filled, the rest stay outline", () => {
+    for (const activeId of TABS) {
+      const { unmount } = render(
+        <BottomTabBar activeTab={activeId} onTabChange={() => {}} />
+      );
+      for (const id of TABS) {
+        const svg = screen.getByTestId(`mobile-tab-${id}`).querySelector("svg");
+        expect(svg.getAttribute("fill")).toBe(
+          id === activeId ? "currentColor" : "none"
+        );
+      }
+      unmount();
+    }
+  });
+});
