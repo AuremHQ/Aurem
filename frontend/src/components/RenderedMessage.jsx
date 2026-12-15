@@ -198,9 +198,14 @@ function _safeHref(url) {
 
 // Images: only http(s) or site-relative sources may reach <img src>
 // (blocks javascript:, data:, vbscript: — CodeQL client-side XSS/redirect).
-const _SAFE_IMG_RE = /^(https?:\/\/|\/(?!\/))/i;
 function _safeImgSrc(url) {
-  return _SAFE_IMG_RE.test((url || "").trim()) ? url : undefined;
+  const raw = (url || "").trim();
+  if (raw.startsWith("//")) return undefined;       // protocol-relative: host unknown
+  try {
+    const u = new URL(raw, "https://placeholder.invalid");
+    if (u.protocol !== "https:" && u.protocol !== "http:") return undefined;
+    return raw.startsWith("/") ? u.pathname + u.search + u.hash : u.href;
+  } catch { return undefined; }
 }
 
 function renderInline(text, keyPrefix) {
