@@ -62,18 +62,18 @@ const CSS = `
   background: rgba(10,14,26,0.72);
   border-bottom: 1px solid var(--mn-line);
   display: flex; align-items: center; justify-content: space-between;
-  padding: 14px 32px;
+  padding: 16px 32px;
 }
-.aurem-marketing-nav .mn-left { display: flex; align-items: center; gap: 14px; text-decoration: none; }
-.aurem-marketing-nav .mn-logo-img { width: 38px; height: 38px; border-radius: 9px; }
-.aurem-marketing-nav .mn-logo-text { font-family: var(--mn-font-mono); font-weight: 800; font-size: 22px; letter-spacing: -1px; color: var(--mn-accent); }
+.aurem-marketing-nav .mn-left { display: flex; align-items: center; gap: 16px; text-decoration: none; }
+.aurem-marketing-nav .mn-logo-img { width: 40px; height: 40px; border-radius: 10px; }
+.aurem-marketing-nav .mn-logo-text { font-family: var(--mn-font-mono); font-weight: 600; font-size: 22px; letter-spacing: -1px; color: var(--mn-accent); }
 .aurem-marketing-nav .mn-logo-text span { color: var(--mn-muted-2); font-weight: 400; font-size: 13px; margin-left: 6px; letter-spacing: 0; }
 .aurem-marketing-nav .mn-links { display: flex; align-items: center; gap: 28px; }
 .aurem-marketing-nav .mn-link { font-family: var(--mn-font-mono); font-size: 13px; color: var(--mn-muted-1); text-decoration: none; transition: color 0.15s; }
 .aurem-marketing-nav .mn-link:hover { color: var(--mn-accent); }
 .aurem-marketing-nav .mn-cta {
   font-family: var(--mn-font-mono); font-size: 13px;
-  background: var(--mn-accent); color: #000; display: inline-flex; align-items: center; min-height: 44px; padding: 9px 18px;
+  background: var(--mn-accent); color: #000; display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px;
   border-radius: 8px; text-decoration: none; font-weight: 600;
   white-space: nowrap;
   transition: opacity 0.15s, transform 0.08s;
