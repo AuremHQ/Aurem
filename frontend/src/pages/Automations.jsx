@@ -5,7 +5,7 @@
  * webhook + a task template; pushes auto-create tasks scoped to their
  * project.  Backend: routers/automations.py.
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, Zap, Copy, Check, GitBranch, Play } from "lucide-react";
 import Shell, { PageHeader } from "../components/Shell";
 import RailShell from "../components/nav/RailShell";
@@ -45,9 +45,26 @@ export default function Automations() {
     } finally { setBusy(false); }
   }
 
+  // Audit 2026-12-14: the switch used to fail silently. Flip it at once,
+  // roll back and say so if the server did not accept it, and allow only
+  // one request per automation at a time.
+  const togglingRef = useRef(new Set());
   async function toggle(id) {
-    try { await api.post(`/automations/${id}/toggle`); await load(); }
-    catch { /* noop */ }
+    if (togglingRef.current.has(id)) return;
+    togglingRef.current.add(id);
+    setErr("");
+    const flip = (rs) => rs.map((r) => (r._id === id ? { ...r, enabled: !r.enabled } : r));
+    setRows(flip);
+    try {
+      await api.post(`/automations/${id}/toggle`);
+      await load();
+    } catch (e) {
+      setRows(flip);
+      setErr(e?.response?.data?.detail
+        || "Could not change this automation, so it was not changed. Please try again.");
+    } finally {
+      togglingRef.current.delete(id);
+    }
   }
   async function runNow(id) {
     try {
