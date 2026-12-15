@@ -33,3 +33,8 @@ Triaged every `continue-on-error` / `|| true` across `.github/workflows/`. None 
 - Advisory by design, keep until pins are bumped: Guard 15 dependency CVE scan (`.github/workflows/ci.yml`), `pip-audit` in `.github/workflows/lock-check.yml`, Legacy lane (`pytest -m legacy`).
 - Real hole, needs a decision: `.github/workflows/deploy.yml` step "Run backend tests" ends in `|| true`, so a red test run does not stop a deploy. Making it blocking can stop a deploy, so it waits for an explicit GO.
 - The personal Claude Code local settings file (settings.local.json under .claude) is now untracked and git-ignored (personal permissions must not be shared). `.claude/settings.json` allow/deny rules are not changed here.
+
+## 2026-12-15 — Tighten the shared Claude Code permissions
+The shared Claude Code settings file under `.claude/` had 51 allow rules and no deny rules. Most were one-off leftovers: whole pytest file lists, throwaway session ids and scratch paths, and curl calls to a different GitHub owner. It also allowed `python3 -c` and `git stash`, both unsafe on shared checkouts.
+- Allow rules cut from 51 to 9 (ruff, vitest, yarn lint/build, git log, pytest, read of the tmp folder).
+- Deny rules added: `git push`, `git reset --hard`, `git clean`, `rm -rf`, `git stash`. A push now needs the person to run it or to allow it for that session.
