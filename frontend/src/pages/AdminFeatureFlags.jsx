@@ -39,12 +39,18 @@ function FlagRow({ flag, onToggle, onDelete }) {
   const [busy, setBusy] = useState(false);
   const rolloutPct = flag.rollout_pct ?? 100;
   const doToggle = async () => {
+    if (busy) return;
+    const prev = !!flag.enabled;
     setBusy(true);
+    onToggle(flag.flag, !prev);            // optimistic: flip on screen now
     try {
-      await api.post(`/admin/feature-flags/${flag.flag}/toggle`);
-      onToggle(flag.flag, !flag.enabled);
-    } catch { toast({ message: "Toggle failed", kind: "error" }); }
-    finally { setBusy(false); }
+      const r = await api.post(`/admin/feature-flags/${flag.flag}/toggle`);
+      const server = r?.data?.enabled;     // endpoint flips server-side: trust its answer
+      if (typeof server === "boolean" && server !== !prev) onToggle(flag.flag, server);
+    } catch {
+      onToggle(flag.flag, prev);           // rollback
+      toast({ message: "Toggle failed - change reverted", kind: "error" });
+    } finally { setBusy(false); }
   };
   return (
     <div data-testid={`flag-row-${flag.flag}`} style={{
