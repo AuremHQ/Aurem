@@ -106,6 +106,11 @@ _BOOTSTRAP_SPEC: list[tuple[str, list[tuple[list, dict]]]] = [
     ("cto_payments", [
         ([("user_id", 1), ("created_at", -1)], {}),
         ([("stripe_session_id", 1)],           {"sparse": True}),
+        # iter438 — payments.py / pending_action.py / admin_payments.py look
+        # a row up by `session_id`, not `stripe_session_id`, so the index
+        # above never served them. Non-unique + sparse: a unique build
+        # could fail on pre-existing duplicate rows and abort boot.
+        ([("session_id", 1)],                  {"sparse": True}),
         ([("status", 1)],                       {}),
     ]),
     ("cto_support", [
@@ -215,6 +220,13 @@ _BOOTSTRAP_SPEC: list[tuple[str, list[tuple[list, dict]]]] = [
         ([("user_id", 1), ("created_at", -1)],    {}),
         ([("project_id", 1), ("created_at", -1)], {"sparse": True}),
         ([("status", 1)],                          {}),
+        # iter438 — routers/deploy.py updates a run by `run_id`.
+        ([("run_id", 1)],                          {"sparse": True}),
+    ]),
+    # iter438 — onboarding_first_scan.py reads this on every new-user
+    # onboarding step (3 find_one by project_id).
+    ("first_scan_results", [
+        ([("project_id", 1)], {}),
     ]),
     ("api_keys", [
         ([("user_id", 1)],            {}),
