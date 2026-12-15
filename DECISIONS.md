@@ -26,3 +26,10 @@ Source: merged PRs #439–#452, `CLAUDE.md`.
 | Fix ships as PR, quota deducted only on success | `CLAUDE.md` ship flow, `backend/services/scan_fix_quota.py` |
 | Test baseline lock + coverage ratchet | `backend/tests/baseline_counts.txt`, `backend/scripts/ci_check_coverage_ratchet.py` |
 | Incident-driven decisions | `postmortems/` |
+
+## 2026-12-15 — Soft CI step triage (budget stays 22)
+Triaged every `continue-on-error` / `|| true` across `.github/workflows/`. None flipped to blocking in this change; the budget is a ceiling, not a target.
+- Benign, keep: `git fetch ... || true`, `kill ... || true`, `tail`/`cat` of logs, Slack posts, visual rebaseline helpers, bootstrap `curl` register in quality-gate, auto-qa report commit.
+- Advisory by design, keep until pins are bumped: Guard 15 dependency CVE scan (`.github/workflows/ci.yml`), `pip-audit` in `.github/workflows/lock-check.yml`, Legacy lane (`pytest -m legacy`).
+- Real hole, needs a decision: `.github/workflows/deploy.yml` step "Run backend tests" ends in `|| true`, so a red test run does not stop a deploy. Making it blocking can stop a deploy, so it waits for an explicit GO.
+- The personal Claude Code local settings file (settings.local.json under .claude) is now untracked and git-ignored (personal permissions must not be shared). `.claude/settings.json` allow/deny rules are not changed here.
