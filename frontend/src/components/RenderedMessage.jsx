@@ -196,6 +196,18 @@ function _safeHref(url) {
   return _SAFE_URL_RE.test((url || "").trim()) ? url : undefined;
 }
 
+// Images: only http(s) or site-relative sources may reach <img src>
+// (blocks javascript:, data:, vbscript: — CodeQL client-side XSS/redirect).
+function _safeImgSrc(url) {
+  const raw = (url || "").trim();
+  if (raw.startsWith("//")) return undefined;       // protocol-relative: host unknown
+  try {
+    const u = new URL(raw, "https://placeholder.invalid");
+    if (u.protocol !== "https:" && u.protocol !== "http:") return undefined;
+    return raw.startsWith("/") ? u.pathname + u.search + u.hash : u.href;
+  } catch { return undefined; }
+}
+
 function renderInline(text, keyPrefix) {
   if (!text) return null;
   // Iter 388t — Bug 21 follow-up.  Table-cell contents (and any other
@@ -224,9 +236,10 @@ function renderInline(text, keyPrefix) {
     if (badgeM) {
       const [, alt, src, href] = badgeM;
       const safeHref = _safeHref(href);
-      const img = (
-        <img key={`${keyPrefix}-${i}-img`} src={src} alt={alt}
-             style={{ maxWidth: "100%", verticalAlign: "middle" }} />
+      const safeSrc = _safeImgSrc(src);
+      const img = !safeSrc ? <span>{alt}</span> : (
+        <img key={`${keyPrefix}-${i}-img`} src={safeSrc} alt={alt} loading="lazy" decoding="async"
+             style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle" }} />
       );
       return safeHref ? (
         <a key={`${keyPrefix}-${i}`} href={safeHref} target="_blank" rel="noopener noreferrer">
@@ -238,9 +251,11 @@ function renderInline(text, keyPrefix) {
     const imgM = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(p);
     if (imgM) {
       const [, alt, src] = imgM;
+      const safeSrc = _safeImgSrc(src);
+      if (!safeSrc) return <span key={`${keyPrefix}-${i}`}>{alt}</span>;
       return (
-        <img key={`${keyPrefix}-${i}`} src={src} alt={alt}
-             style={{ maxWidth: "100%", verticalAlign: "middle" }} />
+        <img key={`${keyPrefix}-${i}`} src={safeSrc} alt={alt} loading="lazy" decoding="async"
+             style={{ maxWidth: "100%", height: "auto", verticalAlign: "middle" }} />
       );
     }
     // Bare link: [text](href) — link text may itself contain

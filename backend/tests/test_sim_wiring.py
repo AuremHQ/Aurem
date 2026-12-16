@@ -705,14 +705,12 @@ async def test_eval_run_report_carries_prompt_hash(monkeypatch, tmp_path):
     Dec 1 decision) even though the LLM batteries are skipped."""
     monkeypatch.delenv("EMERGENT_LLM_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    # Stub the two heavy routers the offline tests import: the real
-    # services.llm package is not in this tree.
-    chat_helpers = types.ModuleType("services.chat_helpers")
-    chat_helpers.classify_intent = lambda msg, a, b: "A"
-    sys.modules["services.chat_helpers"] = chat_helpers
-    smr = types.ModuleType("services.semantic_mode_router")
-    smr.is_enabled = lambda: False
-    sys.modules["services.semantic_mode_router"] = smr
+    # 2026-12-07 CI fix: this used to install sys.modules fakes for
+    # services.chat_helpers / services.semantic_mode_router ("the real
+    # services.llm package is not in this tree" — stale; all three exist
+    # now). The fakes leaked into every later test file. The real
+    # modules are used now; `from evals import runner` below imports
+    # them normally.
     prompts = tmp_path / "prompts"
     prompts.mkdir()
     (prompts / "prompt.py").write_text("test prompt")

@@ -14,20 +14,25 @@ from __future__ import annotations
 import os
 import re
 
-
 # ── Backend router registration ────────────────────────────────────────
 
 def test_cache_purge_endpoint_registered():
-    from routers.admin import router as adm
+    # Handler lives in admin_ops_config since the Feb 2026 Phase 2 split;
+    # also prove the real app serves it (not just that a router exists).
+    from routers.admin_ops_config import router as adm
     paths = [r.path for r in adm.routes]
     assert "/admin/cache/purge" in paths, f"expected /admin/cache/purge in {paths!r}"
+    from main import app
+    served = [getattr(r, "path", "") for r in app.routes]
+    assert any(p.endswith("/admin/cache/purge") for p in served), \
+        "purge route not reachable from the real app"
 
 
 def test_cache_purge_requires_admin_gate():
     """The handler body must call `_require_admin(authorization)` like
     every other admin route does. We grep the file (rather than
     introspecting the function) so the assertion survives wrappers."""
-    src = _read("routers/admin.py")
+    src = _read("routers/admin_ops_config.py")
     # Locate the purge_caches def
     m = re.search(
         r"async def purge_caches\(.*?\)(.*?)(?=\n@router\.|\Z)",
@@ -43,7 +48,7 @@ def test_cache_purge_requires_admin_gate():
 # ── Cloudflare branch is env-var gated ─────────────────────────────────
 
 def test_cloudflare_branch_reads_env_vars():
-    src = _read("routers/admin.py")
+    src = _read("routers/admin_ops_config.py")
     m = re.search(r"async def purge_caches.*?\Z", src, re.DOTALL)
     body = m.group(0)
     assert 'os.environ.get("CLOUDFLARE_API_TOKEN")' in body
@@ -55,7 +60,7 @@ def test_cloudflare_branch_reads_env_vars():
 
 
 def test_cloudflare_hits_correct_api_path():
-    src = _read("routers/admin.py")
+    src = _read("routers/admin_ops_config.py")
     # Either f-string or concat — accept either form
     assert "api.cloudflare.com/client/v4/zones/" in src
     assert "/purge_cache" in src
@@ -64,7 +69,7 @@ def test_cloudflare_hits_correct_api_path():
 # ── In-process LRU cache cleared ───────────────────────────────────────
 
 def test_lru_cache_clear_wired():
-    src = _read("routers/admin.py")
+    src = _read("routers/admin_ops_config.py")
     assert "from services.skill_context_injector import _load_skill" in src
     assert "_load_skill.cache_clear()" in src
 
@@ -86,7 +91,7 @@ def test_mongo_cache_collection_names():
     """The purge endpoint targets 3 collections. Each name must appear
     somewhere in the corresponding service module that owns it, otherwise
     we're emptying the wrong collection."""
-    src = _read("routers/admin.py")
+    src = _read("routers/admin_ops_config.py")
     assert "repo_context_cache" in src
     assert "github_issues_cache" in src
     assert "codebase_index_cache" in src
@@ -98,7 +103,7 @@ def test_mongo_cache_collection_names():
 
 
 def test_purge_returns_structured_report():
-    src = _read("routers/admin.py")
+    src = _read("routers/admin_ops_config.py")
     m = re.search(r"async def purge_caches.*?\Z", src, re.DOTALL)
     body = m.group(0)
     # All three top-level report sections must be present

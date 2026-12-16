@@ -15,7 +15,6 @@ control:  PART12B_BACKEND=<pristine backend dir> pytest <this file>
 """
 import os
 import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -27,30 +26,6 @@ if str(BACKEND) not in sys.path:
 
 
 # ── stubs (only for modules absent from this lane's seeded tree) ──
-def _stub_bin_context():
-    if "services.bin_context" in sys.modules:
-        return
-    from dataclasses import dataclass
-
-    @dataclass(frozen=True)
-    class BINContext:
-        bin_id: str = ""
-        pid: str = ""
-        repo_owner: str = ""
-        repo_name: str = ""
-        branch: str = "main"
-        pat: str = ""
-        is_founder: bool = False
-
-    m = types.ModuleType("services.bin_context")
-    m.BINContext = BINContext
-
-    async def build_bin_context(**kw):
-        return BINContext()
-    m.build_bin_context = build_bin_context
-    sys.modules["services.bin_context"] = m
-
-
 # ────────────────────────── (b1) limit=0 ──────────────────────────
 EXAMPLE_BODY = """---
 status: approved
@@ -326,7 +301,10 @@ async def test_known_bug_increments_new_bug_pushed():
 # ─────────────── (d) ora_context boundary ─────────────────────────
 @pytest.fixture(scope="module")
 def ora_context():
-    _stub_bin_context()
+    # 2026-12-07 CI fix: this used to install a sys.modules fake for
+    # services.bin_context at fixture time (no restore — it leaked into
+    # every later test file). The real services/bin_context.py exists
+    # now, so the fixture imports the real module instead.
     import services.ora_context as oc
     return oc
 

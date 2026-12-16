@@ -102,17 +102,28 @@ def _public_base() -> str:
 
 
 def _issuer() -> str:
-    """Issuer claim for the discovery doc — root of the API namespace."""
-    return f"{_public_base()}/api/aurem-dev"
+    """Issuer claim for the discovery doc — the bare domain root.
+
+    2026-12-11 connector fix: this used to be
+    f"{_public_base()}/api/aurem-dev". With a path in the issuer,
+    RFC 8414 metadata discovery inserts the well-known segment
+    BEFORE the path (/.well-known/oauth-authorization-server/
+    api/aurem-dev) — in production that URL returns the frontend SPA
+    shell (HTML 200, not JSON) and Claude's custom connector died
+    during discovery. A root issuer makes the canonical metadata URL
+    /.well-known/oauth-authorization-server, which the static copy
+    in frontend/public/.well-known/ answers correctly. Endpoints
+    themselves stay under /api/aurem-dev (see oauth_discovery)."""
+    return _public_base()
 
 
 # ── Discovery (RFC 8414) ──────────────────────────────────────────────
 
 @router.get("/.well-known/oauth-authorization-server")
 async def oauth_discovery():
-    base = _issuer()
+    base = f"{_public_base()}/api/aurem-dev"
     return {
-        "issuer": base,
+        "issuer": _issuer(),
         "authorization_endpoint":            f"{base}/oauth/authorize",
         "token_endpoint":                    f"{base}/oauth/token",
         "registration_endpoint":             f"{base}/oauth/register",
@@ -242,19 +253,27 @@ async def list_ora_chat_oauth_clients() -> list[dict]:
     client_ids = await db.api_keys.distinct(
         "client_id", {"source": "oauth", "resource": MCP_ORA_CHAT_RESOURCE_PATH},
     )
+    ids = [c for c in client_ids if c and c != "unknown"]
+    if not ids:
+        return []
+    # iter441 — was find_one + count_documents per client (2N queries).
+    # One read for the DCR names and one grouped count for active tokens.
+    dcr_rows = await db.oauth_dcr_clients.find(
+        {"client_id": {"$in": ids}}, {"_id": 0},
+    ).to_list(len(ids))
+    dcr_by_id = {r.get("client_id"): r for r in dcr_rows}
+    active_rows = await db.api_keys.aggregate([
+        {"$match": {"client_id": {"$in": ids}, "source": "oauth",
+                    "resource": MCP_ORA_CHAT_RESOURCE_PATH, "active": True}},
+        {"$group": {"_id": "$client_id", "n": {"$sum": 1}}},
+    ]).to_list(len(ids))
+    active_by_id = {r["_id"]: r["n"] for r in active_rows}
     out = []
-    for cid in client_ids:
-        if not cid or cid == "unknown":
-            continue
-        dcr = await db.oauth_dcr_clients.find_one({"client_id": cid}, {"_id": 0})
-        active = await db.api_keys.count_documents({
-            "client_id": cid, "source": "oauth", "resource": MCP_ORA_CHAT_RESOURCE_PATH,
-            "active": True,
-        })
+    for cid in ids:
         out.append({
             "client_id": cid,
-            "client_name": (dcr or {}).get("client_name", cid[:24]),
-            "active_access_tokens": active,
+            "client_name": (dcr_by_id.get(cid) or {}).get("client_name", cid[:24]),
+            "active_access_tokens": active_by_id.get(cid, 0),
         })
     return out
 

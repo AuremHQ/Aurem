@@ -80,23 +80,30 @@ async def test_read_write_satisfies_both_read_and_write_required():
     # (e.g. the 187 phase2c cto_projects tests).
     fake_db_module = types.ModuleType("cto_services.db")
     fake_db_module.get_db = lambda: _FakeDb()
-    _real_db = [None]
+    # 2026-12-07 CI fix: resolve the REAL db module ONCE, BEFORE the
+    # fake is installed, and delegate to that exact object. The old
+    # _db_getattr popped sys.modules["cto_services.db"] and re-imported
+    # it, which created a SECOND real module object (own _DB store)
+    # and re-bound the parent package's `db` attribute to it — so
+    # `from cto_services import db` (phase2c fixtures) and
+    # `from cto_services.db import get_db` (production helpers, bound
+    # at import time) then talked to different stores, and phase2c's
+    # handlers saw a foreign _FakeDB with no `cto_tasks` (101 failures
+    # in the full suite, 0 standalone). Never pop + re-import here.
+    import sys as _sys
+
+    _orig_db = _sys.modules.get("cto_services.db")
+    if _orig_db is None:
+        import importlib as _importlib
+
+        _orig_db = _importlib.import_module("cto_services.db")
+    _real_db = [_orig_db]
 
     def _db_getattr(attr, _real=_real_db):
-        if _real[0] is None:
-            import importlib
-            import sys as _sys
-            saved = _sys.modules.pop("cto_services.db", None)
-            try:
-                _real[0] = importlib.import_module("cto_services.db")
-            finally:
-                if saved is not None:
-                    _sys.modules["cto_services.db"] = saved
         return getattr(_real[0], attr)
 
     fake_db_module.__getattr__ = _db_getattr
     import sys
-    _orig_db = sys.modules.get("cto_services.db")
     sys.modules["cto_services.db"] = fake_db_module
 
     try:
@@ -110,7 +117,4 @@ async def test_read_write_satisfies_both_read_and_write_required():
         # Restore the real db — without this, get_db() keeps returning
         # this test's _FakeDb (team_members only) for every later test
         # in the process (e.g. phase2c's cto_tasks access).
-        if _orig_db is None:
-            sys.modules.pop("cto_services.db", None)
-        else:
-            sys.modules["cto_services.db"] = _orig_db
+        sys.modules["cto_services.db"] = _orig_db

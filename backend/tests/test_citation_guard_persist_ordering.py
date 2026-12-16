@@ -66,6 +66,12 @@ async def _fake_call_llm(messages=None, system="", **kwargs):
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(chat_mod.stream, "current_dev", _fake_current_dev)
+    # GET /chat/history lives in routers/chat/history.py, which imports
+    # current_dev from cto_services.auth into its OWN namespace — the
+    # stream patch above does not reach it (same wrong-namespace class
+    # as the assert_has_budget patch below; see __init__.py's split
+    # warning). Without this the history GET 401s "Invalid token".
+    monkeypatch.setattr(chat_mod.history, "current_dev", _fake_current_dev)
     monkeypatch.setattr(chat_mod.stream, "chat_with_tools", _fake_chat_with_tools)
     # 2026-09-08 StreamState refactor — worker.py owns the live
     # `chat_with_tools` binding used by chat_stream's dispatch.
@@ -74,6 +80,11 @@ def client(monkeypatch):
 
     async def _noop(*a, **kw):
         return None
+    # stream.py resolves the budget check via the services.usage
+    # module attribute (_usage.assert_has_budget), so the patch
+    # target is services.usage — the namespace the code actually
+    # calls. (Pre-Lane-B stream.py bound the name at module level,
+    # which is why this used to patch routers.chat.stream.)
     monkeypatch.setattr("services.usage.assert_has_budget", _noop)
     monkeypatch.setattr("services.usage.assert_has_task_budget", _noop)
 

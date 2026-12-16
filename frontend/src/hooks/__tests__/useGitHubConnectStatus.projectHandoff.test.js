@@ -20,9 +20,16 @@ const status = (...installations) => ({ data: {
 let popup;
 beforeEach(() => {
   vi.useFakeTimers(); vi.clearAllMocks();
-  popup = { closed: false, close: vi.fn() };
+  // location:{} — startConnect mints a link token then sets
+  // popup.location.href; without it the mint .then throws and its
+  // .catch aborts the flow (popup closed, polling stopped).
+  popup = { closed: false, close: vi.fn(), location: {} };
   vi.spyOn(window, "open").mockReturnValue(popup);
-  api.post.mockResolvedValue({ data: { ok: true } });
+  // Fix #1 (2026-11-17): the hook mints a link token on mount AND in
+  // startConnect(). The mock must resolve a link_token — { ok: true }
+  // makes the mint throw "empty link token", whose .catch closes the
+  // popup and stops polling, so no poll tick ever runs.
+  api.post.mockResolvedValue({ data: { link_token: "test-link-token" } });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -81,6 +88,12 @@ describe("project handoff regressions", () => {
     api.get.mockResolvedValue(status());
     renderHook(() => useGitHubConnectStatus());
     await act(async () => {});
+    // Fix #1 (2026-11-17): the mount itself mints a link token, so
+    // api.post was legitimately called once before this test's event.
+    // Clear that mount call so the assertion below still proves the
+    // untrusted message triggers NO further POST (in particular no
+    // /github/app/claim).
+    api.post.mockClear();
     await act(async () => {
       window.dispatchEvent(new MessageEvent("message", {
         origin: "https://untrusted.example",

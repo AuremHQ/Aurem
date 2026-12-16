@@ -95,7 +95,7 @@ def ws(monkeypatch):
     if "services" not in sys.modules:
         pkg = types.ModuleType("services")
         pkg.__path__ = [str(_SERVICES_DIR)]
-        sys.modules["services"] = pkg
+        monkeypatch.setitem(sys.modules, "services", pkg)  # 2026-12-07 CI fix: via monkeypatch so the fake package is removed after the test (it used to leak into later files).
 
     handlers: dict = {}
     clients: list[FakeClient] = []
@@ -123,7 +123,9 @@ def ws(monkeypatch):
         "services.web_skills", _SERVICES_DIR / "web_skills.py")
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["services.web_skills"] = mod
+    # via monkeypatch so the path-loaded copy is removed (and the real
+    # services.web_skills put back) after the test instead of leaking.
+    monkeypatch.setitem(sys.modules, "services.web_skills", mod)
     spec.loader.exec_module(mod)
     # SSRF guard: allow the test URLs (guard itself not under test).
     monkeypatch.setattr(mod, "is_safe_public_http_url", lambda u: True)

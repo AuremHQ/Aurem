@@ -841,22 +841,13 @@ async def _prep_pre_llm(state: StreamState) -> dict:
     if _pre.result is not None:
         return {"short_circuit": _pre.result}
 
-    if _tier == "query":
-        # Iter 388k — Bug 12 fix. Bumped from 2 → 3.  At 2 iters a
-        # simple "read this file and show me lines 1-50" got
-        # EXHAUSTED whenever the model made a 2nd exploratory tool
-        # call (list_repo_files after read_repo_file), and the
-        # founder saw the "send the same prompt again" loop template
-        # with no actual content.  3 iters + the last-round
-        # `final_answer_now` directive below gives the model one
-        # guaranteed round to summarise.
-        _max_iters_eff = 3
-    else:
-        # Agentic, or casual/clarify falling back here only because
-        # the cheap direct-LLM call above raised — full pipeline as
-        # a fail-open safety net so the user is never left with
-        # nothing.
-        _max_iters_eff = min(max(body.max_tool_iters, 4), 6)
+    # Iter 424 — the budget is a server decision (services/turn_budget.py),
+    # not the client's `max_tool_iters` (the UI always sends 2). `query`
+    # turns get the smaller profile; agentic, and casual/clarify falling
+    # back here only because the cheap direct-LLM call above raised (the
+    # full pipeline as a fail-open safety net), get the larger one.
+    from services.turn_budget import iteration_budget
+    _max_iters_eff = iteration_budget(_tier)
 
     return {
         "short_circuit": None,
@@ -1270,6 +1261,7 @@ async def _run_orchestrator(state: StreamState, req_mode_stream: str, max_iters_
         step_hook=_step_hook,
         task_type=body.task_type or _infer_task_type(body.prompt),
         is_founder=state.is_founder,
+        intent_tier=tier,  # Iter 422 — keep confirmed-offer upgrade
         bin_ctx=bin_ctx,
         task_state_scope_files=((state.task_state or {}).get("scope") or {}).get("files"),
         # P0 audit fix (2026-11-25, D2) — client timezone for the

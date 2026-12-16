@@ -171,6 +171,7 @@ def _compute_answers(
         description=options.description or site_meta.get("description") or "",
         pricing_note=(site_meta.get("pricing_note") or ""),
         faqs=faqs,
+        howto=site_meta.get("howto"),
     )
 
 
@@ -189,6 +190,18 @@ def _resolve_site_and_answers(
     schema.setdefault("name", site_name)
     if resolved_url:
         schema.setdefault("url", resolved_url)
+    # SEO content fix: site_meta.schema is never populated by any
+    # writer, so fill the schema from facts already on file
+    # (description / logo / sameAs / howto) instead of shipping
+    # hollow name+url JSON-LD. Explicit schema values still win.
+    for key, value in (
+            ("description", options.description
+             or site_meta.get("description")),
+            ("logo_url", site_meta.get("logo_url")),
+            ("sameAs", site_meta.get("sameAs")),
+            ("howto", site_meta.get("howto"))):
+        if value:
+            schema.setdefault(key, value)
     faqs = list(site_meta.get("faqs") or [])
     if faqs:
         schema["faqs"] = faqs
@@ -196,6 +209,10 @@ def _resolve_site_and_answers(
         site_name, resolved_url, site_meta, options, requested_items, faqs)
     if answers_result:
         schema["faqs"] = answers_result["faqs_used"]
+        if answers_result["faqs_used"]:
+            # The visible #ai-answers section will be injected, so
+            # Speakable has a real target on the page.
+            schema["speakable"] = True
     return schema, faqs, answers_result
 
 
@@ -272,6 +289,23 @@ async def _build_sitemap(ctx: _BuildCtx) -> None:
             existing_sitemap, ctx.scan_urls, ctx.scan_date)
 
 
+def _derive_scan_urls(tree: list[str], resolved_url: str) -> list[dict]:
+    """SEO content fix: proj.scan_urls is never written by any
+    scan, so sitemap/llms starved on an empty list. Derive URLs
+    from the repo tree's own routes (same extractor the
+    orchestrator uses) when no scan exists. Route-bearing files
+    only — a tree with no pages derives nothing, and a missing or
+    placeholder site URL derives nothing."""
+    if not resolved_url or sitemap_gen.is_placeholder_site_url(resolved_url):
+        return []
+    if not any(p.endswith(".html") or "/page." in p
+               or p.startswith("pages/") for p in tree):
+        return []
+    base = resolved_url.rstrip("/")
+    return [{"loc": base + ("" if route == "/" else route)}
+            for route in sitemap_gen.extract_routes(tree)]
+
+
 async def build_kit_files(
     *,
     project: dict,
@@ -295,6 +329,8 @@ async def build_kit_files(
             project, requested_items, token, site_meta, options, file_tree))
     schema, faqs, answers_result = _resolve_site_and_answers(
         site_name, resolved_url, site_meta, options, requested_items)
+    if not scan_urls:
+        scan_urls = _derive_scan_urls(tree, resolved_url)
     ctx = _BuildCtx(
         project=project, requested_items=requested_items, token=token,
         scan_urls=scan_urls, site_meta=site_meta, bot_policy=bot_policy,

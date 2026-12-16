@@ -31,21 +31,19 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _restore_services_modules():
-    """Put the original `services.*` modules back after each test.
-
-    `_fresh_import` purges them; left purged, every later test file that
-    imported a module at collection time holds a stale object while code
-    run-time imports resolve to a fresh copy, so monkeypatches miss their
-    target (the Vanguard OFF tests then reached the real LLM path and hung
-    the backend job).
-    """
-    saved = {n: m for n, m in sys.modules.items()
+    """`_fresh_import` below deletes every `services.*` entry from
+    sys.modules to re-read env vars at import time. Restore the original
+    module objects after each test so the fresh copies do not replace the
+    real ones for every later test file (identity/attribute mismatches,
+    lost patches)."""
+    prior = {n: m for n, m in sys.modules.items()
              if n == "services" or n.startswith("services.")}
     yield
-    for name in [n for n in sys.modules
-                 if n == "services" or n.startswith("services.")]:
-        del sys.modules[name]
-    sys.modules.update(saved)
+    for n in [n for n in sys.modules
+              if n == "services" or n.startswith("services.")]:
+        if n not in prior:
+            del sys.modules[n]
+    sys.modules.update(prior)
 
 
 # ── Canonical SSOT identity ────────────────────────────────────────────

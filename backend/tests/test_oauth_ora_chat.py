@@ -82,7 +82,9 @@ class TestDiscovery:
         r = requests.get(f"{API}/.well-known/oauth-authorization-server", timeout=10)
         assert r.status_code == 200
         body = r.json()
-        assert body["issuer"].endswith("/api/aurem-dev")
+        # Root issuer (2026-12-11): a path issuer made RFC 8414
+        # discovery hit the SPA shell; see routers/oauth.py _issuer().
+        assert body["issuer"] == "https://auremcto.com"
         assert body["registration_endpoint"].endswith("/oauth/register")
         assert "S256" in body["code_challenge_methods_supported"]
 
@@ -91,7 +93,7 @@ class TestDiscovery:
         assert r.status_code == 200
         body = r.json()
         assert body["resource"].endswith("/api/aurem-dev/mcp/ora-chat")
-        assert body["authorization_servers"][0].endswith("/api/aurem-dev")
+        assert body["authorization_servers"][0] == "https://auremcto.com"
 
 
 class TestDynamicClientRegistration:

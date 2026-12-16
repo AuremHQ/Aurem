@@ -295,3 +295,5 @@ def register_routers(app):
     app.include_router(oauth_router,          prefix="/api/aurem-dev")  # iter 182 — OAuth 2.1 + PKCE for Claude Directory / ORA Chat MCP
     from routers.visibility import router as visibility_router          # Phase 3 · Visibility Kit Phase B (2026-08-28)
     app.include_router(visibility_router,     prefix="/api/aurem-dev")
+    from routers.feature_understand import router as feature_understand_router  # 2026-12-13 — evidence-backed feature brief + clean-room plan
+    app.include_router(feature_understand_router, prefix="/api/aurem-dev")

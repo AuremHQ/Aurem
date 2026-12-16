@@ -51,7 +51,7 @@ import logging
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import JSONResponse
 
 import services.admin_gateway_keys as gw_keys
@@ -69,6 +69,11 @@ logger = logging.getLogger("aurem.mcp_ora_chat")
 router = APIRouter(prefix="/mcp/ora-chat", tags=["mcp-ora-chat-admin"])
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
+# Versions this hand-rolled transport actually speaks. On initialize we
+# echo the client's version back when it is one of these (spec version
+# negotiation); otherwise we answer with our latest, and a client that
+# cannot speak it disconnects cleanly instead of half-connecting.
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MCP_SERVER_NAME = "ORA Chat (Admin)"
 MCP_SERVER_VERSION = "1.0.0"
 
@@ -165,9 +170,9 @@ def _rpc_err(req_id, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
-def _server_manifest() -> dict:
+def _server_manifest(protocol_version: str = MCP_PROTOCOL_VERSION) -> dict:
     return {
-        "protocolVersion": MCP_PROTOCOL_VERSION,
+        "protocolVersion": protocol_version,
         "serverInfo": {"name": MCP_SERVER_NAME, "version": MCP_SERVER_VERSION},
         "capabilities": {"tools": {"listChanged": False}},
         "instructions": (
@@ -239,7 +244,7 @@ async def prm_fallback():
 
 
 @router.post("")
-async def mcp_rpc(request: Request, authorization: Optional[str] = Header(None)) -> JSONResponse:
+async def mcp_rpc(request: Request, authorization: Optional[str] = Header(None)):
     try:
         body = await request.json()
     except Exception:
@@ -248,6 +253,8 @@ async def mcp_rpc(request: Request, authorization: Optional[str] = Header(None))
         return JSONResponse(_rpc_err(None, _RPC_INVALID_REQUEST, "Body must be a JSON object"), status_code=400)
     result, status = await _handle_one(body, authorization)
     headers = {"WWW-Authenticate": _www_authenticate(request)} if status in (401, 403) else None
+    if result is None:  # notification: 202 Accepted, no body (spec)
+        return Response(status_code=status, headers=headers)
     return JSONResponse(result, status_code=status, headers=headers)
 
 
@@ -260,12 +267,33 @@ async def _handle_one(req: dict, authorization: Optional[str]) -> tuple[dict, in
     if not isinstance(method, str):
         return _rpc_err(req_id, _RPC_INVALID_REQUEST, "Missing method"), 400
 
-    if method == "initialize":
-        return _rpc_ok(req_id, _server_manifest()), 200
-
+    # 2026-12-11 connector fix: EVERY method requires auth, initialize
+    # included. Answering initialize 200 unauthenticated meant Claude's
+    # custom connector never started the OAuth flow (MCP authorization
+    # spec: unauthenticated requests MUST get 401 + WWW-Authenticate
+    # pointing at the protected-resource metadata), then died on the
+    # 401 error response to notifications/initialized. Bearer-key
+    # clients send Authorization on initialize too, so they are
+    # unaffected.
     key_doc, err, status = await _authenticate(authorization)
     if err:
+        if isinstance(method, str) and method.startswith("notifications/"):
+            return None, status
         return _rpc_err(req_id, err["code"], err["message"]), status
+
+    if method == "initialize":
+        requested = params.get("protocolVersion") if isinstance(params, dict) else None
+        version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSION
+        return _rpc_ok(req_id, _server_manifest(version)), 200
+
+    # Notifications (no id, e.g. notifications/initialized) MUST get
+    # 202 Accepted with no response body — a JSON-RPC error reply to a
+    # notification is a protocol violation clients reject.
+    if isinstance(method, str) and method.startswith("notifications/"):
+        return None, 202
+
+    if method == "ping":
+        return _rpc_ok(req_id, {}), 200
 
     if method == "tools/list":
         return _rpc_ok(req_id, {"tools": TOOLS}), 200

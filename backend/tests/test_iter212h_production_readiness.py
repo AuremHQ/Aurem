@@ -27,7 +27,6 @@ from pathlib import Path
 
 import pytest
 
-
 # ── 1. Gate 7 frontend allowance ─────────────────────────────────
 
 MSGBUBBLE = Path("/app/frontend/src/components/MessageBubble.jsx").read_text(encoding="utf-8")
@@ -65,10 +64,12 @@ def test_orchestrator_verified_paths_includes_both_tools():
 
 # ── 3. Admin error endpoints ─────────────────────────────────────
 
-ADMIN = Path("/app/backend/routers/admin.py").read_text(encoding="utf-8")
+_ROUTERS = Path(__file__).resolve().parents[1] / "routers"
+# Error list/autofix/resolve endpoints live in admin_support.py after the admin split.
+ADMIN = (_ROUTERS / "admin_support.py").read_text(encoding="utf-8")
 # Iter 358 — the public /errors/report sink moved to its own un-gated
 # router so the admin router could take a router-level admin gate.
-ADMIN_PUBLIC = Path("/app/backend/routers/admin_public.py").read_text(encoding="utf-8")
+ADMIN_PUBLIC = (_ROUTERS / "admin_public.py").read_text(encoding="utf-8")
 
 
 def test_admin_error_endpoints_present():
@@ -127,13 +128,19 @@ def test_dedupe_uses_message_and_url_key():
 
 
 def test_autofix_marks_status_queued():
-    """The autofix endpoint must flip status to 'queued' before
-    dispatching the background task so admins see immediate feedback."""
+    """The autofix endpoint must flip status BEFORE dispatching the
+    background task so admins see immediate feedback. The lifecycle is
+    now idle -> proposing -> proposed|failed (read-only investigate; the
+    old 'queued' status was retired), and the run stays investigate-only."""
     start = ADMIN.index('async def autofix_error(')
     end = ADMIN.index('@router.', start)
     body = ADMIN[start:end]
-    assert '"autofix_status": "queued"' in body
+    assert '"autofix_status": "proposing"' in body
+    assert '"autofix_status": "queued"' not in body
     assert "asyncio.create_task" in body
+    assert body.index('"autofix_status": "proposing"') < body.index("asyncio.create_task"), \
+        "status must flip before the background task is dispatched"
+    assert "_require_admin(authorization)" in body
 
 
 # ── 4. _wants_execute fires on bare file paths ───────────────────

@@ -444,7 +444,10 @@ async def _scan_via_firecrawl(url: str) -> Optional[dict]:
         async with make_async_client(timeout=httpx.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0)) as c:
             r = await c.post(
                 f"{FIRECRAWL_BASE}/scrape",
-                json={"url": url, "formats": ["markdown"]},
+                # 2026-12-10 Firecrawl v1 → v2: maxAge 0 keeps the scan
+                # fresh (v2 caches up to 2 days by default; a stale
+                # cache would report wrong SEO issues).
+                json={"url": url, "formats": ["markdown"], "maxAge": 0},
                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             )
     except (httpx.TimeoutException, httpx.RequestError) as e:

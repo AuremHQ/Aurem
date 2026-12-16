@@ -109,9 +109,27 @@ def _secondary_db_for_current_loop():
     return db
 
 
+def _is_motor_db(db) -> bool:
+    """True only for a real Motor database handle. Motor clients bind
+    asyncio primitives to the loop that first uses them, so only they
+    need the per-loop secondary client below. mongomock/fake handles
+    are loop-agnostic: handing them to _secondary_db_for_current_loop()
+    would silently swap in a REAL Motor client pointed at the live
+    database (empty in CI) whenever a stale _main_loop from an earlier
+    test survives — exactly the 403s the Aurem Deploy admin/routes
+    tests showed in full-suite runs while passing in isolation."""
+    try:
+        client = db.client
+    except Exception:  # noqa: BLE001 — any handle without a client is not Motor
+        return False
+    return type(client).__module__.startswith("motor.")
+
+
 def get_db():
     if _db is None:
         return None
+    if not _is_motor_db(_db):
+        return _db
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:

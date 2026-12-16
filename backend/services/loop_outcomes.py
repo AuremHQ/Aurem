@@ -184,12 +184,22 @@ async def mark_reverted(db, *,
 
 
 async def ensure_indexes(db) -> None:
-    await db[_COLL].create_index("commit_sha", unique=True)
-    await db[_COLL].create_index("project_id")
-    await db[_COLL].create_index("user_id")
-    await db[_COLL].create_index("shipped_at")
-    await db[_COLL].create_index([("project_id", 1),
-                                   ("shipped_at", -1)])
-    await db[_COLL].create_index("file_paths")
-    await db[_COLL].create_index("repeat_touch")
-    await db[_COLL].create_index("reverted")
+    """Create every index; one failure (e.g. duplicate commit_sha rows blocking
+    the unique index) must not stop the others."""
+    specs = [
+        ("commit_sha", {"unique": True}),
+        ("project_id", {}),
+        ("user_id", {}),
+        ("shipped_at", {}),
+        ([("project_id", 1), ("shipped_at", -1)], {}),
+        ("file_paths", {}),
+        ("repeat_touch", {}),
+        ("reverted", {}),
+        # iter438 - loop_safety.py looks an outcome up by the shipped branch.
+        ("ship_branch", {"sparse": True}),
+    ]
+    for spec, kw in specs:
+        try:
+            await db[_COLL].create_index(spec, **kw)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("loop_outcomes index %r failed: %r", spec, e)

@@ -180,24 +180,13 @@ def _load_modules():
         # AsyncMock for it and every handler gets a coroutine as `db`.
         raise RuntimeError("require_db stub — tests must patch it")
 
-    sys.modules.setdefault(
-        "cto_services", _pkg("cto_services", BACKEND / "cto_services"))
-    sys.modules.setdefault(
-        "cto_services.auth", _mod("cto_services.auth",
-                                   current_dev=AsyncMock()))
-    sys.modules.setdefault(
-        "cto_services.db", _mod("cto_services.db",
-                                 get_db=lambda: None,
-                                 require_db=_require_db_sync))
-    sys.modules.setdefault(
-        "services", _pkg("services", BACKEND / "services"))
-    sys.modules.setdefault(
-        "services.http", _mod("services.http"))
-    sys.modules.setdefault(
-        "services.http.client",
-        _mod("services.http.client", ext_client=_noop))
-    sys.modules.setdefault(
-        "routers", _pkg("routers", BACKEND / "routers"))
+    # 2026-12-07 CI fix: the sys.modules.setdefault() stub installs
+    # that used to sit here are REMOVED. They shadowed the real
+    # cto_services/services/routers modules for every test file
+    # collected after this one (401/503/TypeError cascades). The
+    # real modules exist in this tree now, so routers.deploy
+    # imports cleanly against them; the tests below patch the
+    # router's own attributes (patch.object) as before.
     return importlib.import_module("routers.deploy")
 
 

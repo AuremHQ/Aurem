@@ -927,3 +927,25 @@ async def draft_support_email(
         "from_email": email,
         "body": full_body,
     }
+
+
+# Orchestrator tags a partial turn may carry to the client even when the
+# INTERACTION_CONTRACT_V1 flag is off. Exact-match allow-list: anything
+# else (junk, objects, markup) is dropped.
+_FORWARDABLE_FAILURE_MODES = frozenset({"budget_exhausted", "output_truncated"})
+
+
+def _forwardable_failure_mode(result: dict):
+    mode = (result or {}).get("failure_mode")
+    return mode if isinstance(mode, str) and mode in _FORWARDABLE_FAILURE_MODES else None
+
+
+def _partial_state_fields(result: dict, interaction) -> dict:
+    """turn_state/continue_available for a forwarded partial turn when the
+    INTERACTION_CONTRACT_V1 flag is off (no `interaction` envelope), so the
+    client can still show the Continue banner."""
+    if interaction or not _forwardable_failure_mode(result):
+        return {}
+    if (result or {}).get("turn_state") != "partial":
+        return {}
+    return {"turn_state": "partial", "continue_available": True}

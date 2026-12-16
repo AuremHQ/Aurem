@@ -72,17 +72,29 @@ def _delegating_fake(name, **attrs):
     fake = types.ModuleType(name)
     for _k, _v in attrs.items():
         setattr(fake, _k, _v)
-    _real = [None]
+    # 2026-12-07 CI fix: resolve the real module ONCE, up front, and
+    # keep that exact object (also stored as fake._real_module so
+    # teardowns can restore it). The old __getattr__ popped the fake
+    # out of sys.modules and re-imported, creating a SECOND real
+    # module object — and the import system then bound the parent
+    # package's attribute to #2 while sys.modules (after teardown
+    # restore) held #1, so `from <pkg> import <name>` (package
+    # attribute) and sys.modules lookups disagreed and get_db/set_db
+    # talked to different stores (phase2c 503s in the full suite;
+    # small pair runs passed because the split needs the fake's
+    # __getattr__ to fire first). Never pop/re-import here.
+    _real = sys.modules.get(name)
+    if _real is None:
+        try:
+            _real = importlib.import_module(name)
+        except Exception:  # noqa: BLE001 — no real module: fake stands alone
+            _real = None
+    fake._real_module = _real
 
     def __getattr__(attr):
-        if _real[0] is None:
-            saved = sys.modules.pop(name, None)
-            try:
-                _real[0] = importlib.import_module(name)
-            finally:
-                if saved is not None:
-                    sys.modules[name] = saved
-        return getattr(_real[0], attr)
+        if _real is None:
+            raise AttributeError(attr)
+        return getattr(_real, attr)
 
     fake.__getattr__ = __getattr__
     return fake
@@ -134,7 +146,39 @@ def _install_service_stubs() -> dict:
     return calls
 
 
+# 2026-12-07 CI fix: the recording fakes below are REQUIRED by this
+# file's tests (CALLS assertions), so the install stays — but the fakes
+# used to stay in sys.modules for the whole pytest session, shadowing
+# the real services.* modules for every later test file. Save what was
+# there before, and restore it when this module's tests finish.
+_STUBBED_NAMES = (
+    "services", "services.usage", "services.mfa",
+    "services.rate_limiter", "services.chat_helpers",
+    "services.admin_team",
+)
+_PRIOR_MODULES = {name: sys.modules.get(name) for name in _STUBBED_NAMES}
+
 CALLS = _install_service_stubs()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _restore_service_stubs_after_module():
+    yield
+    for _name, _prior in _PRIOR_MODULES.items():
+        if _prior is not None:
+            sys.modules[_name] = _prior
+        else:
+            # 2026-12-07 CI fix: do NOT just pop — the delegating fake
+            # resolved the real module eagerly at install time; restore
+            # that exact object (see the note in _delegating_fake).
+            # Popping would let the next import create a second real
+            # object and split package-attribute vs sys.modules.
+            _cur = sys.modules.get(_name)
+            _real = getattr(_cur, "_real_module", None) if _cur is not None else None
+            if _real is not None:
+                sys.modules[_name] = _real
+            else:
+                sys.modules.pop(_name, None)
 
 import cto_services.auth as auth
 import cto_services.db as dbmod
@@ -418,8 +462,17 @@ def test_mint_endpoint_rejects_pre_jti_session():
     assert r.status_code == 401
 
 
+@pytest.mark.real_admin_gate
 def test_mint_endpoint_rejects_non_admin(monkeypatch):
     # Non-founder, no team membership => require_admin 403s.
+    # 2026-12-07 CI fix: this test exercises the REAL Admin Team S2
+    # gate (staff email, no team membership => 403). The staff token
+    # still carries is_admin=True (from _session_token's defaults),
+    # so conftest's legacy _legacy_admin_bypass patch — which returns
+    # True for is_admin users — made require_admin return the user
+    # and the mint succeeded (200). The real_admin_gate marker opts
+    # this test out of that fixture (see conftest.py), so the real
+    # rule runs: not a founder email + get_active_member None => 403.
     db = _FakeDB()
     db._row["email"] = "staff@example.com"  # in place: the coll holds this dict
     monkeypatch.setattr(dbmod, "get_db", lambda: db)

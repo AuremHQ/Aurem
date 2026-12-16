@@ -1484,6 +1484,33 @@ async def _fetch_subtree_contents(owner: str, repo: str, branch: str,
     return out
 
 
+# Iter 423 — vendored agent-tooling folders must not crowd out project code
+# in capped list/search output (ordering only, nothing is hidden).
+_TOOLING_TOP_DIRS = (".agents", ".claude")
+
+
+def _tooling_last(items, sub_path, key=None):
+    """Stable-partition `items`: project paths first, top-level tooling
+    dirs (.agents/, .claude/) last. If the caller explicitly targets a
+    tooling dir via `sub_path`, natural order is kept. Never drops items
+    and never raises on malformed input."""
+    try:
+        items = list(items)
+        sp = sub_path.strip("/") if isinstance(sub_path, str) else ""
+        if any(sp == d or sp.startswith(d + "/") for d in _TOOLING_TOP_DIRS):
+            return items
+        k = key or (lambda x: x)
+
+        def _is_tool(it):
+            path = k(it)
+            return isinstance(path, str) and any(
+                path.startswith(d + "/") for d in _TOOLING_TOP_DIRS)
+
+        return [i for i in items if not _is_tool(i)] + [i for i in items if _is_tool(i)]
+    except Exception:  # noqa: BLE001 — ordering is cosmetic, fail open
+        return list(items) if isinstance(items, (list, tuple)) else []
+
+
 async def list_repo_files(ctx: dict, args: dict) -> dict:
     """List files in the connected repo tree — equivalent of mcp_glob_files.
 
@@ -1576,6 +1603,7 @@ async def list_repo_files(ctx: dict, args: dict) -> dict:
             or fnmatch.fnmatch(p.split("/")[-1], pattern)
         ]
 
+    tree_items = _tooling_last(tree_items, sub_path)
     over_max = len(tree_items) > max_items
     note_bits = [
         f"Showing {min(len(tree_items), max_items)} of {len(tree_items)} files"
@@ -1948,6 +1976,7 @@ async def _search_repo_impl(ctx: dict, args: dict) -> dict:
             logger.warning("snapshot search failed: %r — API fallback", e)
             matches = None
         if matches is not None:
+            matches = _tooling_last(matches, sub_path, key=lambda m: m.get("file"))
             files_matched = len({m["file"] for m in matches})
             return {
                 "ok":            True,

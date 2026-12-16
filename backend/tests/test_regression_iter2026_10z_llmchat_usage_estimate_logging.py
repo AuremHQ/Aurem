@@ -18,6 +18,10 @@ log_estimated_usage` helper — never a fabricated cost on failure.
 """
 from __future__ import annotations
 
+import contextlib
+import importlib
+import sys
+import types
 from unittest.mock import patch
 
 import pytest
@@ -81,8 +85,31 @@ class _FakeLlmChat:
         return self._reply
 
 
+@contextlib.contextmanager
 def _patch_llmchat(monkeypatch_target: str, chat: _FakeLlmChat):
-    return patch(monkeypatch_target, return_value=chat)
+    """Patch LlmChat; CI does not install emergentintegrations, so when the
+    package is absent a stub chain is installed for the block and removed."""
+    added = []
+    try:
+        importlib.import_module(monkeypatch_target.rsplit(".", 1)[0])
+    except ModuleNotFoundError:
+        parts = monkeypatch_target.split(".")[:-1]
+        for i in range(1, len(parts) + 1):
+            name = ".".join(parts[:i])
+            if name not in sys.modules:
+                sys.modules[name] = types.ModuleType(name)
+                added.append(name)
+        stub = sys.modules[monkeypatch_target.rsplit(".", 1)[0]]
+        stub.LlmChat = object
+        stub.UserMessage = lambda *a, **kw: types.SimpleNamespace(args=a, kw=kw)
+        stub.ImageContent = lambda *a, **kw: types.SimpleNamespace(args=a, kw=kw)
+        stub.FileContentWithMimeType = stub.ImageContent
+    try:
+        with patch(monkeypatch_target, return_value=chat):
+            yield
+    finally:
+        for name in reversed(added):
+            sys.modules.pop(name, None)
 
 
 class TestVisualBugfixVisionUsageLogging:

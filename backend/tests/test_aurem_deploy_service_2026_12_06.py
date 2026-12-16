@@ -6,6 +6,7 @@ an async facade (real query / update-operator semantics, no server needed).
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 
 import pytest
@@ -84,10 +85,42 @@ def test_validate_branch_rejects(branch):
 
 
 def test_deployer_project_name():
-    assert svc.deployer_project_name("p_abc123") == "ora-p_abc123"
+    assert svc.deployer_project_name("p_abc123") == "ora-p-abc123"
     for bad in ["", "a/b", "x" * 80, None, "a b"]:
         with pytest.raises(ValueError):
             svc.deployer_project_name(bad)
+
+
+# The deployer only accepts DNS-label project names; Ora ids are p_<10 hex>,
+# so the underscore must not survive into the deployer name (live 400,
+# 2026-12-14: POST /projects rejected "ora-p_xxxxxxxxxx").
+_DEPLOYER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def test_deployer_project_name_is_dns_safe_for_real_ora_ids():
+    name = svc.deployer_project_name("p_0123456789")
+    assert name == "ora-p-0123456789"
+    assert _DEPLOYER_NAME_RE.fullmatch(name) and len(name) <= 63
+    # Deterministic: adoption after a crash looks the project up by this name.
+    assert svc.deployer_project_name("p_0123456789") == name
+
+
+def test_deployer_project_name_no_collisions_from_case_or_separator():
+    ids = ["a_b", "a-b", "A_B", "a_B", "AB", "ab"]
+    names = [svc.deployer_project_name(pid) for pid in ids]
+    assert len(set(names)) == len(ids)
+    for name in names:
+        assert _DEPLOYER_NAME_RE.fullmatch(name) and len(name) <= 63
+
+
+def test_deployer_project_name_stays_within_63_chars():
+    for pid in ["p_" + "a" * 58, "x" * 60, "_" * 60, "-" * 60, "A" * 60, "a_" * 30]:
+        name = svc.deployer_project_name(pid)
+        assert _DEPLOYER_NAME_RE.fullmatch(name), (pid, name)
+        assert len(name) <= 63 and not name.endswith("-")
+    # Long ids that differ only past the truncation point stay distinct.
+    assert svc.deployer_project_name("a" * 59 + "b") != svc.deployer_project_name("a" * 59 + "c")
+    assert svc.deployer_project_name("a" * 58 + "_b") != svc.deployer_project_name("a" * 58 + "-b")
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -218,7 +251,7 @@ async def test_ensure_linked_creates_once_and_stores_ids(db, dep):
     assert dp == "dp_1"
     row = await _row(db)
     assert row["aurem_deploy_project_id"] == "dp_1" and row["aurem_deploy_org_id"] == "org_ora"
-    assert dep.created[0]["name"] == "ora-p_one"
+    assert dep.created[0]["name"] == "ora-p-one"
     assert dep.created[0]["repo_url"] == "https://github.com/acme/app" and dep.created[0]["branch"] == "main"
     assert "aurem_deploy_link_claim" not in row
 
@@ -238,14 +271,14 @@ async def test_ensure_linked_concurrent_calls_create_exactly_one_project(db, dep
 
 
 async def test_ensure_linked_adopts_orphan_instead_of_duplicating(db, dep):
-    dep.projects.append({"id": "dp_orphan", "name": "ora-p_one", "repo_url": "https://github.com/acme/app"})
+    dep.projects.append({"id": "dp_orphan", "name": "ora-p-one", "repo_url": "https://github.com/acme/app"})
     p = await _project(db)
     assert await svc.ensure_linked(db, p) == "dp_orphan"
     assert dep.created == []
 
 
 async def test_ensure_linked_refuses_name_clash_with_a_different_repo(db, dep):
-    dep.projects.append({"id": "dp_x", "name": "ora-p_one", "repo_url": "https://github.com/other/thing"})
+    dep.projects.append({"id": "dp_x", "name": "ora-p-one", "repo_url": "https://github.com/other/thing"})
     p = await _project(db)
     with pytest.raises(client.AuremDeployError):
         await svc.ensure_linked(db, p)

@@ -121,7 +121,14 @@ class _FakeDB:
 
     # Some new callers use `db.get_collection(name)` / `db["name"]` —
     # forward to an on-demand empty collection so a fresh attribute
-    # never AttributeError-crashes the test.
+    # never AttributeError-crashes the test. __getitem__ is the
+    # subscript half of the same promise: the Iter 307 token
+    # revocation gate in current_dev does db["revoked_tokens"], and
+    # without it every authed request 503s with "Could not verify
+    # token revocation — try again".
+    def __getitem__(self, name):
+        return getattr(self, name)
+
     def __getattr__(self, name):
         # Attribute is only reached when normal lookup fails — safe
         # to allocate a fresh empty _FakeColl.
@@ -183,6 +190,12 @@ _FINDINGS_2 = [
 
 # ─── Preview ──────────────────────────────────────────────────────────
 def test_preview_paying_user_returns_tokens_and_usd(client_paying):
+    # Iter 212m-190 — task-quota model replaced token pricing: the
+    # endpoint now returns task-quota fields only (no tokens_cost /
+    # usd_cost / balance). A free-tier user cannot fix health-scan
+    # (fix_tools = {"visibility-kit"} only), so can_proceed is False
+    # with reason fix_not_available_on_tier; the monthly cap is 10.
+    # Test name kept (avoid churn); assertions ported to the new shape.
     c, _ = client_paying
     r = c.post("/api/aurem-dev/fix-pipeline/preview",
                json={"project_id": "p1", "findings": _FINDINGS_2})
@@ -190,22 +203,29 @@ def test_preview_paying_user_returns_tokens_and_usd(client_paying):
     body = r.json()
     assert body["ok"] is True
     assert body["count"] == 2
-    assert body["tokens_cost"] == 10           # 5 + 5 (vanguard rate)
-    assert body["usd_cost"] == round(10 * 0.0001, 4)
+    assert body["tasks_needed"] == 2
+    assert body["tasks_remaining"] == 10
+    assert body["monthly_task_limit"] == 10
     assert body["is_unlimited"] is False
-    assert body["balance"] == 100
-    assert body["can_proceed"] is True
+    assert body["tool_allowed"] is False
+    assert body["can_proceed"] is False
+    assert body["reason"] == "fix_not_available_on_tier"
 
 
 def test_preview_founder_shows_zero_cost(client_founder):
+    # Iter 212m-190 — founder is unlimited: no task cost, no cap,
+    # tool and bulk allowed, can_proceed True (no tokens_cost /
+    # usd_cost fields anymore).
     c, _ = client_founder
     r = c.post("/api/aurem-dev/fix-pipeline/preview",
                json={"project_id": "p1", "findings": _FINDINGS_2})
     assert r.status_code == 200
     body = r.json()
     assert body["is_unlimited"] is True
-    assert body["tokens_cost"] == 0
-    assert body["usd_cost"] == 0.0
+    assert body["tasks_remaining"] is None
+    assert body["tool_allowed"] is True
+    assert body["bulk_allowed"] is True
+    assert body["can_proceed"] is True
 
 
 def test_preview_rejects_empty_findings(client_paying):
@@ -216,14 +236,24 @@ def test_preview_rejects_empty_findings(client_paying):
 
 
 def test_preview_insufficient_shortfall(client_paying):
+    # Iter 212m-190 — shortfall is now in TASKS, not tokens. Free
+    # tier can fix visibility-kit (1 finding, bulk gate passes) but
+    # the seeded scan_fix_usage row burns all 10 monthly tasks, so
+    # remaining=0 and 1 finding shortfalls by 1.
+    from datetime import datetime, timezone
     c, db = client_paying
-    db.dev_users.rows[0]["tokens_remaining"] = 3
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    db.scan_fix_usage.rows.append(
+        {"user_id": "u_paying", "month": month, "count": 10})
     r = c.post("/api/aurem-dev/fix-pipeline/preview",
-               json={"project_id": "p1", "findings": _FINDINGS_2})
+               json={"project_id": "p1", "findings": [_FINDINGS_2[0]],
+                     "tool": "visibility-kit"})
     assert r.status_code == 200
     body = r.json()
     assert body["can_proceed"] is False
-    assert body["shortfall"] == 10 - 3
+    assert body["reason"] == "insufficient_tasks"
+    assert body["tasks_remaining"] == 0
+    assert body["shortfall"] == 1
 
 
 # ─── Bulk start ───────────────────────────────────────────────────────
@@ -338,15 +368,24 @@ def test_interleave_by_severity_mixes_buckets():
 
 
 def test_bulk_paying_user_insufficient_tokens(client_paying):
+    # Iter 212m-190 — the 402 branch is now insufficient_tasks (task
+    # quota), reached only past the tier gates: free tier can fix
+    # visibility-kit but not in bulk, so a single finding with all 10
+    # monthly tasks already used is what reaches the 402.
+    from datetime import datetime, timezone
     c, db = client_paying
-    db.dev_users.rows[0]["tokens_remaining"] = 4
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    db.scan_fix_usage.rows.append(
+        {"user_id": "u_paying", "month": month, "count": 10})
     r = c.post("/api/aurem-dev/fix-pipeline/bulk",
-               json={"project_id": "p1", "findings": _FINDINGS_2})
+               json={"project_id": "p1", "findings": [_FINDINGS_2[0]],
+                     "tool": "visibility-kit"})
     assert r.status_code == 402
     detail = r.json()["detail"]
-    assert detail["error"] == "insufficient_tokens"
-    assert detail["needed"] == 10
-    assert detail["balance"] == 4
+    assert detail["error"] == "insufficient_tasks"
+    assert detail["needed"] == 1
+    assert detail["remaining"] == 0
+    assert detail["monthly_task_limit"] == 10
 
 
 # ─── Job manager unit ─────────────────────────────────────────────────
@@ -378,16 +417,36 @@ def test_job_manager_emit_and_subscribe():
 
 def test_summary_owner_check(client_founder, client_paying, monkeypatch):
     """A paying user must NOT be able to read a founder's job
-    summary (403) but the founder admin reads everyone's."""
-    c_f, _ = client_founder
+    summary (fail-closed 404) but the founder admin reads everyone's."""
+    c_f, db_f = client_founder
+    _, db_p = client_paying
 
-    async def fake_apply(**kw):
-        return {"ok": True, "commit_sha": "abc1234",
+    # Fixture collision — both fixtures call cto_db.set_db() on the
+    # same global and the paying one wins, so the founder's /bulk
+    # call would look the founder up in the paying user's fake DB
+    # and fail (KeyError 'job_id'). Merge both users into one fake
+    # DB so both tokens resolve.
+    from cto_services import db as cto_db
+    db_p.dev_users.rows.append(db_f.dev_users.rows[0])
+    cto_db.set_db(db_p)
+
+    # Part 2b F2 — the bulk job resolves per FILE via
+    # apply_file_fixes now (apply_finding_fix no longer exists on
+    # the router); same per-file fake shape as
+    # test_bulk_start_returns_job_id.
+    async def fake_apply_file(**kw):
+        findings = kw["findings"]
+        file = kw["file"]
+        return {"ok": True, "file": file, "commit_sha": "abc1234",
                 "full_sha": "abc1234" + "0" * 33,
                 "html_url": "https://github.com/x/y/commit/abc1234",
-                "file": "x.py", "rule_id": "r1", "message": "stub"}
+                "pr_url": "https://github.com/x/y/pull/1",
+                "branch": "aurem/fixes-x", "batch_id": "fb_1",
+                "results": [{"finding_id": f.get("id"), "rule_id": f.get("rule_id"),
+                             "file": file, "status": "resolved"}
+                            for f in findings]}
     monkeypatch.setattr(
-        "routers.fix_pipeline.apply_finding_fix", fake_apply,
+        "routers.fix_pipeline.apply_file_fixes", fake_apply_file,
     )
     monkeypatch.setattr(
         "routers.fix_pipeline._verify_commit_exists",
@@ -402,7 +461,9 @@ def test_summary_owner_check(client_founder, client_paying, monkeypatch):
     assert c_f.get(f"/api/aurem-dev/fix-pipeline/summary/{job_id}"
                    ).status_code == 200
 
-    # Now log in as a paying user — should be 403.
+    # Now log in as a paying user — must NOT read the founder's job.
+    # Part 2b R5 fail-closed: a non-owner gets 404 "Job not found"
+    # (not 403) so job existence never leaks to a non-owner.
     from main import app
     from cto_services.auth import create_token
     from cto_services import db as cto_db
@@ -415,4 +476,4 @@ def test_summary_owner_check(client_founder, client_paying, monkeypatch):
         cto_db.set_db(db2)
         c2.headers["Authorization"] = f"Bearer {create_token('u_paying', 'pay@aurem.dev')}"
         r2 = c2.get(f"/api/aurem-dev/fix-pipeline/summary/{job_id}")
-        assert r2.status_code == 403
+        assert r2.status_code == 404

@@ -2201,6 +2201,7 @@ function ProjectDetail({ project, onRemoved, onChanged }) {
     <div data-testid="proj-detail" style={{ display: "grid", gap: 18 }}>
       {confirmRemoveOpen && (
       <ConfirmationDialog
+        testidPrefix="proj-remove-confirm"
         subject={project.name}
         consequence="This unlinks it from AUREM — it does not touch anything on GitHub."
         confirmLabel="Remove"

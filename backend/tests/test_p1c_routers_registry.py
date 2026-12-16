@@ -12,7 +12,7 @@ Proves the pure move preserved the route table exactly:
     SSE-probe try/except path (probe module absent) degrades gracefully.
 
 Update 2026-12-06: Aurem Deploy added four more mounts (124 total); the original 120 are unchanged and
-in the same order.
+in the same order. Update 2026-12-14: feature_understand_router (#436) is the 125th mount.
 
 Run from backend/: python -m pytest tests/test_p1c_routers_registry.py
 """
@@ -157,6 +157,8 @@ GOLDEN_MOUNTS = [
     ('vercel_router', '/api/aurem-dev'),
     ('oauth_router', '/api/aurem-dev'),
     ('visibility_router', '/api/aurem-dev'),
+    # 2026-12-13 (#436) — evidence-backed feature brief + clean-room plan
+    ('feature_understand_router', '/api/aurem-dev'),
 ]
 
 REGISTRY = BACKEND / "routers_registry.py"
@@ -190,7 +192,7 @@ def _imports_of(path):
 
 def test_registry_mounts_match_golden():
     mounts = _mounts_of(REGISTRY)
-    assert len(mounts) == 124, f"expected 124 mounts (120 + 4 Aurem Deploy), got {len(mounts)}"
+    assert len(mounts) == 125, f"expected 125 mounts (120 + 4 Aurem Deploy + feature_understand), got {len(mounts)}"
     got = [(name, kw.get("prefix")) for name, kw in mounts]
     assert got == GOLDEN_MOUNTS
     # only kwarg ever passed is prefix
@@ -220,9 +222,24 @@ def test_every_imported_router_is_mounted_and_vice_versa():
     mounted = {name for name, _ in GOLDEN_MOUNTS}
     assert bound == mounted, (
         f"imported-not-mounted={bound - mounted} mounted-not-imported={mounted - bound}")
-    assert len(mounted) == 122  # ask_router and aurem_deploy_router are each mounted twice
+    assert len(mounted) == 123  # ask_router and aurem_deploy_router are each mounted twice
     assert [n for n, _ in GOLDEN_MOUNTS].count("ask_router") == 2
     assert [n for n, _ in GOLDEN_MOUNTS].count("aurem_deploy_router") == 2
+
+
+_ABSENT = object()
+
+
+class _CreatedModules(list):
+    """List of module names the stub install created/overwrote, plus the
+    objects that were in sys.modules beforehand (first sighting wins)."""
+
+    def __init__(self):
+        super().__init__()
+        self.saved = {}
+
+    def remember(self, name):
+        self.saved.setdefault(name, sys.modules.get(name, _ABSENT))
 
 
 def _install_router_stubs(include_probe):
@@ -232,7 +249,9 @@ def _install_router_stubs(include_probe):
     encodes the bound name, so the mounted route paths prove order +
     prefix application. Returns (created_module_names, probe_stubbed).
     """
-    created = []
+    created = _CreatedModules()
+    created.remember("routers")
+    created.remember("routers_registry")
     routers_pkg = types.ModuleType("routers")
     routers_pkg.__path__ = []
     sys.modules.setdefault("routers", routers_pkg)
@@ -251,15 +270,27 @@ def _install_router_stubs(include_probe):
             router = APIRouter()
             router.add_api_route(f"/__stub__/{asname}", lambda: {}, methods=["GET"])
             setattr(mod, attr, router)
+        created.remember(module)
         sys.modules[module] = mod
         created.append(module)
     return created
 
 
 def _remove_modules(names):
-    for name in names:
-        sys.modules.pop(name, None)
-    sys.modules.pop("routers_registry", None)
+    """Undo `_install_router_stubs`: put back exactly the module objects
+    that were in sys.modules before (the REAL routers.* packages), and
+    drop only what the install itself introduced. Popping blindly
+    discarded the real modules, so later test files re-imported fresh
+    copies that lacked already-cached submodule attributes
+    (`routers.chat.deps`) — see
+    tests/test_regression_iter2026_p1c_router_stub_restore.py."""
+    saved = getattr(names, "saved", {})
+    for name in list(names) + ["routers_registry"]:
+        prior = saved.get(name, _ABSENT)
+        if prior is _ABSENT:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = prior
 
 
 def _expected_paths():
@@ -302,7 +333,7 @@ def test_register_routers_mounts_identical_routes_runtime(include_probe):
                              if n == "_iter309_probe_router")
             expected = expected[:probe_idx] + expected[probe_idx + 1:]
         assert paths == expected
-        assert len(paths) == (124 if include_probe else 123)
+        assert len(paths) == (125 if include_probe else 124)
         # ask_router mounted twice, at its two golden positions — bare
         # (NLWeb /ask) and under /api (nginx only proxies /api/*)
         ask_positions = [i for i, (n, _) in enumerate(GOLDEN_MOUNTS)

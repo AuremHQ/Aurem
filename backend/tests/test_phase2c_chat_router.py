@@ -182,8 +182,18 @@ def client(fake_db):
 
     app = FastAPI()
     app.include_router(router_mod.router, prefix="/api/aurem-dev")
-    c = TestClient(app)
-    yield c
+    # NOTE: the portal MUST be closed per test (context manager) —
+    # a bare TestClient(app) leaks its anyio portal thread, and the
+    # next test's TestClient then hangs (test_success_* ->
+    # test_llm_empty_* reproduced this deterministically). Root cause
+    # was services/brain_gateway's module-global asyncio.Queue
+    # binding to the first loop: the 2nd loop's drain worker spun on
+    # RuntimeError and wedged its loop — fixed in brain_gateway.py
+    # (loop-aware _ensure_queue + yield-on-error), regression test
+    # test_regression_iter2026_82_brain_gateway_queue_loop_binding.
+    # The `with` stays: leaking a portal per test is still wrong.
+    with TestClient(app) as c:
+        yield c
 
     for m in _submods:
         m.current_dev = _old[m]
@@ -475,7 +485,13 @@ class TestChatSend:
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["content"] == "Hi! How can I help?"
-        assert body["provider"] == "deepseek"
+        # 2026-09-28 MASTER TASK Part A1 — the response provider is
+        # sanitized at the serialization boundary: every real vendor
+        # codename collapses to "ORA" (services/user_response_sanitizer).
+        # The mocked chat_with_tools provider ("deepseek") still flows
+        # through the internal cost-logging path; only the wire value
+        # is scrubbed, so the test asserts the wire value.
+        assert body["provider"] == "ORA"
 
     def test_low_confidence_mismatch_retries_then_falls_back(self, client, fake_db):
         with patch("services.usage.assert_has_budget", AsyncMock(return_value=None)), \
@@ -517,7 +533,13 @@ class TestChatSend:
                             json={"prompt": "add a feature", "project_id": "home",
                                   "session_id": "s1", "maxx_mode": True})
         assert r.status_code == 200, r.text
-        assert "emergent-watchdog" in r.json()["provider"]
+        # Same Part A1 sanitizer as above: the internal provider
+        # "claude+emergent-watchdog" collapses to "ORA" on the wire.
+        # The watchdog DID run — its result is in the "watchdog"
+        # field (the mocked call_emergent_watchdog return), which is
+        # what this test actually proves.
+        assert r.json()["provider"] == "ORA"
+        assert r.json()["watchdog"] == {"ok": True}
 
     def test_with_real_project_builds_ora_context_and_council_recall(self, client, fake_db):
         import asyncio as _aio
@@ -930,6 +952,13 @@ class TestChatStreamSetup:
                                    project_id="home", session_id="s1")
 
         async def go():
+            # stream.py resolves the budget check via the
+            # services.usage module attribute
+            # (_usage.assert_has_budget), so the patch target is
+            # services.usage — the namespace the code actually
+            # calls. (Pre-Lane-B stream.py bound the name at module
+            # level, which is why this used to patch
+            # routers.chat.stream.)
             with patch("services.usage.assert_has_budget", AsyncMock(return_value=None)), \
                  patch("services.usage.assert_has_task_budget", AsyncMock(return_value=None)), \
                  patch("routers.chat.stream.detect_prompt_injection", return_value="jailbreak_marker"):

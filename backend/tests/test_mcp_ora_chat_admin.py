@@ -71,8 +71,19 @@ class TestManifestAndAuth:
         names = {t["name"] for t in r.json()["tools"]}
         assert names == {"ask_ora_chat", "list_ora_conversations", "get_ora_conversation"}
 
-    def test_initialize_does_not_need_auth(self):
+    def test_initialize_without_auth_is_401_for_oauth_discovery(self):
+        # MCP authorization spec: unauthenticated requests MUST get 401
+        # + WWW-Authenticate so the client starts OAuth discovery.
+        # Answering initialize 200 unauthenticated broke Claude's
+        # custom connector (2026-12-11).
         r = requests.post(MCP_URL, json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}, timeout=10)
+        assert r.status_code == 401
+        assert "resource_metadata=" in r.headers.get("WWW-Authenticate", "")
+
+    def test_initialize_with_valid_key(self, mcp_key):
+        raw, _ = mcp_key
+        r = requests.post(MCP_URL, json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+                          headers={"Authorization": f"Bearer {raw}"}, timeout=10)
         assert r.status_code == 200
         assert r.json()["result"]["protocolVersion"]
 

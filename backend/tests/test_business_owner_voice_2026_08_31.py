@@ -196,12 +196,22 @@ def test_t_no_dead_end_guard_capitalizes_after_terminal_punct():
 def test_t_incomplete_reply_guard_detects_dangling():
     for dangling in [
         "Let me give you a detailed explanation of what I found on your main page...",
-        "Here's what I found:",
+        # Part XII (d2): only the colon-less form dangles; with a colon it
+        # is a complete list intro (asserted separately below).
+        "Here's what I found",
         "I'll now go through the layout and check a few things",
     ]:
         assert is_incomplete(dangling), f"expected incomplete: {dangling!r}"
         out = ensure_complete(dangling)
         assert "Want the full details?" in out
+
+
+def test_t_colon_list_intro_is_complete_and_never_fabricated():
+    # Part XII (d2) contract: a trailing colon is a list intro, not a
+    # dangling promise — it must be returned unchanged.
+    for intro in ["Here's what I found:", "Here's what I found:  "]:
+        assert not is_incomplete(intro)
+        assert ensure_complete(intro) == intro
 
 
 def test_t_incomplete_reply_guard_noop_when_complete():

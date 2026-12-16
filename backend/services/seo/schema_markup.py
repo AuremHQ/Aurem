@@ -126,27 +126,99 @@ _START = "<!-- AUREM Visibility Kit — auremcto.com (managed block) -->"
 _END = "<!-- end AUREM Visibility Kit -->"
 
 
+_MAX_FIELD = 200
+
+
+def _clean(value) -> str:
+    """Owner-supplied string -> trimmed, length-capped str; anything that
+    is not a non-empty string becomes ''."""
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:_MAX_FIELD]
+
+
+def _local_business_block(site: dict):
+    """Iter 432 - LocalBusiness JSON-LD, ONLY from facts the owner supplied.
+    Needs name + phone + street + locality; otherwise emits nothing (a
+    half-filled record is never padded with invented values)."""
+    rec = site.get("local_business")
+    if not isinstance(rec, dict):
+        return None
+    addr = rec.get("address")
+    if not isinstance(addr, dict):
+        return None
+    name, phone = _clean(rec.get("name")), _clean(rec.get("telephone"))
+    street, city = _clean(addr.get("streetAddress")), _clean(addr.get("addressLocality"))
+    if not (name and phone and street and city):
+        return None
+    address = {"@type": "PostalAddress", "streetAddress": street,
+               "addressLocality": city}
+    for key in ("addressRegion", "postalCode", "addressCountry"):
+        val = _clean(addr.get(key))
+        if val:
+            address[key] = val
+    block = {
+        "@context": "https://schema.org",
+        "@type": "LocalBusiness",
+        "@id": f"{site['url'].rstrip('/')}/#localbusiness",
+        "name": name, "url": site["url"],
+        "telephone": phone, "address": address,
+    }
+    same = [u.strip()[:500] for u in (rec.get("sameAs") or [])
+            if isinstance(u, str) and u.strip().lower().startswith(("http://", "https://"))]
+    if same:
+        block["sameAs"] = same
+    return block
+
+
+def _howto_block(site: dict) -> dict | None:
+    """HowTo JSON-LD (AEO) from supplied steps ONLY — no steps on
+    file, no block; steps are never invented."""
+    howto = site.get("howto") or {}
+    raw = howto.get("steps") if isinstance(howto, dict) else howto
+    steps = [str(step).strip() for step in (raw or []) if str(step).strip()]
+    if not steps:
+        return None
+    name = (howto.get("name") if isinstance(howto, dict) else None) \
+        or f"How to use {site['name']}"
+    return {
+        "@context": "https://schema.org",
+        "@type": "HowTo",
+        "name": name,
+        "step": [{"@type": "HowToStep", "position": i + 1, "text": step}
+                 for i, step in enumerate(steps)],
+    }
+
+
 def render_json_ld(site: dict) -> str:
-    """`site` = {name, url, logo_url, sameAs, faqs, author}."""
+    """`site` = {name, url, description, logo_url, sameAs, faqs,
+    author, howto, speakable}. Optional blocks render ONLY when
+    their source fact is present — hollow schema is the bug this
+    fixes, invented schema would be worse."""
     org_id = f"{site['url'].rstrip('/')}/#organization"
+    description = {"description": site["description"]} \
+        if site.get("description") else {}
     blocks = [{
         "@context": "https://schema.org",
         "@type": "Organization",
         "@id": org_id,
-        "name": site["name"], "url": site["url"],
+        "name": site["name"], "url": site["url"], **description,
         **({"logo": site["logo_url"]} if site.get("logo_url") else {}),
         **({"sameAs": site["sameAs"]} if site.get("sameAs") else {}),
     }, {
         "@context": "https://schema.org",
         "@type": "WebSite",
-        "name": site["name"], "url": site["url"],
+        "name": site["name"], "url": site["url"], **description,
         "potentialAction": {
             "@type": "SearchAction",
             "target": f"{site['url'].rstrip('/')}/?q={{search_term_string}}",
             "query-input": "required name=search_term_string",
         },
     }]
-    faqs = site.get("faqs") or []
+    # Iter 432 - drop empty Q/A items; no FAQPage block if none survive.
+    faqs = [f for f in (site.get("faqs") or [])
+            if isinstance(f, dict) and _clean(f.get("question"))
+            and _clean(f.get("answer"))]
     if faqs:
         blocks.append({
             "@context": "https://schema.org",
@@ -155,6 +227,25 @@ def render_json_ld(site: dict) -> str:
                 "@type": "Question", "name": f["question"],
                 "acceptedAnswer": {"@type": "Answer", "text": f["answer"]},
             } for f in faqs],
+        })
+    local = _local_business_block(site)
+    if local:
+        blocks.append(local)
+    howto = _howto_block(site)
+    if howto:
+        blocks.append(howto)
+    if site.get("speakable"):
+        # Speakable (AEO voice answers) points at the visible
+        # #ai-answers section the Kit injects — caller sets this
+        # only when that section will really be on the page.
+        blocks.append({
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+            "name": site["name"], "url": site["url"],
+            "speakable": {
+                "@type": "SpeakableSpecification",
+                "cssSelector": ["#ai-answers"],
+            },
         })
     author = site.get("author")
     if author and author.get("name"):
@@ -176,5 +267,9 @@ def apply_managed_block(existing_head: str, site: dict) -> str:
     if _START in existing_head and _END in existing_head:
         pre, rest = existing_head.split(_START, 1)
         _, post = rest.split(_END, 1)
+        # Iter 432 - the block already ends with its own newline; eat the one
+        # that followed the old _END so re-apply is byte-idempotent.
+        if block.endswith("\n") and post.startswith("\n"):
+            post = post[1:]
         return pre + block + post
     return existing_head.rstrip("\n") + "\n" + block

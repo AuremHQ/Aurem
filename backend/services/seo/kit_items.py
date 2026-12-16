@@ -47,8 +47,16 @@ async def _build_llms(ctx: _BuildCtx) -> None:
         return
     existing_llms = await _facade.fetch_file(
         ctx.owner, ctx.repo, "llms.txt", ctx.base_branch, ctx.token)
+    # GEO: llms-full carries supplied site facts (real description /
+    # pricing note), never invented copy.
+    site_facts = {
+        "description": ctx.options.description
+        or ctx.site_meta.get("description") or "",
+        "pricing": ctx.site_meta.get("pricing_note") or "",
+    }
     llms_content, llms_full_content, conflict = llms_gen.apply_llms_files(
-        existing_llms, ctx.site_name, ctx.resolved_url, ctx.scan_urls)
+        existing_llms, ctx.site_name, ctx.resolved_url, ctx.scan_urls,
+        site_facts=site_facts)
     if conflict and not ctx.options.force:
         ctx.conflicts["llms_txt"] = "llms.txt already exists without an AUREM marker"
     else:

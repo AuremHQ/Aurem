@@ -1,7 +1,13 @@
 {
   "resource": "https://auremcto.com/api/aurem-dev/mcp/ora-chat",
-  "authorization_servers": ["https://auremcto.com/api/aurem-dev"],
-  "bearer_methods_supported": ["header"],
-  "scopes_supported": ["mcp"],
+  "authorization_servers": [
+    "https://auremcto.com"
+  ],
+  "bearer_methods_supported": [
+    "header"
+  ],
+  "scopes_supported": [
+    "mcp"
+  ],
   "resource_name": "ORA Chat MCP (admin only)"
 }

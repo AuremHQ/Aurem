@@ -43,6 +43,7 @@ import MarketingNav from "../components/marketing/MarketingNav";
 // stay pixel-identical and drift-free.
 import WalkthroughPlayer from "../components/demo/WalkthroughPlayer";
 import { FULL_STEPS } from "../components/demo/demoSteps";
+import { ShieldCheck, RefreshCw, HeartPulse, Zap, Brain, Gem, PencilLine, Play, Check } from "lucide-react";
 
 // ─── Decorative CSS (scoped to .ora-landing) ───
 const LANDING_CSS = `
@@ -133,7 +134,7 @@ const LANDING_CSS = `
 .ora-landing .hero-badge:has(+ .chooser-strip-in-hero) { margin-bottom: 14px; }
 .ora-landing .chooser-pill {
   font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-  letter-spacing: 0.04em; padding: 7px 16px; border-radius: 999px;
+  letter-spacing: 0.02em; padding: 8px 16px; border-radius: 8px;
   border: 1px solid var(--line); color: var(--muted-1);
   text-decoration: none; transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
@@ -147,10 +148,10 @@ const LANDING_CSS = `
 .ora-landing .hero { padding: 76px 32px 56px; }
 .ora-landing .hero-badge {
   display: inline-block; font-family: var(--font-mono); font-size: 11px;
-  text-transform: uppercase; letter-spacing: 1.5px;
+  letter-spacing: 0.02em;
   background: var(--accent-bg); color: var(--accent);
-  padding: 7px 14px; border: 1px solid var(--accent-br);
-  border-radius: 999px; margin-bottom: 56px;
+  padding: 8px 16px; border: 1px solid var(--accent-br);
+  border-radius: 8px; margin-bottom: 56px;
 }
 .ora-landing .hero-split {
   display: grid; grid-template-columns: 1.05fr 1fr;
@@ -191,21 +192,21 @@ const LANDING_CSS = `
 .ora-landing .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); animation: oraPulse 1.6s ease-in-out infinite; flex-shrink: 0; }
 @keyframes oraPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.5; transform: scale(0.85); } }
 .ora-landing .hero-stats { display: flex; gap: 48px; justify-content: center; flex-wrap: wrap; }
-.ora-landing .stat-num { font-family: var(--font-mono); color: var(--accent); font-size: 28px; font-weight: 700; }
+.ora-landing .stat-num { font-family: var(--font-mono); color: var(--accent); font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ora-landing .stat-label { color: var(--muted-2); font-size: 12px; }
 
 /* Marquee */
 .ora-landing .marquee-wrap { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 22px 0; overflow: hidden; margin: 24px 0; }
 .ora-landing .marquee { display: flex; align-items: center; gap: 56px; animation: oraMarquee 26s linear infinite; white-space: nowrap; }
 @keyframes oraMarquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-.ora-landing .marquee-label { color: var(--muted-3); font-family: var(--font-mono); font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; }
+.ora-landing .marquee-label { color: var(--muted-3); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.02em; }
 .ora-landing .marquee-item { color: var(--muted-2); font-family: var(--font-mono); font-size: 14px; display: inline-flex; gap: 8px; align-items: center; }
 .ora-landing .marquee-item::before { content: "▪"; color: var(--accent); }
 
 /* Social proof */
 .ora-landing .social-proof { background: rgba(255,255,255,0.015); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 36px 32px; }
 .ora-landing .proof-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 24px; text-align: center; }
-.ora-landing .proof-num { font-family: var(--font-mono); color: var(--accent); font-size: 36px; font-weight: 700; }
+.ora-landing .proof-num { font-family: var(--font-mono); color: var(--accent); font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ora-landing .proof-label { color: var(--muted-2); font-size: 13px; margin-top: 4px; }
 
 /* Iter 212m-236 — "Two ways to ship" (Personal + Developer tracks).
@@ -213,7 +214,7 @@ const LANDING_CSS = `
    Personal Track before the developer-heavy comparison table. */
 .ora-landing .tracks { padding: 44px 32px 24px; }
 .ora-landing .tracks-header { text-align: center; margin-bottom: 32px; }
-.ora-landing .tracks-eyebrow { font-family: var(--font-mono); font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 1.5px; }
+.ora-landing .tracks-eyebrow { font-family: var(--font-mono); font-size: 11px; color: var(--accent); letter-spacing: 0.02em; }
 .ora-landing .tracks-title { font-family: var(--font-mono); font-weight: 700; font-size: clamp(24px, 3.4vw, 36px); margin: 8px 0 6px; letter-spacing: -1px; }
 .ora-landing .tracks-sub { color: var(--muted-1); font-size: 15px; }
 .ora-landing .tracks-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; max-width: 1040px; margin: 0 auto; }
@@ -225,11 +226,10 @@ const LANDING_CSS = `
   border: 1px solid var(--line);
   background: rgba(15,23,42,0.55);
   backdrop-filter: blur(10px);
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
   text-decoration: none;
   color: inherit;
 }
-.ora-landing .track-card:hover { transform: translateY(-3px); }
 .ora-landing .track-card.personal {
   border-color: rgba(224,122,95,0.28);
   background:
@@ -243,8 +243,8 @@ const LANDING_CSS = `
   position: absolute; top: 16px; right: 16px;
   padding: 4px 10px;
   font-family: var(--font-mono); font-size: 10px; font-weight: 600;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  border-radius: 999px;
+  letter-spacing: 0.02em;
+  border-radius: 8px;
   background: rgba(224,122,95,0.16);
   border: 1px solid rgba(224,122,95,0.4);
   color: #f4a082;
@@ -265,23 +265,22 @@ const LANDING_CSS = `
 .ora-landing .track-card.developer .track-bullets li::before { color: #3B82F6; }
 .ora-landing .track-cta {
   display: inline-flex; align-items: center; gap: 8px;
-  padding: 11px 18px;
+  padding: 12px 16px;
   font-family: var(--font-mono); font-size: 13px; font-weight: 600;
   border-radius: 8px;
   border: 1px solid transparent;
   cursor: pointer;
   align-self: flex-start;
-  transition: transform 0.15s ease, background 0.15s ease;
+  transition: background 0.15s ease;
   text-decoration: none;
 }
 .ora-landing .track-card.personal  .track-cta { background: #E07A5F; color: #0a0a0a; }
-.ora-landing .track-card.personal  .track-cta:hover { transform: translateX(2px); }
 .ora-landing .track-card.developer .track-cta { background: transparent; color: #3B82F6; border-color: rgba(59,130,246,0.4); }
 .ora-landing .track-card.developer .track-cta:hover { background: rgba(59,130,246,0.08); }
 
 /* Sections */
 .ora-landing .section { padding: 80px 32px; }
-.ora-landing .section-label { font-family: var(--font-mono); font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 1.5px; }
+.ora-landing .section-label { font-family: var(--font-mono); font-size: 11px; color: var(--accent); letter-spacing: 0.02em; }
 .ora-landing .section-title { font-family: var(--font-mono); font-weight: 700; font-size: clamp(28px, 4vw, 44px); margin: 10px 0 8px; letter-spacing: -1px; }
 .ora-landing .section-sub { color: var(--muted-1); font-size: 16px; margin-bottom: 48px; }
 /* 2026-11-09 — "Aurem Loop" homepage promo (draft, flag-gated). A
@@ -297,8 +296,8 @@ const LANDING_CSS = `
 
 /* Video cards */
 .ora-landing .video-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
-.ora-landing .video-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; transition: transform 0.2s, border-color 0.2s; }
-.ora-landing .video-card:hover { transform: translateY(-2px); border-color: var(--accent-br); }
+.ora-landing .video-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; transition: border-color 0.2s; }
+.ora-landing .video-card:hover { border-color: var(--accent-br); }
 /* Iter 190 — real video assets. Wrapper provides the 16:9 frame so
    different source aspect ratios render uniformly across the grid;
    actual <video> element fills the frame and uses object-fit: cover
@@ -313,7 +312,7 @@ const LANDING_CSS = `
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(180deg, transparent 55%, rgba(0,0,0,0.45) 100%);
 }
-.ora-landing .video-badge { position: absolute; top: 10px; left: 10px; padding: 4px 10px; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; background: rgba(0,0,0,0.6); color: var(--text); border: 1px solid rgba(255,255,255,0.12); border-radius: 999px; backdrop-filter: blur(8px); z-index: 2; }
+.ora-landing .video-badge { position: absolute; top: 10px; left: 10px; padding: 4px 10px; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; background: rgba(0,0,0,0.6); color: var(--text); border: 1px solid rgba(255,255,255,0.12); border-radius: 999px; backdrop-filter: blur(8px); z-index: 2; }
 .ora-landing .video-badge.featured { background: rgba(245,158,11,0.18); border-color: rgba(245,158,11,0.4); color: #fcd34d; }
 .ora-landing .play-btn { width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: #000; display: flex; align-items: center; justify-content: center; font-size: 22px; box-shadow: 0 6px 24px rgba(245,158,11,0.4); }
 .ora-landing .video-info { padding: 16px 18px; border-top: 1px solid var(--line-2); }
@@ -371,18 +370,18 @@ const LANDING_CSS = `
 .ora-landing .steps-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .ora-landing .step { padding: 28px; border-right: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); background: rgba(15,23,42,0.4); }
 .ora-landing .step-num { font-family: var(--font-mono); color: var(--accent); font-size: 11px; margin-bottom: 14px; letter-spacing: 1px; }
-.ora-landing .step-icon { font-size: 22px; color: var(--accent); margin-bottom: 8px; }
+.ora-landing .step-icon { color: var(--accent); margin-bottom: 8px; display: flex; }
 .ora-landing .step-title { font-family: var(--font-mono); font-weight: 700; font-size: 16px; margin-bottom: 6px; }
 .ora-landing .step-desc { color: var(--muted-2); font-size: 13px; line-height: 1.55; }
 
 /* Three Windows */
 .ora-landing .windows-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; }
-.ora-landing .win-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,0.4); transition: transform 0.25s, border-color 0.25s; }
-.ora-landing .win-card:hover { transform: translateY(-3px); border-color: var(--accent-br); }
+.ora-landing .win-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,0.4); transition: border-color 0.25s; }
+.ora-landing .win-card:hover { border-color: var(--accent-br); }
 .ora-landing .win-chrome { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: rgba(255,255,255,0.025); border-bottom: 1px solid var(--line-2); }
 .ora-landing .win-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 .ora-landing .win-dot.r { background: #ef4444; } .ora-landing .win-dot.y { background: #eab308; } .ora-landing .win-dot.g { background: #22c55e; }
-.ora-landing .win-title { font-family: var(--font-mono); font-size: 11px; color: var(--muted-2); margin-left: 8px; text-transform: uppercase; letter-spacing: 1px; flex: 1; }
+.ora-landing .win-title { font-family: var(--font-mono); font-size: 11px; color: var(--muted-2); margin-left: 8px; letter-spacing: 0.02em; flex: 1; }
 .ora-landing .win-pill { background: rgba(245,158,11,0.12); color: var(--accent); padding: 2px 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.5px; }
 .ora-landing .win-body { padding: 18px; min-height: 240px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
 .ora-landing .win-code { background: #050810; }
@@ -427,10 +426,10 @@ const LANDING_CSS = `
 
 /* Why teams switch */
 .ora-landing .teams-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
-.ora-landing .team-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 24px; transition: transform 0.2s, border-color 0.2s; }
-.ora-landing .team-card:hover { transform: translateY(-2px); border-color: var(--accent-br); }
-.ora-landing .team-icon { width: 40px; height: 40px; border-radius: 10px; background: rgba(245,158,11,0.12); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 18px; margin-bottom: 14px; }
-.ora-landing .team-tag { font-family: var(--font-mono); font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 6px; }
+.ora-landing .team-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 24px; transition: border-color 0.2s; }
+.ora-landing .team-card:hover { border-color: var(--accent-br); }
+.ora-landing .team-icon { width: 40px; height: 40px; border-radius: 10px; background: rgba(245,158,11,0.12); color: var(--accent); display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
+.ora-landing .team-tag { font-family: var(--font-mono); font-size: 11px; color: var(--accent); letter-spacing: 0.02em; margin-bottom: 6px; }
 .ora-landing .team-title { font-weight: 700; font-size: 17px; color: var(--text); margin-bottom: 6px; }
 .ora-landing .team-desc { color: var(--muted-1); font-size: 13px; line-height: 1.6; }
 
@@ -439,7 +438,7 @@ const LANDING_CSS = `
 .ora-landing .health-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 24px; margin-top: 18px; }
 .ora-landing .health-score { display: flex; gap: 26px; align-items: center; flex-wrap: wrap; }
 .ora-landing .health-ring { width: 118px; height: 118px; border-radius: 50%; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 40%, #14223e, #0b1322); border: 2px solid var(--accent-br); }
-.ora-landing .health-num { font-family: var(--font-mono); font-size: 36px; font-weight: 800; color: var(--accent); line-height: 1; }
+.ora-landing .health-num { font-family: var(--font-mono); font-size: 36px; font-weight: 600; color: var(--accent); line-height: 1; font-variant-numeric: tabular-nums; }
 .ora-landing .health-cap { font-size: 10.5px; color: var(--muted-1); font-family: var(--font-mono); letter-spacing: 1.2px; margin-top: 4px; }
 .ora-landing .health-bars { flex: 1; min-width: 230px; }
 .ora-landing .health-bar { margin-bottom: 12px; }
@@ -470,7 +469,7 @@ const LANDING_CSS = `
 @media (max-width: 768px) { .ora-landing .compare-scroll { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent 100%); -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent 100%); } }
 .ora-landing .compare-table th, .ora-landing .compare-table td { padding: 14px 18px; text-align: left; border-bottom: 1px solid var(--line-2); }
 .ora-landing .compare-table tr:last-child td { border-bottom: none; }
-.ora-landing .compare-table thead th { background: var(--bg-2); color: var(--muted-1); font-family: var(--font-mono); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+.ora-landing .compare-table thead th { background: var(--bg-2); color: var(--muted-1); font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.02em; }
 .ora-landing .compare-table thead th.ora-col { background: rgba(245,158,11,0.08); color: var(--accent); }
 .ora-landing .compare-table tbody td { color: var(--muted-1); }
 .ora-landing .compare-table tbody td.ora-cell { background: rgba(245,158,11,0.04); color: var(--text); border-left: 1px solid var(--accent-br); border-right: 1px solid var(--accent-br); }
@@ -495,8 +494,8 @@ const LANDING_CSS = `
 .ora-landing .compare-cards { display: none; }
 .ora-landing .compare-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-top: 12px; }
 .ora-landing .compare-card-title { font-size: 15px; font-weight: 700; color: var(--text); margin: 0 0 10px; }
-.ora-landing .compare-card-row { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-top: 1px solid var(--line-2); font-size: 13.5px; }
-.ora-landing .compare-card-label { color: var(--muted-2); font-family: var(--font-mono); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; padding-top: 2px; flex-shrink: 0; }
+.ora-landing .compare-card-row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--line-2); font-size: 13.5px; }
+.ora-landing .compare-card-label { color: var(--muted-2); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.02em; padding-top: 2px; flex-shrink: 0; }
 .ora-landing .compare-card-row span:last-child { text-align: right; }
 .ora-landing .compare-card-row.ora-row span:last-child { color: var(--green); font-weight: 700; }
 @media (max-width: 640px) {
@@ -524,12 +523,12 @@ const LANDING_CSS = `
 .ora-landing .faq-list { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .ora-landing .faq-item { border-bottom: 1px solid var(--line-2); background: var(--bg-2); }
 .ora-landing .faq-item:last-child { border-bottom: none; }
-.ora-landing .faq-q { padding: 18px 22px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.ora-landing .faq-q { padding: 20px 24px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .ora-landing .faq-q-text { color: var(--text); font-size: 15px; }
 .ora-landing .faq-icon { color: var(--accent); transition: transform 0.2s; flex-shrink: 0; }
 .ora-landing .faq-item.open .faq-icon { transform: rotate(45deg); }
-.ora-landing .faq-a { max-height: 0; overflow: hidden; padding: 0 22px; color: var(--muted-1); font-size: 14px; line-height: 1.7; transition: max-height 0.3s, padding 0.3s; }
-.ora-landing .faq-item.open .faq-a { max-height: 320px; padding: 0 22px 18px; }
+.ora-landing .faq-a { max-height: 0; overflow: hidden; padding: 0 24px; color: var(--muted-1); font-size: 14px; line-height: 1.7; }
+.ora-landing .faq-item.open .faq-a { max-height: 320px; padding: 0 24px 20px; }
 
 /* CTA + footer */
 .ora-landing .cta-section { padding: 80px 32px; text-align: center; border-top: 1px solid var(--line); }
@@ -548,19 +547,18 @@ const LANDING_CSS = `
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 28px;
-  transition: border-color 0.2s, background 0.2s, transform 0.12s;
+  transition: border-color 0.2s, background 0.2s;
   display: flex; flex-direction: column;
   position: relative;
 }
 .ora-landing .k3-card:hover {
   border-color: var(--accent-br);
   background: rgba(245,158,11,0.03);
-  transform: translateY(-2px);
 }
 .ora-landing .k3-tag {
   font-family: var(--font-mono); font-size: 10px;
-  color: var(--accent); text-transform: uppercase;
-  letter-spacing: 1.8px; margin-bottom: 12px;
+  color: var(--accent);
+  letter-spacing: 0.02em; margin-bottom: 12px;
 }
 .ora-landing .k3-title {
   font-family: var(--font-mono); font-weight: 700;
@@ -588,7 +586,7 @@ const LANDING_CSS = `
   font-family: var(--font-mono); font-size: 14px;
   color: var(--accent); text-decoration: none;
   padding: 10px 20px; border: 1px solid var(--accent-br);
-  border-radius: 999px; transition: background 0.15s;
+  border-radius: 10px; transition: background 0.15s;
   display: inline-block;
 }
 .ora-landing .killer3-link a:hover { background: var(--accent-bg); }
@@ -627,7 +625,7 @@ const TAGLINES = [...TOOLS,
 ];
 const MODES = [
   {
-    label: "⚡ Swift",
+    label: "Swift",
     title: "Swift mode",
     blurb: <>Fast, cheap, reliable. <b>GPT-4o-mini / Claude Haiku 4.5</b> class. Perfect for quick fixes and everyday tasks.</>,
     features: ["~30 seconds end-to-end", "Minimum-diff commits", "Full review pass included", "Security scan every commit"],
@@ -640,7 +638,7 @@ const MODES = [
     ),
   },
   {
-    label: "◐ Pro",
+    label: "Pro",
     title: "Pro mode",
     blurb: <>Balanced quality + depth. <b>Claude Sonnet 4.5 / GPT-5.2</b> class. Best default for production work.</>,
     features: ["Multi-file reasoning", "Test scaffolds auto-included", "2-step plan-then-act", "Token-aware budget control"],
@@ -652,7 +650,7 @@ const MODES = [
     ),
   },
   {
-    label: "⚡ Max",
+    label: "Max",
     title: "Max mode",
     blurb: <>Deep, thorough, audit-grade. <b>Claude Opus 4.5 / GPT-5.2 / Gemini 3 Pro</b>. For refactors and risky changes.</>,
     features: ["Full repo grep + AST scan", "RCA on every regression", "Migration scripts included", "3-step plan/code/verify"],
@@ -665,23 +663,23 @@ const MODES = [
   },
 ];
 const TEAMS = [
-  { icon: "🛡️", tag: "UNIQUE — no competitor",
+  { icon: ShieldCheck, tag: "Unique — no competitor",
     title: "Security-First by Default",
     desc: "56-pattern Vanguard scan runs before every commit. Secrets, injection, JWT replay, XSS — all caught before they reach your repo. The only AI engineer with mandatory pre-commit security." },
-  { icon: "🔄", tag: "NEW · verified loop",
+  { icon: RefreshCw, tag: "New · verified loop",
     title: "Loop Mode — Verified Before Ship",
     desc: "Plan → Execute → Verify → Scan → Ship. ORA shows its plan, waits for your approval, runs ruff/eslint after every file, and only commits when everything passes. Self-heals on errors automatically, up to a 2-retry cap." },
-  { icon: "🏥", tag: "Updated · Health score 65",
+  { icon: HeartPulse, tag: "Updated · Health score 65",
     title: "Codebase Health Scanner",
     desc: "16-category audit: security, performance, code quality, dependencies, database, and more. Health score 0-100 — now at 65 overall, Architecture 75 after the latest fix pass. Individual fix buttons. Find 44 issues in minutes, fix them with one click." },
-  { icon: "⚡", tag: "UNIQUE · 4-hop chain",
+  { icon: Zap, tag: "Unique · 4-hop chain",
     title: "4-Provider Failover Chain",
     desc: "OpenRouter → DeepSeek → OR free chain → Groq emergency. If one provider has an outage, ORA automatically retries the next in the chain — reducing (not eliminating) the chance that a single provider's downtime stops your ship." },
-  { icon: "🧠", tag: "UNIQUE · self-learning",
+  { icon: Brain, tag: "Unique · self-learning",
     title: "ORA Learns Your Codebase",
     desc: "ORA Council tracks every interaction across 5 modes (chat, advice, code, debug, audit) and fine-tunes ORA on your specific patterns. The more you use ORA, the better it gets at your codebase." },
-  { icon: "💎", tag: "founder price · $9/month flat",
-    title: "$9/Month. No Surprises.",
+  { icon: Gem, tag: "Founder price · $9/month flat",
+    title: "$9/month, no surprises",
     desc: pricingFeatureCardDesc() },
 ];
 const REVIEWS = [
@@ -1061,12 +1059,12 @@ export default function Landing() {
                   fontSize: 12,
                   color: "var(--accent)",
                   border: "1px solid var(--accent-br)",
-                  borderRadius: 999,
+                  borderRadius: 10,
                   textDecoration: "none",
-                  letterSpacing: "0.06em",
+                  letterSpacing: "0.02em",
                 }}
               >
-                ▶ OPEN FULL WALKTHROUGH →
+                Open full walkthrough →
               </Link>
             </div>
           </div>
@@ -1193,14 +1191,14 @@ export default function Landing() {
           <p className="section-sub">No setup. No IDE. No context switching.</p>
           <div className="steps-grid">
             {[
-              ["01","⚡","Connect","Authorize GitHub once. ORA reads your repo, commits, branches."],
-              ["02","✎","Describe","\"Fix the login bug\" — in plain English, in the chat or in your terminal."],
-              ["03","▶","Ship","ORA writes the patch, runs security checks, commits the branch."],
-              ["04","✓","Done","GitHub commit hash. Live on your branch. No manual push."],
+              ["01",Zap,"Connect","Authorize GitHub once. ORA reads your repo, commits, branches."],
+              ["02",PencilLine,"Describe","\"Fix the login bug\" — in plain English, in the chat or in your terminal."],
+              ["03",Play,"Ship","ORA writes the patch, runs security checks, commits the branch."],
+              ["04",Check,"Done","GitHub commit hash. Live on your branch. No manual push."],
             ].map(([n, ic, t, d]) => (
               <div className="step" key={n}>
                 <div className="step-num">{n}</div>
-                <div className="step-icon">{ic}</div>
+                <div className="step-icon">{React.createElement(ic, { size: 18, strokeWidth: 1.5, "aria-hidden": "true" })}</div>
                 <div className="step-title">{t}</div>
                 <div className="step-desc">{d}</div>
               </div>
@@ -1245,7 +1243,7 @@ export default function Landing() {
                       the "browser preview" mockup, not a semantic heading.
                       Downgrading to <div> restores heading order (the
                       surrounding sections use h2/h3) per Lighthouse a11y. */}
-                  <div className="win-preview-title">Welcome back</div>
+                  <div className="win-preview-title">Sign in</div>
                   <p>Sign in to ship your next commit.</p>
                   <div className="preview-btn">Login →</div>
                   <div style={{ marginTop: 14, fontSize: 11, color: "var(--muted-3)", fontFamily: "var(--font-mono)" }}>
@@ -1282,13 +1280,13 @@ export default function Landing() {
         {/* ─── Killer-3 unique features (Iter 212m-219) ─── */}
         <section className="section" id="why-ora" data-testid="killer3-section">
           <div className="section-label">Why ORA</div>
-          <h2 className="section-title">Three things no other AI dev tool does.</h2>
+          <h2 className="section-title">Three things no other AI dev tool does</h2>
           <p className="section-sub">
             Grep the repo. Every claim below points to a real file.
           </p>
           <div className="killer3">
             <div className="k3-card" data-testid="k3-card-citation">
-              <div className="k3-tag">CITATION GUARD</div>
+              <div className="k3-tag">Citation guard</div>
               <h3 className="k3-title">
                 ORA literally can&apos;t hallucinate<br />file contents.
               </h3>
@@ -1302,7 +1300,7 @@ export default function Landing() {
             </div>
 
             <div className="k3-card" data-testid="k3-card-parliament">
-              <div className="k3-tag">PARLIAMENT COUNCIL</div>
+              <div className="k3-tag">Parliament council</div>
               <h3 className="k3-title">
                 Three AI models vote<br />before your code commits.
               </h3>
@@ -1316,7 +1314,7 @@ export default function Landing() {
             </div>
 
             <div className="k3-card" data-testid="k3-card-advisor">
-              <div className="k3-tag">ASK ADVISOR</div>
+              <div className="k3-tag">Ask advisor</div>
               <h3 className="k3-title">
                 Your advisor sees<br />what you see.
               </h3>
@@ -1377,7 +1375,7 @@ export default function Landing() {
           <div className="teams-grid">
             {TEAMS.map((t, i) => (
               <div className="team-card" key={i}>
-                <div className="team-icon">{t.icon}</div>
+                <div className="team-icon"><t.icon size={18} strokeWidth={1.5} aria-hidden="true" /></div>
                 <div className="team-tag">{t.tag}</div>
                 <div className="team-title">{t.title}</div>
                 <div className="team-desc">{t.desc}</div>
@@ -1482,7 +1480,7 @@ export default function Landing() {
         {/* ─── Pricing — real Stripe-wired component ─── */}
         <section className="section" id="pricing">
           <div className="section-label">Pricing</div>
-          <h2 className="section-title">Flat pricing. No surprises.</h2>
+          <h2 className="section-title">Flat pricing, no surprises</h2>
           <p className="section-sub">{landingPricingSectionSub()}</p>
           <PricingCards />
         </section>
@@ -1561,7 +1559,7 @@ export default function Landing() {
           }}
         >
           <div>
-            <div style={{ fontSize: 11, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>Product</div>
+            <div style={{ fontSize: 11, color: "var(--text-faint)", letterSpacing: "0.02em", marginBottom: 8 }}>Product</div>
             <div className="footer-links" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
               <Link to="/pricing" data-testid="footer-pricing">Pricing</Link>
               <Link to="/compare" data-testid="footer-vs">Compare</Link>
@@ -1570,7 +1568,7 @@ export default function Landing() {
           </div>
 
           <div>
-            <div style={{ fontSize: 11, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>Developers</div>
+            <div style={{ fontSize: 11, color: "var(--text-faint)", letterSpacing: "0.02em", marginBottom: 8 }}>Developers</div>
             <div className="footer-links" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
               <Link to="/developers" data-testid="footer-developers">Developer Portal</Link>
               <a href="/api/docs" data-testid="footer-api-docs">API Docs</a>
@@ -1580,7 +1578,7 @@ export default function Landing() {
           </div>
 
           <div>
-            <div style={{ fontSize: 11, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>Legal</div>
+            <div style={{ fontSize: 11, color: "var(--text-faint)", letterSpacing: "0.02em", marginBottom: 8 }}>Legal</div>
             <div className="footer-links" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
               <Link to="/privacy"         data-testid="footer-privacy">Privacy Policy</Link>
               <Link to="/terms"           data-testid="footer-terms">Terms of Service</Link>
@@ -1593,7 +1591,7 @@ export default function Landing() {
           </div>
 
           <div>
-            <div style={{ fontSize: 11, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>Trust</div>
+            <div style={{ fontSize: 11, color: "var(--text-faint)", letterSpacing: "0.02em", marginBottom: 8 }}>Trust</div>
             <div className="footer-links" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
               <Link to="/about"              data-testid="footer-about">About</Link>
               <Link to="/ai-code-processing" data-testid="footer-ai-disclosure">AI &amp; Code Processing</Link>
@@ -1604,7 +1602,7 @@ export default function Landing() {
           </div>
 
           <div>
-            <div style={{ fontSize: 11, color: "var(--text-faint)", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>Contact</div>
+            <div style={{ fontSize: 11, color: "var(--text-faint)", letterSpacing: "0.02em", marginBottom: 8 }}>Contact</div>
             <div className="footer-links" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
               <a href="/support"                     data-testid="footer-support">Support · auremcto.com/support</a>
               <a href="/support"                     data-testid="footer-privacy-email">Privacy · auremcto.com/support</a>

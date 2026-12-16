@@ -29,17 +29,22 @@ if str(_BACKEND_DIR) not in sys.path:
 _SERVICES_DIR = _BACKEND_DIR / "services"
 
 
-def _ensure_services_package():
+def _ensure_services_package(monkeypatch=None):
+    # 2026-12-07 CI fix: via monkeypatch when available so the fake
+    # package is removed after the test (it used to leak into later files).
     if "services" not in sys.modules:
         pkg = types.ModuleType("services")
         pkg.__path__ = [str(_SERVICES_DIR)]
-        sys.modules["services"] = pkg
+        if monkeypatch is not None:
+            monkeypatch.setitem(sys.modules, "services", pkg)
+        else:
+            sys.modules["services"] = pkg
 
 
 def _load_vanguard(monkeypatch):
     """Load the REAL vanguard_verify_agent.py with stubbed deps.
     Returns (module, stubs dict)."""
-    _ensure_services_package()
+    _ensure_services_package(monkeypatch)
 
     scanner = types.ModuleType("services.vanguard_scanner")
     scanner.scan_file_blocks = lambda blocks: []

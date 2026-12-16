@@ -26,6 +26,7 @@ async def kit_apply_enabled(
     tier: str | None = None,
     project: dict | None = None,
     http_get: Optional[Callable[[str], Any]] = None,
+    check_live: bool = True,
 ) -> dict:
     """P0-1 / B1+B4: may this user apply the Kit right now?
 
@@ -42,14 +43,40 @@ async def kit_apply_enabled(
          environment is preview/dev -> enabled (default ON). The first
          apply IS the proof run for these; production without a live
          URL stays OFF.
+      (Iter 434) Founder tier with a live URL that has no Kit marker yet
+         is enabled too: the first apply IS the proof run. `check_live=False`
+         (GET /state) skips the network fetch and honours a recorded proof.
       4. Otherwise -> disabled, with the same reason string the router
          already returns, so clients see no behaviour change.
     """
     from services.feature_flags import is_enabled as _flag_enabled
 
+    env = os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "production"))
+    if tier is None and db is not None:
+        # Iter 434 - callers need not look the tier up themselves; the
+        # lookup lives here so a request blocked earlier never pays for it.
+        try:
+            from services.personal_track_quotas import get_user_tier
+            tier = await get_user_tier(db, user_id)
+        except Exception:                                    # noqa: BLE001
+            tier = None
+    is_founder = (tier or "").lower() == "founder"
     if await _flag_enabled("kit_apply_enabled", user_id=user_id, tier=tier):
         return {"enabled": True, "reason": "flag_on", "live_proof": None}
-    if project is not None and _live_url_of(project):
+    if project is not None and _live_url_of(project) and not check_live:
+        # Iter 434 - read-only callers (GET /state) must not do a network
+        # fetch on every page load: honour a proof already on record.
+        recorded = None
+        if db is not None:
+            try:
+                recorded = await db.kit_live_proofs.find_one(
+                    {"project_id": project.get("project_id")})
+            except Exception:                                # noqa: BLE001
+                recorded = None
+        if recorded:
+            return {"enabled": True, "reason": "recorded_live_proof",
+                    "live_proof": None}
+    elif project is not None and _live_url_of(project):
         proof = await verify_kit_live(project, http_get=http_get)
         if proof["live"]:
             if db is not None:
@@ -65,10 +92,14 @@ async def kit_apply_enabled(
                 except Exception:                            # noqa: BLE001
                     pass  # proof recording is audit-only; never block Apply
             return {"enabled": True, "reason": "live_proof", "live_proof": proof}
+        if is_founder:
+            # Iter 434 - the first apply IS the proof run for the founder;
+            # requiring a marker first made Apply impossible to start.
+            return {"enabled": True, "reason": "founder_first_apply_is_proof",
+                    "live_proof": proof}
         return {"enabled": False, "reason": "apply_not_proven_live",
                 "live_proof": proof}
-    env = os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "production"))
-    if (tier or "").lower() == "founder" or env in ("preview", "development", "dev"):
+    if is_founder or env in ("preview", "development", "dev"):
         return {"enabled": True, "reason": "founder_or_preview_default",
                 "live_proof": None}
     return {"enabled": False, "reason": "apply_not_proven_live",

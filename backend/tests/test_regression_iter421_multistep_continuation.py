@@ -96,7 +96,10 @@ async def test_no_extension_when_plan_is_stuck_or_finished(monkeypatch):
         "I could not gather the context.",
     ]
 
+    ran: list[str] = []
+
     async def failing_tool(name, args, ctx):
+        ran.append(name)
         return {"ok": False, "error": "GitHub tree fetch failed: 404"}
 
     monkeypatch.setattr(orch, "call_llm_with_meta", _scripted_llm(script, seen))
@@ -106,10 +109,18 @@ async def test_no_extension_when_plan_is_stuck_or_finished(monkeypatch):
         "List all the files in this repo and show the count",
         jwt_token="dummy", max_iters=4,
     )
-    # All tool calls failed -> no progress -> no extension; the turn
-    # closes at the budget with the max-iters synthesis.
-    assert result["iterations"] <= 4
-    assert result.get("max_iters_hit") is True or result.get("turn_state") == "partial"
+    # All tool calls failed -> no progress -> no extension: tools run
+    # only inside the 4-round budget. iter424 adds exactly one extra
+    # ANSWER-ONLY round (its tool calls are never executed), so the
+    # LLM-round count is the budget + 1, but tool executions stay <= 4.
+    assert len(ran) <= 4
+    assert result["iterations"] <= 5
+    # The turn is never silently "done": either it is honestly flagged
+    # incomplete, or the answer-only round produced the model's real
+    # answer (iter424), which is then the content the user sees.
+    assert (result.get("max_iters_hit") is True
+            or result.get("turn_state") == "partial"
+            or "could not gather the context" in result["content"])
 
 
 def test_extension_constants_bounded():

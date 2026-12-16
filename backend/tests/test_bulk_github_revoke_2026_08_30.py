@@ -656,7 +656,7 @@ class TestFlagIdle:
 # ═════════════════════════════════════════════════════════════════════
 
 class TestWebhookInstallationDeletedIdempotent:
-    def test_deleted_webhook_twice_does_not_crash(self):
+    def test_deleted_webhook_twice_does_not_crash(self, monkeypatch):
         """Reuses the existing router-test fakes/conventions (rather
         than re-inventing webhook signing) — the SAME installation.
         deleted event delivered under two DIFFERENT delivery ids (so
@@ -677,10 +677,21 @@ class TestWebhookInstallationDeletedIdempotent:
         try:
             from routers import github_app as router_mod
             from cto_services import db as _dbmod
-            _dbmod.get_db = lambda: fake_db
-            _dbmod.require_db = lambda: fake_db
-            router_mod.get_db = lambda: fake_db
-            router_mod.require_db = lambda: fake_db
+            # 2026-12-07 CI fix: these four patches touch the SHARED real
+            # modules (not a test-local fake). The old code assigned them
+            # directly and the finally only reset the GitHub App config,
+            # so the leaked lambdas kept returning THIS test's _FakeDB
+            # (no `cto_tasks`) for every later test in the process —
+            # phase2c's handlers saw the foreign fake (101 failures in
+            # the full suite, 0 standalone). monkeypatch restores all
+            # four at test end, even if the test fails.
+            monkeypatch.setattr(_dbmod, "get_db", lambda: fake_db)
+            monkeypatch.setattr(_dbmod, "require_db", lambda: fake_db)
+            # raising=False: routers.github_app does not define get_db /
+            # require_db at module top in every import order — monkeypatch
+            # still removes the attribute again at teardown.
+            monkeypatch.setattr(router_mod, "get_db", lambda: fake_db, raising=False)
+            monkeypatch.setattr(router_mod, "require_db", lambda: fake_db, raising=False)
 
             from fastapi import FastAPI
             from fastapi.testclient import TestClient

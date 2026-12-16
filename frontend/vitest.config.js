@@ -15,6 +15,17 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // Iter 412 · Vitest JSX runtime fix: Vitest's esbuild transform
+  // defaults to the CLASSIC JSX runtime (React.createElement), but
+  // ~70 src .jsx files (incl. App.jsx, ChatComposer.jsx,
+  // LazyVideo.jsx) use the modern automatic runtime and never
+  // `import React`. Under classic transform they throw
+  // "ReferenceError: React is not defined" the moment they render
+  // (e.g. every Landing.comparisonCards test via LazyVideo).
+  // The Vite build already uses the automatic runtime (via
+  // @vitejs/plugin-react), so this only aligns the test transform
+  // with the shipped bundle — it changes no component behaviour.
+  esbuild: { jsx: "automatic" },
   test: {
     environment: "jsdom",
     globals: true,

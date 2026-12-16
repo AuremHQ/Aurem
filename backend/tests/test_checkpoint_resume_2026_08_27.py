@@ -282,10 +282,24 @@ class TestResumedEditsStillPassThroughVanguard:
     def test_git_worker_persist_is_after_vanguard_block(self):
         """In _run_task_with_git, the pending_edits persist call must
         come AFTER the Vanguard verify_patch call (so the persisted
-        edits are already Vanguard-vetted)."""
+        edits are already Vanguard-vetted).
+
+        2026-12-07 — _run_task_with_git is now a thin delegate to the
+        unified pipeline _run_task_via_api (commit_mode="git"); the
+        verify + persist steps live there, not in the delegate. The
+        invariant is checked on the pipeline the git path actually
+        runs, plus a delegation check so the git path cannot silently
+        diverge from it."""
         import inspect
         from routers import cto_projects as m
-        src = inspect.getsource(m._run_task_with_git)
+        git_src = inspect.getsource(m._run_task_with_git)
+        assert "_run_task_via_api" in git_src, (
+            "git worker must delegate to the unified pipeline"
+        )
+        assert 'commit_mode="git"' in git_src or "commit_mode='git'" in git_src, (
+            "git worker must select the git commit mechanism"
+        )
+        src = inspect.getsource(m._run_task_via_api)
         idx_vanguard = src.find("verify_patch(")
         idx_persist  = src.find('"pending_edits":')
         assert idx_vanguard != -1, "verify_patch call not found in git worker"
@@ -315,10 +329,19 @@ class TestResumedEditsStillPassThroughVanguard:
     def test_resume_branch_does_not_short_circuit_vanguard(self):
         """The resume_edits branch in both workers must fall through
         to the same downstream verify pipeline (no early return / no
-        skip of verify_patch inside the resume branch itself)."""
+        skip of verify_patch inside the resume branch itself).
+
+        2026-12-07 — _run_task_with_git is now a thin delegate to the
+        unified pipeline _run_task_via_api (commit_mode="git"); the
+        resume branch lives in the pipeline. Checked there, plus a
+        delegation check so the git path cannot silently diverge."""
         import inspect
         from routers import cto_projects as m
-        for fn in (m._run_task_via_api, m._run_task_with_git):
+        git_src = inspect.getsource(m._run_task_with_git)
+        assert "_run_task_via_api" in git_src, (
+            "_run_task_with_git must delegate to the unified pipeline"
+        )
+        for fn in (m._run_task_via_api,):
             src = inspect.getsource(fn)
             # Locate the resume branch header.
             marker = 'if resume_edits and resume_edits.get("edits"):'

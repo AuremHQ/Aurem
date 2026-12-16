@@ -1,239 +1,116 @@
 """
 test_iter212b_verify_pat_endpoint.py
 
-Iter 212 follow-up — Debounced PAT verification before project connect.
-
-Contract for POST /api/aurem-dev/cto/projects/verify-pat:
-  • Stateless — no DB write, no project lookup.
-  • Auth required (logged-in builder).
-  • Uniform JSON shape; HTTP 200 always; error encoded in `ok` + `error`.
-  • Maps GitHub status codes to typed errors:
-      bad_format / bad_repo  → 4xx-like local validation
-      invalid_token          → GitHub 401
-      missing_scope          → GitHub 403 or scope-missing on 200
-      repo_not_found         → GitHub 404
-      network_error          → httpx.RequestError
+Contract for POST /api/aurem-dev/cto/projects/verify-pat after the
+2026-06 PAT removal (rewritten, not deleted — the endpoint is kept as an
+honest rejection for stale callers):
+  • PAT validation is permanently retired: every body → HTTP-200-shaped
+    {"ok": False, "error": "pat_not_supported"} pointing at the GitHub App.
+  • Auth is still required (current_dev runs first; its HTTPException
+    propagates).
+  • It must NEVER contact GitHub and NEVER echo the submitted token.
+  • Any legacy body shape (repo / github_url / pat, or none) is accepted
+    so a stale caller sees the rejection, not a 422.
+The old per-status mapping (bad_format, invalid_token, missing_scope,
+repo_not_found, network_error) no longer exists and is asserted ABSENT.
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+_PAT = "ghp_abc12345678901234567890"
+_LEGACY_BODIES = [
+    {"repo": "badformat", "pat": "ghp_abc12345"},
+    {"repo": "octocat/Hello-World", "pat": "not_a_token"},
+    {"repo": "octocat/Hello-World", "pat": _PAT},
+    {"github_url": "https://github.com/octocat/Hello-World", "pat": _PAT},
+    {"repo": "", "pat": ""},
+    {"repo": "octocat/Hellö-Wörld-日本", "pat": _PAT},
+    {"pat": "x" * 5000},
+    {},
+]
+_RETIRED_ERRORS = {"bad_repo", "bad_format", "invalid_token",
+                   "missing_scope", "repo_not_found", "network_error"}
 
-def _mk_response(status_code: int, json_data=None, scopes_hdr: str = ""):
-    class _Resp:
-        def __init__(self, sc, j, sh):
-            self.status_code = sc
-            self._json = j or {}
-            self.headers = {"X-OAuth-Scopes": sh} if sh else {}
 
-        def json(self):
-            return self._json
-
-    return _Resp(status_code, json_data, scopes_hdr)
+class _NoNetwork:
+    """httpx.AsyncClient stand-in that fails the test if GitHub is called."""
+    def __init__(self, *a, **k):
+        raise AssertionError("verify-pat must not open an HTTP client")
 
 
-# ── Local format gates ────────────────────────────────────────────
+async def _call(body: dict, user=None):
+    from routers.cto_projects import VerifyPatBody, verify_pat
+    with patch("routers.cto_projects.current_dev",
+               new=AsyncMock(return_value=user or {"user_id": "u1"})), \
+         patch("httpx.AsyncClient", _NoNetwork):
+        return await verify_pat(VerifyPatBody(**body), authorization="Bearer x")
+
 
 @pytest.mark.asyncio
-async def test_verify_pat_rejects_bad_repo_format():
-    from routers.cto_projects import verify_pat, VerifyPatBody
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})):
-        out = await verify_pat(
-            VerifyPatBody(repo="badformat", pat="ghp_abc12345"),
-            authorization="Bearer x",
-        )
+@pytest.mark.parametrize("body", _LEGACY_BODIES)
+async def test_verify_pat_rejects_every_legacy_body_as_not_supported(body):
+    out = await _call(body)
     assert out["ok"] is False
-    assert out["error"] == "bad_repo"
+    assert out["error"] == "pat_not_supported"
+    assert "GitHub App" in out["detail"]
 
 
 @pytest.mark.asyncio
-async def test_verify_pat_rejects_bad_token_format():
-    from routers.cto_projects import verify_pat, VerifyPatBody
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})):
-        out = await verify_pat(
-            VerifyPatBody(repo="octocat/Hello-World", pat="not_a_token"),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is False
-    assert out["error"] == "bad_format"
-
-
-# ── GitHub status code mapping ────────────────────────────────────
-
-@pytest.mark.asyncio
-async def test_verify_pat_success_with_repo_scope():
-    from routers import cto_projects
-    fake_resp = _mk_response(
-        200, json_data={"full_name": "octocat/Hello-World", "private": False},
-        scopes_hdr="repo, read:org",
-    )
-
-    class _C:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, *a, **k): return fake_resp
-
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})), \
-         patch("httpx.AsyncClient", return_value=_C()):
-        out = await cto_projects.verify_pat(
-            cto_projects.VerifyPatBody(repo="octocat/Hello-World",
-                                       pat="ghp_abc12345678901234567890"),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is True
-    assert "repo" in out["scopes"]
-    assert out["full_name"] == "octocat/Hello-World"
+@pytest.mark.parametrize("body", _LEGACY_BODIES)
+async def test_verify_pat_never_returns_a_retired_error_code(body):
+    out = await _call(body)
+    assert out["error"] not in _RETIRED_ERRORS
 
 
 @pytest.mark.asyncio
-async def test_verify_pat_200_but_missing_repo_scope():
-    from routers import cto_projects
-    fake_resp = _mk_response(
-        200, json_data={"full_name": "octocat/Hello-World"},
-        scopes_hdr="read:user, gist",  # `repo` is NOT in scopes
-    )
-
-    class _C:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, *a, **k): return fake_resp
-
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})), \
-         patch("httpx.AsyncClient", return_value=_C()):
-        out = await cto_projects.verify_pat(
-            cto_projects.VerifyPatBody(repo="octocat/Hello-World",
-                                       pat="ghp_abc12345678901234567890"),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is False
-    assert out["error"] == "missing_scope"
-    assert out["has_scopes"] == ["read:user", "gist"]
+async def test_verify_pat_never_echoes_the_submitted_token():
+    out = await _call({"repo": "octocat/Hello-World", "pat": _PAT})
+    assert _PAT not in json.dumps(out)
+    assert "ghp_" not in json.dumps(out)
 
 
 @pytest.mark.asyncio
-async def test_verify_pat_200_fine_grained_no_scope_header():
-    """Fine-grained PATs don't send X-OAuth-Scopes. Treat 200 as proof
-    of access and report empty scopes list."""
-    from routers import cto_projects
-    fake_resp = _mk_response(
-        200, json_data={"full_name": "octocat/Hello-World", "private": True},
-        scopes_hdr="",
-    )
+async def test_verify_pat_requires_auth_and_propagates_401():
+    from fastapi import HTTPException
 
-    class _C:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, *a, **k): return fake_resp
-
+    from routers.cto_projects import VerifyPatBody, verify_pat
     with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})), \
-         patch("httpx.AsyncClient", return_value=_C()):
-        out = await cto_projects.verify_pat(
-            cto_projects.VerifyPatBody(
-                repo="octocat/Hello-World",
-                pat="github_pat_11AABBCCDD_finegrained1234567890",
-            ),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is True
-    assert out["scopes"] == []
-    assert out["private"] is True
+               new=AsyncMock(side_effect=HTTPException(401, "no auth"))), \
+            pytest.raises(HTTPException) as ei:
+        await verify_pat(VerifyPatBody(pat=_PAT), authorization=None)
+    assert ei.value.status_code == 401
 
 
 @pytest.mark.asyncio
-async def test_verify_pat_401_invalid_token():
-    from routers import cto_projects
-    fake_resp = _mk_response(401)
-
-    class _C:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, *a, **k): return fake_resp
-
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})), \
-         patch("httpx.AsyncClient", return_value=_C()):
-        out = await cto_projects.verify_pat(
-            cto_projects.VerifyPatBody(repo="octocat/Hello-World",
-                                       pat="ghp_abc12345678901234567890"),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is False
-    assert out["error"] == "invalid_token"
+async def test_verify_pat_checks_auth_before_anything_else():
+    from routers.cto_projects import VerifyPatBody, verify_pat
+    auth = AsyncMock(return_value={"user_id": "u1"})
+    with patch("routers.cto_projects.current_dev", new=auth):
+        await verify_pat(VerifyPatBody(), authorization="Bearer x")
+    auth.assert_awaited_once_with("Bearer x")
 
 
 @pytest.mark.asyncio
-async def test_verify_pat_403_missing_scope():
-    from routers import cto_projects
-    fake_resp = _mk_response(403, scopes_hdr="read:user")
-
-    class _C:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, *a, **k): return fake_resp
-
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})), \
-         patch("httpx.AsyncClient", return_value=_C()):
-        out = await cto_projects.verify_pat(
-            cto_projects.VerifyPatBody(repo="octocat/Hello-World",
-                                       pat="ghp_abc12345678901234567890"),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is False
-    assert out["error"] == "missing_scope"
+async def test_verify_pat_is_stateless_no_db_access():
+    # Rejection must not touch Mongo: patch require_db to explode.
+    with patch("routers.cto_projects.require_db",
+               side_effect=AssertionError("db touched"), create=True):
+        out = await _call({"repo": "octocat/Hello-World", "pat": _PAT})
+    assert out["error"] == "pat_not_supported"
 
 
 @pytest.mark.asyncio
-async def test_verify_pat_404_repo_not_found():
-    from routers import cto_projects
-    fake_resp = _mk_response(404)
+async def test_verify_pat_mongo_operator_in_fields_is_inert():
+    from pydantic import ValidationError
 
-    class _C:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, *a, **k): return fake_resp
-
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})), \
-         patch("httpx.AsyncClient", return_value=_C()):
-        out = await cto_projects.verify_pat(
-            cto_projects.VerifyPatBody(repo="ghost/missing",
-                                       pat="ghp_abc12345678901234567890"),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is False
-    assert out["error"] == "repo_not_found"
-
-
-@pytest.mark.asyncio
-async def test_verify_pat_network_error_returns_typed_error():
-    import httpx
-    from routers import cto_projects
-
-    class _C:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, *a, **k):
-            raise httpx.ConnectError("boom")
-
-    with patch("routers.cto_projects.current_dev",
-               new=AsyncMock(return_value={"user_id": "u1"})), \
-         patch("httpx.AsyncClient", return_value=_C()):
-        out = await cto_projects.verify_pat(
-            cto_projects.VerifyPatBody(repo="octocat/Hello-World",
-                                       pat="ghp_abc12345678901234567890"),
-            authorization="Bearer x",
-        )
-    assert out["ok"] is False
-    assert out["error"] == "network_error"
+    from routers.cto_projects import VerifyPatBody
+    with pytest.raises(ValidationError):
+        VerifyPatBody(repo={"$ne": None}, pat={"$gt": ""})
 
 
 # ── Frontend wiring lock-in ───────────────────────────────────────
