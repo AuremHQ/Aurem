@@ -221,3 +221,18 @@ def test_no_hardcoded_claude_or_glm_in_scanned_files():
             f"services.llm — every file listing hard-coded slugs must "
             f"resolve through SSOT."
         )
+
+
+_ORIGINAL = {}
+
+
+def test_regression_iter_ci_hang_a_purge_replaces_module():
+    from services import vanguard_config as before
+    _ORIGINAL["mod"] = before
+    _fresh_import("services.vanguard_config")
+    assert sys.modules["services.vanguard_config"] is not before
+
+
+def test_regression_iter_ci_hang_b_purge_is_undone_for_next_test():
+    # Runs after _a: the fixture must have put the original module back.
+    assert sys.modules["services.vanguard_config"] is _ORIGINAL["mod"]
