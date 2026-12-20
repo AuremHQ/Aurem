@@ -205,8 +205,8 @@ async def test_connection_test_is_read_only_and_reports_the_project_count(world)
     async with _http(world) as http:
         await _put(http, {"api_url": "http://deployer.test", "api_key": KEY, "enabled": True})
         r = await http.post(BASE + "/test", headers=_tok("adm"))
-    assert r.status_code == 200 and r.json() == {"ok": True, "health": True, "projects": 1}
-    assert [(q.method, q.url.path) for q in world.server.requests] == [("GET", "/health"), ("GET", "/projects")]
+    assert r.status_code == 200 and r.json() == {"ok": True, "health": True, "projects": 1, "org_ids": ["org_ora"], "org_match": None}
+    assert [(q.method, q.url.path) for q in world.server.requests] == [("GET", "/health"), ("GET", "/projects"), ("GET", "/orgs")]
     assert world.server.requests[1].headers["authorization"] == f"Bearer {KEY}"
 
 

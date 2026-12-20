@@ -98,6 +98,17 @@ def is_configured() -> bool:
     return bool(_key_or_none())
 
 
+def expected_org_id() -> str | None:
+    """Org the key MUST belong to (AUREM_DEPLOY_ORG_ID), or None if unset.
+
+    Dec 6-14 a key for the wrong org (org_default) was set and nothing
+    noticed. When this is set, linking refuses any other org. Unset keeps
+    old behaviour so prod does not break before ops sets it.
+    """
+    raw = (os.environ.get("AUREM_DEPLOY_ORG_ID") or "").strip()
+    return raw if raw and _ID_RE.fullmatch(raw) else None
+
+
 def base_url() -> str:
     raw = (os.environ.get("AUREM_DEPLOY_API_URL") or "").strip() or _RUNTIME["url"] or DEFAULT_BASE_URL
     parts = urlsplit(raw)
@@ -217,15 +228,47 @@ async def health() -> bool:
     return isinstance(data, dict) and data.get("ok") is True
 
 
-async def create_project(name: str, repo_url: str, branch: str = "main") -> dict:
+SEAT_PLANS = ("free", "starter", "pro", "team")
+
+
+async def list_orgs(*, ignore_switch: bool = False) -> list[dict]:
+    """GET /orgs. An enterprise key sees exactly its own org: the org check."""
+    _api_key(ignore_switch)
+    return _as_list(await _request("GET", "/orgs", retry=True, ignore_switch=ignore_switch), "orgs")
+
+
+async def register_seat(org_id: str, external_user_id: str, plan: str) -> dict:
+    """POST /orgs/{id}/seats. Idempotent upsert on the deployer; sent once."""
+    oid = _check_id(org_id, "org id")
+    uid = _check_id(external_user_id, "user id")
+    if plan not in SEAT_PLANS:
+        raise AuremDeployError("Invalid seat plan.")
+    _api_key()
+    return _as_dict(await _request(
+        "POST", f"/orgs/{oid}/seats",
+        json_body={"external_user_id": uid, "plan": plan}))
+
+
+async def seat_usage(org_id: str, external_user_id: str) -> dict:
+    oid = _check_id(org_id, "org id")
+    uid = _check_id(external_user_id, "user id")
+    _api_key()
+    return _as_dict(await _request(
+        "GET", f"/orgs/{oid}/seats/{uid}/usage", retry=True))
+
+
+async def create_project(name: str, repo_url: str, branch: str = "main",
+                         seat: str | None = None) -> dict:
     """POST /projects. Sent once, never retried (a repeat could duplicate)."""
     if not isinstance(name, str) or not 1 <= len(name) <= 64:
         raise AuremDeployError("Invalid project name.")
     if not isinstance(repo_url, str) or not isinstance(branch, str):
         raise AuremDeployError("Invalid repository or branch.")
+    body: dict[str, Any] = {"name": name, "repo_url": repo_url, "branch": branch}
+    if seat is not None:
+        body["seat"] = _check_id(seat, "user id")
     _api_key()
-    data = _as_dict(await _request(
-        "POST", "/projects", json_body={"name": name, "repo_url": repo_url, "branch": branch}))
+    data = _as_dict(await _request("POST", "/projects", json_body=body))
     if not isinstance(data.get("id"), str) or not data["id"]:
         raise AuremDeployError("Aurem Deploy did not return a project id.")
     return data
