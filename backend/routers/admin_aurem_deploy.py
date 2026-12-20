@@ -82,6 +82,11 @@ async def test_connection(admin: Annotated[dict, Depends(require_admin_dep)]):
         return {"ok": False, "stage": "health", "error": "Aurem Deploy did not answer on /health."}
     try:
         rows = await client.list_projects(ignore_switch=True)
+        orgs = await client.list_orgs(ignore_switch=True)
     except client.AuremDeployError as exc:
         return {"ok": False, "stage": "projects", "error": exc.message}
-    return {"ok": True, "health": True, "projects": len(rows)}
+    org_ids = sorted({o["id"] for o in orgs if isinstance(o.get("id"), str)})
+    expected = client.expected_org_id()
+    return {"ok": True, "health": True, "projects": len(rows),
+            "org_ids": org_ids,
+            "org_match": (org_ids == [expected]) if expected else None}

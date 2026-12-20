@@ -94,11 +94,14 @@ AUREM_ORG_NAME, AUREM_ORG_GITHUB_APP_TOKEN,
 AUREM_CANARY_REPO_OWNER, AUREM_CANARY_REPO_NAME, AUREM_CANARY_BRANCH
 ```
 
-Aurem Deploy (added 2026-12-06, `routers/aurem_deploy.py`) — **not set anywhere yet**, so
-the deploy routes answer 503 and the app still boots. Set on the VPS that runs Ora:
+Aurem Deploy (added 2026-12-06, `routers/aurem_deploy.py`) — key set in Ora prod
+2026-12-14 (enterprise org ORA by Aurem). Set on the VPS that runs Ora:
 ```
 AUREM_DEPLOY_API_KEY            required; the deployer API key (value lives in
                                 /srv/aurem-deploy/config/env/aurem-prod.env). Never log or commit it.
+AUREM_DEPLOY_ORG_ID             required for org-check + seat wiring; the enterprise
+                                org id the key must belong to (GET /orgs must return
+                                exactly it, else linking refuses). Unset = old behaviour.
 AUREM_DEPLOY_API_URL            optional; default http://127.0.0.1:8900 (deployer's localhost listener).
                                 The private Tailscale address (http://100.126.216.73) is also valid,
                                 verify it from Ora's backend first.

@@ -26,6 +26,8 @@ class FakeDeployerServer:
         self.get_deploy_403 = False
         self.get_deploy_raises: Exception | None = None
         self.project_extra: dict = {}
+        self.org_id = "org_ora"
+        self.seats: dict[str, dict] = {}
 
     def calls(self, method: str, path_prefix: str) -> list[httpx.Request]:
         return [r for r in self.requests if r.method == method and r.url.path.startswith(path_prefix)]
@@ -39,12 +41,20 @@ class FakeDeployerServer:
         body = json.loads(req.content) if req.content else {}
         if path == "/health":
             return httpx.Response(200, json={"ok": True})
+        if path == "/orgs" and method == "GET":
+            return httpx.Response(200, json=[{"id": self.org_id, "name": "ORA by Aurem"}])
+        parts0 = path.strip("/").split("/")
+        if len(parts0) == 3 and parts0[0] == "orgs" and parts0[2] == "seats" and method == "POST":
+            if parts0[1] != self.org_id:
+                return httpx.Response(404, json={})
+            self.seats[body["external_user_id"]] = dict(body)
+            return httpx.Response(201, json=body)
         if path == "/projects" and method == "GET":
             return httpx.Response(200, json=list(self.projects.values()))
         if path == "/projects" and method == "POST":
             self.n += 1
             pid = f"dp_{self.n}"
-            self.projects[pid] = {"id": pid, **body, "org_id": "org_ora"}
+            self.projects[pid] = {"id": pid, **body, "org_id": self.org_id}
             return httpx.Response(201, json=self.projects[pid])
         parts = path.strip("/").split("/")
         if parts[0] == "projects" and len(parts) == 2 and method == "GET":

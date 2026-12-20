@@ -186,15 +186,21 @@ class FakeDeployer:
         self.project_payload: dict = {}
         self.n = 0
 
-    async def create_project(self, name, repo_url, branch="main"):
+    async def create_project(self, name, repo_url, branch="main", seat=None):
         await asyncio.sleep(0.01)  # yield so concurrent callers interleave
         if self.fail_create:
             raise self.fail_create
         self.n += 1
-        row = {"id": f"dp_{self.n}", "name": name, "repo_url": repo_url, "branch": branch, "org_id": "org_ora"}
+        row = {"id": f"dp_{self.n}", "name": name, "repo_url": repo_url, "branch": branch, "org_id": "org_ora", "seat": seat}
         self.created.append(row)
         self.projects.append(row)
         return row
+
+    async def list_orgs(self, *, ignore_switch=False):
+        return [{"id": "org_ora", "name": "ORA by Aurem"}]
+
+    async def register_seat(self, org_id, external_user_id, plan):
+        return {"external_user_id": external_user_id, "plan": plan}
 
     async def list_projects(self):
         await asyncio.sleep(0)
@@ -222,7 +228,7 @@ class FakeDeployer:
 @pytest.fixture
 def dep(monkeypatch):
     f = FakeDeployer()
-    for name in ("create_project", "list_projects", "trigger_deploy", "get_deploy", "get_project"):
+    for name in ("create_project", "list_projects", "list_orgs", "register_seat", "trigger_deploy", "get_deploy", "get_project"):
         monkeypatch.setattr(client, name, getattr(f, name))
     monkeypatch.setattr(client, "is_configured", lambda: True)
     return f

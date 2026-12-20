@@ -134,6 +134,45 @@ def _find_by_name(rows: list[dict], name: str, repo_url: str) -> dict | None:
     return None
 
 
+async def _verified_org_id() -> str | None:
+    """The key's own org, checked against AUREM_DEPLOY_ORG_ID when set.
+
+    An enterprise key sees exactly one org via GET /orgs. A mismatch means
+    the wrong key is configured (the Dec 6-14 org_default incident): refuse
+    before creating anything. No orgs readable + no expectation = old
+    behaviour (None, no seat wiring).
+    """
+    expected = client.expected_org_id()
+    try:
+        orgs = await client.list_orgs()
+    except client.AuremDeployForbidden:
+        orgs = []
+    except client.AuremDeployNotConfigured:
+        if expected:
+            raise
+        return None
+    ids = [o.get("id") for o in orgs if isinstance(o.get("id"), str)]
+    if expected:
+        if ids != [expected]:
+            raise AuremDeployError(
+                "Aurem Deploy key belongs to the wrong organisation.", 502)
+        return expected
+    return ids[0] if len(ids) == 1 else None
+
+
+_SEAT_PLAN_BY_TIER = {"free": "free", "starter": "starter", "pro": "pro",
+                      "team": "team", "business": "team"}
+
+
+async def _seat_plan(db, uid: str) -> str:
+    try:
+        row = await db.dev_users.find_one({"user_id": uid}, {"_id": 0, "tier": 1})
+    except Exception:  # plan lookup must never block a deploy
+        row = None
+    tier = str((row or {}).get("tier") or "").lower()
+    return _SEAT_PLAN_BY_TIER.get(tier, "free")
+
+
 async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict) -> str:
     try:
         repo_url = build_repo_url(fresh.get("github_owner"), fresh.get("github_repo"))
@@ -141,13 +180,24 @@ async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict) -> str
         name = deployer_project_name(pid)
     except ValueError:
         raise AuremDeployError("This project's repository can't be deployed with Aurem Deploy.", 422) from None
+    org_id = await _verified_org_id()
     match = _find_by_name(await _existing_projects(), name, repo_url)
+    if match is not None and org_id and match.get("org_id") not in (None, org_id):
+        raise AuremDeployError(
+            "Aurem Deploy key belongs to the wrong organisation.", 502)
     if match is None:
-        match = await client.create_project(name, repo_url, branch)
+        seat = None
+        if org_id:
+            await client.register_seat(org_id, uid, await _seat_plan(db, uid))
+            seat = uid
+        match = await client.create_project(name, repo_url, branch, seat=seat)
     dpid = _valid_deployer_id(match.get("id"))
     if not dpid:
         raise AuremDeployError("Aurem Deploy returned an unusable project id.")
-    org = match.get("org_id")
+    org = match.get("org_id") or org_id
+    if org_id and org != org_id:
+        raise AuremDeployError(
+            "Aurem Deploy key belongs to the wrong organisation.", 502)
     await db.cto_projects.update_one(
         {"project_id": pid, "user_id": uid, "aurem_deploy_link_claim": token},
         {"$set": {"aurem_deploy_project_id": dpid,
