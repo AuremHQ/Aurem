@@ -2,6 +2,9 @@
 routers/aurem_deploy.py - deploy an Ora project through Aurem Deploy.
 
   POST /projects/{project_id}/deploy                 start (or return the in-flight) deploy
+  GET  /projects/{project_id}/domains                custom domains on the hosting platform
+  POST /projects/{project_id}/domains                add a custom domain (TXT verify next)
+  POST /projects/{project_id}/domains/{id}/verify    prove ownership via the TXT record
   GET  /projects/{project_id}/deploys                Ora's own record of this project's deploys
   GET  /projects/{project_id}/deploy/{deploy_id}     refresh + return one deploy (status, steps, live URL)
 
@@ -26,7 +29,7 @@ from __future__ import annotations
 import logging
 import re
 
-from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi import APIRouter, Body, Header, HTTPException, Response
 
 from cto_services.auth import current_dev
 from cto_services.db import require_db
@@ -107,7 +110,7 @@ async def _authorize(authorization: str | None, level: str, project_id: str, *,
     project = await _owned_project(db, account, project_id)
     rec = await _owned_deploy(db, account, project_id, deploy_id) if deploy_id is not None else None
     await _ensure_available(db)
-    limit = DEPLOY_RATE_PER_MIN if kind == "deploy" else READ_RATE_PER_MIN
+    limit = DEPLOY_RATE_PER_MIN if kind in ("deploy", "domain-write") else READ_RATE_PER_MIN
     if not await check_rate_limit_async(f"aurem-{kind}:{account}:{project_id}", limit):
         raise HTTPException(429, "Too many requests. Try again in a minute.")
     return db, project, rec
@@ -160,6 +163,41 @@ async def get_deploy(project_id: str, deploy_id: str,
                      project_id, deploy_id, type(exc).__name__)
         raise HTTPException(500, "Couldn't read the deploy status.") from None
     return {"ok": True, **svc.public_view(out)}
+
+
+# ── custom domains: same enterprise connect, every user, own project ──
+@router.get("/{project_id}/domains")
+async def list_domains(project_id: str, authorization: str | None = Header(None)) -> dict:
+    db, project, _ = await _authorize(authorization, "read", project_id, kind="read")
+    try:
+        return {"ok": True, "domains": await svc.list_domains(db, project)}
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+
+
+@router.post("/{project_id}/domains", status_code=201)
+async def add_domain(project_id: str, body: dict = Body(...),
+                     authorization: str | None = Header(None)) -> dict:
+    db, project, _ = await _authorize(authorization, "write", project_id, kind="domain-write")
+    domain = body.get("domain") if isinstance(body, dict) else None
+    if not isinstance(domain, str) or not domain.strip():
+        raise HTTPException(422, "Enter a domain like app.example.com.")
+    try:
+        return {"ok": True, "domain": await svc.add_domain(db, project, domain)}
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+
+
+@router.post("/{project_id}/domains/{domain_id}/verify")
+async def verify_domain(project_id: str, domain_id: str,
+                        authorization: str | None = Header(None)) -> dict:
+    db, project, _ = await _authorize(authorization, "write", project_id, kind="domain-write")
+    if not _DEPLOY_ID_RE.fullmatch(domain_id or ""):
+        raise _no_access()
+    try:
+        return {"ok": True, **await svc.verify_domain(db, project, domain_id)}
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
 
 
 @public_router.get("/availability")

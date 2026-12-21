@@ -41,6 +41,7 @@ _MAX_LIST = 50
 
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
+_DOMAIN_RE = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}")
 
 # Tests swap this for an httpx.MockTransport; production leaves it None.
 _TRANSPORT: httpx.AsyncBaseTransport | None = None
@@ -330,3 +331,39 @@ async def get_deploy(deploy_id: str, project_id: str | None = None) -> dict:
         if did in (row.get("id"), row.get("deploy_id")):
             return {**row, "degraded": True, "degraded_reason": "deployer_get_deploy_403"}
     raise AuremDeployError("That deploy was not found in the deployer's list.", 404)
+
+
+# ── custom domains (enterprise API: every enterprise user, own project) ──
+def _check_domain(value: Any) -> str:
+    if not isinstance(value, str):
+        raise AuremDeployError("Invalid domain.", 422)
+    domain = value.strip().lower().rstrip(".")
+    if len(domain) > 253 or not _DOMAIN_RE.fullmatch(domain):
+        raise AuremDeployError("Enter a domain like app.example.com.", 422)
+    return domain
+
+
+async def list_project_domains(project_id: str) -> list[dict]:
+    """GET /projects/{id}/domains on the hosting platform."""
+    pid = _check_id(project_id, "project id")
+    _api_key()
+    data = await _request("GET", f"/projects/{pid}/domains", retry=True)
+    return _as_list(data, "domains")
+
+
+async def add_project_domain(project_id: str, domain: str) -> dict:
+    """POST /projects/{id}/domains. Sent once, never retried."""
+    pid = _check_id(project_id, "project id")
+    checked = _check_domain(domain)
+    _api_key()
+    return _as_dict(await _request(
+        "POST", f"/projects/{pid}/domains", json_body={"domain": checked}))
+
+
+async def verify_project_domain(project_id: str, domain_id: str) -> dict:
+    """POST /projects/{id}/domains/{domain_id}/verify (TXT check)."""
+    pid = _check_id(project_id, "project id")
+    did = _check_id(domain_id, "domain id")
+    _api_key()
+    return _as_dict(await _request(
+        "POST", f"/projects/{pid}/domains/{did}/verify", json_body={}))
