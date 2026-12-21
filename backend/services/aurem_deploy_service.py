@@ -334,3 +334,54 @@ async def refresh_deploy(db, rec: dict, project: dict | None = None) -> dict:
     await db.cto_projects.update_one(
         {"project_id": rec["project_id"], "user_id": rec["user_id"]}, {"$set": proj_set})
     return {**rec, **updates}
+
+
+# ── custom domains (same enterprise connect, every user, own project) ──
+def public_domain_view(row: Any) -> dict | None:
+    """Whitelisted domain row for the browser. Anything unexpected in
+    the deployer payload is dropped, never passed through."""
+    if not isinstance(row, dict):
+        return None
+    domain = row.get("domain")
+    if not isinstance(domain, str) or not domain or len(domain) > 253:
+        return None
+    records = []
+    for rec in row.get("dns_records") or []:
+        if not isinstance(rec, dict):
+            continue
+        rtype, host, value = rec.get("type"), rec.get("host"), rec.get("value")
+        if rtype in ("A", "TXT") and isinstance(host, str) and isinstance(value, str):
+            records.append({"type": rtype, "host": clean_text(host, 253),
+                            "value": clean_text(value, 512)})
+    return {
+        "id": clean_text(row.get("id"), 128) if isinstance(row.get("id"), str) else None,
+        "domain": clean_text(domain, 253),
+        "source": row.get("source") if row.get("source") in ("custom", "default", "caddy") else "custom",
+        "verified": bool(row.get("verified_at")),
+        "txt_host": clean_text(row.get("txt_host"), 253) if isinstance(row.get("txt_host"), str) else None,
+        "txt_value": clean_text(row.get("txt_value"), 512) if isinstance(row.get("txt_value"), str) else None,
+        "dns_records": records,
+    }
+
+
+async def list_domains(db, project: dict) -> list[dict]:
+    dpid = await ensure_linked(db, project)
+    rows = await client.list_project_domains(dpid)
+    return [v for v in (public_domain_view(r) for r in rows) if v]
+
+
+async def add_domain(db, project: dict, domain: str) -> dict:
+    dpid = await ensure_linked(db, project)
+    row = await client.add_project_domain(dpid, domain)
+    view = public_domain_view(row)
+    if view is None:
+        raise AuremDeployError("Aurem Deploy returned an unusable domain.", 502)
+    return view
+
+
+async def verify_domain(db, project: dict, domain_id: str) -> dict:
+    dpid = await ensure_linked(db, project)
+    out = await client.verify_project_domain(dpid, domain_id)
+    return {"verified": bool(out.get("verified")),
+            "reason": clean_text(out.get("reason"), 64) if isinstance(out.get("reason"), str) else None,
+            "domain": public_domain_view(out.get("domain"))}

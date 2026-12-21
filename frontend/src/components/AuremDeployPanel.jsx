@@ -15,7 +15,7 @@
  *     and stops on unmount / project switch.
  */
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Rocket } from "lucide-react";
+import { Rocket, Globe } from "lucide-react";
 import { api } from "../lib/api";
 
 export const POLL_MS = 3000;
@@ -62,6 +62,10 @@ export default function AuremDeployPanel({ project }) {
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+  const [domains, setDomains] = useState([]);
+  const [domainInput, setDomainInput] = useState("");
+  const [domainBusy, setDomainBusy] = useState(false);
+  const [domainError, setDomainError] = useState("");
   const runRef = useRef(0);        // bumps on project switch / unmount: stale answers are ignored
   const timerRef = useRef(null);
   const inFlightRef = useRef(false);
@@ -117,6 +121,11 @@ export default function AuremDeployPanel({ project }) {
         if (runRef.current !== run) return;
         if (e?.response?.status === 503) setUnavailable(true);
       }
+      try {
+        const r = await api.get(`/projects/${projectId}/domains`);
+        if (runRef.current !== run) return;
+        setDomains(Array.isArray(r.data?.domains) ? r.data.domains : []);
+      } catch { /* domains list is best-effort until first deploy links the project */ }
     })();
     return () => {
       runRef.current += 1;
@@ -143,6 +152,43 @@ export default function AuremDeployPanel({ project }) {
     } finally {
       inFlightRef.current = false;
       if (runRef.current === run) setBusy(false);
+    }
+  }
+
+  async function addDomain() {
+    const domain = domainInput.trim().toLowerCase();
+    if (!domain || domainBusy || unavailable || !projectId) return;
+    setDomainBusy(true);
+    setDomainError("");
+    try {
+      const r = await api.post(`/projects/${projectId}/domains`, { domain });
+      if (r.data?.domain) setDomains((prev) => [...prev.filter((d) => d.domain !== r.data.domain.domain), r.data.domain]);
+      setDomainInput("");
+    } catch (e) {
+      setDomainError(e?.response?.status === 409
+        ? "That domain is unavailable."
+        : e?.response?.status === 422
+          ? "Enter a domain like app.example.com."
+          : "Couldn't add that domain. Please try again.");
+    } finally {
+      setDomainBusy(false);
+    }
+  }
+
+  async function verifyDomain(domainId) {
+    if (!domainId || domainBusy || !projectId) return;
+    setDomainBusy(true);
+    setDomainError("");
+    try {
+      const r = await api.post(`/projects/${projectId}/domains/${domainId}/verify`);
+      if (r.data?.domain) {
+        setDomains((prev) => prev.map((d) => (d.id === domainId ? { ...d, ...r.data.domain, verified: !!r.data.verified } : d)));
+      }
+      if (!r.data?.verified) setDomainError("TXT record not found yet. Add the records below, wait a few minutes, then verify again.");
+    } catch {
+      setDomainError("Couldn't verify that domain. Please try again.");
+    } finally {
+      setDomainBusy(false);
     }
   }
 
@@ -214,6 +260,51 @@ export default function AuremDeployPanel({ project }) {
           )}
         </div>
       )}
+
+
+      <div data-testid="aurem-deploy-domains" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+        <div style={{ fontWeight: 600, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
+          <Globe size={13} /> Custom domain
+        </div>
+        <p style={{ fontSize: 12, color: "var(--text-faint)", margin: "4px 0 10px" }}>
+          Use your own domain for this project. Add it, copy the DNS records
+          into your DNS provider, then verify. HTTPS is automatic.
+        </p>
+        {domains.filter((d) => d.source === "custom").map((d) => (
+          <div key={d.id || d.domain} data-testid="aurem-deploy-domain" style={{ fontSize: 12, marginBottom: 10 }}>
+            <strong>{String(d.domain)}</strong>{" "}
+            <span style={{ color: "var(--text-faint)" }}>{d.verified ? "verified — live" : "pending verification"}</span>
+            {!d.verified && d.id && (
+              <button type="button" className="btn-ghost" data-testid="aurem-deploy-domain-verify"
+                style={{ marginLeft: 8, padding: "2px 8px", fontSize: 11 }}
+                disabled={domainBusy} onClick={() => verifyDomain(d.id)}>
+                Verify
+              </button>
+            )}
+            {!d.verified && Array.isArray(d.dns_records) && d.dns_records.length > 0 && (
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontFamily: "'JetBrains Mono', monospace", fontSize: 11 }}>
+                {d.dns_records.map((r, i) => (
+                  <li key={i}>{String(r.type)} {String(r.host)} {String(r.value)}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <input data-testid="aurem-deploy-domain-input" className="input" value={domainInput}
+            onChange={(e) => setDomainInput(e.target.value)}
+            placeholder="app.example.com" style={{ flex: "1 1 220px" }} />
+          <button type="button" className="btn-ghost" data-testid="aurem-deploy-domain-add"
+            disabled={domainBusy || unavailable || !domainInput.trim()} onClick={addDomain}>
+            Add custom domain
+          </button>
+        </div>
+        {domainError && (
+          <p data-testid="aurem-deploy-domain-error" role="alert" style={{ fontSize: 12, marginTop: 8, color: "var(--danger, #c0392b)" }}>
+            {domainError}
+          </p>
+        )}
+      </div>
 
       {timedOut && (
         <p data-testid="aurem-deploy-timeout" style={{ fontSize: 12, marginTop: 10, color: "var(--text-faint)" }}>

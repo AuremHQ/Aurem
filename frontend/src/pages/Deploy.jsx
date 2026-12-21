@@ -16,7 +16,7 @@
  *     a 3-field form.
  */
 import React, { useEffect, useState } from "react";
-import { Rocket, GitBranch, Server, History, KeyRound, Settings2, Cloud } from "lucide-react";
+import { Rocket, GitBranch, Server, History, KeyRound, Settings2, Cloud, Globe } from "lucide-react";
 import Shell, { PageHeader } from "../components/Shell";
 import RailShell from "../components/nav/RailShell";
 import HostedDeployWidget from "../components/HostedDeployWidget";
@@ -308,6 +308,30 @@ export default function Deploy() {
             </ul>
           )}
         </div>
+      </div>
+
+      {/* Custom domains live in ONE place only: the hosting enterprise
+          platform (Aurem Deploy), on each project's Domains tab. */}
+      <div className="card" data-testid="deploy-custom-domain" style={{ marginTop: 32, display: "grid", gap: 10, maxWidth: 720 }}>
+        <h3 style={{ fontSize: 14, color: "var(--text)", margin: 0, display: "flex", alignItems: "center", gap: 8 }}>
+          <Globe size={14} /> Custom domain
+        </h3>
+        <p style={{ fontSize: 12, color: "var(--text-faint)", margin: 0 }}>
+          Custom domains are managed on the hosting platform: open your
+          project there, go to the <strong>Domains</strong> tab, add the
+          domain, copy the DNS records it shows, then press Verify.
+          HTTPS is issued automatically.
+        </p>
+        <a
+          data-testid="deploy-open-hosting-platform"
+          className="btn-primary"
+          href="https://www.deploy.auremcto.com/app/projects.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ display: "inline-flex", alignItems: "center", gap: 6, textDecoration: "none", justifySelf: "start" }}
+        >
+          <Globe size={14} /> Open hosting platform
+        </a>
       </div>
 
       {/* Iter 147 — Hosted Deploy section. Was previously buried inside
