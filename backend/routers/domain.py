@@ -1,18 +1,15 @@
 """
 aurem_cto.routers.domain — Custom domain config.
 
-Lets a user attach their own apex domain (e.g. `app.example.com`) to
-their AUREM-hosted preview. Generates the DNS records they need to
-create, the Caddyfile snippet that pairs with them, and a verify-dig
-command so they can confirm propagation themselves. The actual TLS
-issuance is handled by Caddy at request time via Let's Encrypt; this
-router only persists config + serves the latest verification status
-that the dns_verification cron writes back.
+Custom domains are managed in ONE place only: the hosting enterprise
+platform (Aurem Deploy), on each project's Domains tab
+(https://www.deploy.auremcto.com/app/projects.html). Ora no longer
+accepts its own domain config — POST /config answers 410 pointing at
+the platform. GET /config and the verification status stay readable so
+any previously saved config can still be inspected.
 """
 from __future__ import annotations
 
-import re
-from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Header
@@ -23,14 +20,7 @@ from cto_services.db import require_db
 
 router = APIRouter(prefix="/domain", tags=["AUREM Domain"])
 
-DOMAIN_RE = re.compile(
-    r"^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$",
-    re.IGNORECASE,
-)
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+HOSTING_PLATFORM_PROJECTS_URL = "https://www.deploy.auremcto.com/app/projects.html"
 
 
 class DomainConfigBody(BaseModel):
@@ -59,6 +49,8 @@ def _payload(domain: str, ip: str, verification: dict | None = None) -> dict:
     )
     return {
         "configured":  True,
+        "managed_at":  "hosting_platform",
+        "hosting_platform_url": HOSTING_PLATFORM_PROJECTS_URL,
         "domain":      apex,
         "server_ip":   ip,
         "dns_records": dns_records,
@@ -84,7 +76,11 @@ async def get_config(authorization: str = Header(None)) -> dict[str, Any]:
         {"user_id": ctx["effective_account_id"]}, {"_id": 0},
     )
     if not row:
-        return {"configured": False}
+        return {
+            "configured": False,
+            "managed_at": "hosting_platform",
+            "hosting_platform_url": HOSTING_PLATFORM_PROJECTS_URL,
+        }
     return _payload(row.get("domain"), row.get("server_ip"),
                     verification=row.get("verification"))
 
@@ -95,29 +91,13 @@ async def save_config(body: DomainConfigBody,
     me = await current_dev(authorization)
     from services.team_permissions import check_permission
     db = require_db()
-    ctx = await check_permission(me, "domain", "write", db=db)
-    account_id = ctx["effective_account_id"]
-    dom = body.domain.strip().lower().rstrip(".")
-    if not DOMAIN_RE.match(dom):
-        raise HTTPException(400, "invalid_domain")
-    ip = body.server_ip.strip()
-    if len(ip) < 7 or " " in ip:
-        raise HTTPException(400, "invalid_ip")
-    await db.aurem_cto_domain_configs.update_one(
-        {"user_id": account_id},
-        {"$set": {
-            "user_id":    account_id,
-            "domain":     dom,
-            "server_ip":  ip,
-            "updated_at": _now_iso(),
-            "verification": {
-                "status": "pending", "last_check": None,
-                "apex_ip": None, "www_ip": None,
-            },
-        }},
-        upsert=True,
-    )
-    return _payload(dom, ip)
+    await check_permission(me, "domain", "write", db=db)
+    # One place only: new custom domains are added on the hosting
+    # enterprise platform (project -> Domains tab), never here.
+    raise HTTPException(410, {
+        "error": "custom_domains_managed_on_hosting_platform",
+        "hosting_platform_url": HOSTING_PLATFORM_PROJECTS_URL,
+    })
 
 
 @router.get("/verification/{domain}")
