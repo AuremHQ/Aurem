@@ -1571,8 +1571,6 @@ export default function Landing() {
             <div style={{ fontSize: 11, color: "var(--text-faint)", letterSpacing: "0.02em", marginBottom: 8 }}>Developers</div>
             <div className="footer-links" style={{ flexDirection: "column", alignItems: "flex-start", gap: 6 }}>
               <Link to="/developers" data-testid="footer-developers">Developer Portal</Link>
-              <a href="/api/docs" data-testid="footer-api-docs">API Docs</a>
-              <a href="/api/openapi.json" data-testid="footer-openapi">OpenAPI Spec</a>
               <a href="/llms.txt" data-testid="footer-llms-txt">llms.txt</a>
             </div>
           </div>

@@ -43,8 +43,11 @@ async def test_well_known_api_catalog_is_linkset_json():
         assert resp.headers["content-type"].startswith("application/linkset+json")
         body = resp.json()
         assert body["linkset"][0]["anchor"] == "https://auremcto.com/"
-        descs = body["linkset"][0]["service-desc"]
-        assert any(d["href"] == "https://auremcto.com/api/openapi.json" for d in descs)
+        # 2026-12-23 — OpenAPI schema is no longer public; the catalog
+        # must not advertise it. It points at the developer portal.
+        assert "openapi" not in resp.text
+        docs = body["linkset"][0]["service-doc"]
+        assert any(d["href"] == "https://auremcto.com/developers" for d in docs)
 
 
 @pytest.mark.asyncio

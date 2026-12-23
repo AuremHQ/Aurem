@@ -21,12 +21,12 @@ Disallow: /analytics
 Disallow: /projects
 Disallow: /automations
 Disallow: /wall
-Allow: /api/openapi.json
-Allow: /api/docs
-Allow: /api/redoc
+Disallow: /api/openapi.json
+Disallow: /api/docs
+Disallow: /api/redoc
+Disallow: /openapi.json
 Allow: /.well-known/mcp.json
 Allow: /.well-known/api-catalog
-Allow: /openapi.json
 Allow: /llms.txt
 Allow: /llms-full.txt
 Disallow: /api/

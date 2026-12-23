@@ -38,11 +38,6 @@
       "description": "A2A agent ORA by Aurem, per the agent card at /.well-known/agent-card.json."
     },
     {
-      "type": "openapi",
-      "endpoint": "https://auremcto.com/openapi.json",
-      "description": "OpenAPI 3.1 document for the ORA REST API (projects, tasks, billing)."
-    },
-    {
       "type": "mcp",
       "endpoint": "https://auremcto.com/api/aurem-dev/mcp",
       "description": "MCP server for ORA (JSON-RPC over HTTP) - tools for projects, tasks and billing."

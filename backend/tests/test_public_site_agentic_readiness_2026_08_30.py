@@ -11,8 +11,8 @@ site (also our AI-citation moat) are fixed. See llms.txt's own
 Named checks:
   t_llms_when_to_use_present   — P1 #9: specific use-case guidance, not marketing copy
   t_llms_no_cli_claim          — #14: no unpublished-CLI claim anywhere in llms.txt/llms-full.txt
-  t_llms_dev_resources_listed  — P1 #12: /api/docs, /api/redoc, /api/openapi.json listed
-  t_api_docs_title_has_product_names — P1 #12: Swagger UI title carries AUREM + ORA
+  t_llms_dev_resources_listed  — developer portal listed; API docs NOT public (2026-12-23)
+  t_api_docs_not_public — /api/docs, /api/redoc, /api/openapi.json all 404 (2026-12-23)
   t_api_versioning_policy_page_exists — P2 #13: deprecation policy documented
   t_vary_header_present        — P2 #4
   t_rate_limit_headers_present — P2 #10
@@ -71,18 +71,18 @@ def test_t_llms_no_cli_claim():
 
 def test_t_llms_dev_resources_listed():
     src = LLMS.read_text()
-    assert "/api/docs" in src
-    assert "/api/redoc" in src
-    assert "/api/openapi.json" in src
-    assert "## Developer resources" in src
+    # 2026-12-23 — API docs/schema are no longer public; llms.txt must
+    # not advertise them. The developer portal page stays listed.
+    assert "/api/docs" not in src
+    assert "/api/redoc" not in src
+    assert "openapi.json" not in src
+    assert "auremcto.com/developers" in src
 
 
-def test_t_api_docs_title_has_product_names(client):
-    r = client.get("/api/openapi.json")
-    assert r.status_code == 200
-    title = r.json()["info"]["title"]
-    assert "AUREM" in title
-    assert "ORA" in title
+def test_t_api_docs_not_public(client):
+    for path in ("/api/docs", "/api/redoc", "/api/openapi.json"):
+        r = client.get(path)
+        assert r.status_code == 404, path
 
 
 def test_t_api_versioning_policy_page_exists():

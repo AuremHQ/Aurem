@@ -14,19 +14,11 @@ API_CATALOG_LINKSET = {
     "linkset": [
         {
             "anchor": "https://auremcto.com/",
-            "service-desc": [
-                {
-                    "href": "https://auremcto.com/api/openapi.json",
-                    "type": "application/vnd.oai.openapi+json;version=3.1",
-                },
-                {
-                    "href": "https://auremcto.com/openapi.json",
-                    "type": "application/vnd.oai.openapi+json;version=3.1",
-                },
-            ],
+            # 2026-12-23 — OpenAPI schema + interactive docs are no
+            # longer public; the catalog points at the developer
+            # portal page instead of the raw spec.
             "service-doc": [
-                {"href": "https://auremcto.com/api/docs", "type": "text/html"},
-                {"href": "https://auremcto.com/api/redoc", "type": "text/html"},
+                {"href": "https://auremcto.com/developers", "type": "text/html"},
             ],
         }
     ]

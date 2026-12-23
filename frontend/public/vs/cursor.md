@@ -23,4 +23,3 @@ Canonical URL: https://auremcto.com/vs/cursor
 - [Privacy](https://auremcto.com/privacy)
 - [Glossary](https://auremcto.com/glossary)
 - [llms.txt](https://auremcto.com/llms.txt)
-- [OpenAPI spec](https://auremcto.com/openapi.json)

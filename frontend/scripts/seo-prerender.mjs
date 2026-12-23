@@ -592,7 +592,7 @@ ${HARNESS_PAGE_MODE ? `<h2>Aurem Loop</h2>
     ? `A local coding harness that checks its own work. Download available \u2014 v${esc(HARNESS_RELEASE.version)} (free, Windows).`
     : "A local coding harness that checks its own work. Not available to download yet."}</p>
 ${HARNESS_RELEASE.available ? `<p><a href="/harness">Download Aurem Loop</a></p>\n` : ""}<p><a href="/harness">Learn about Aurem Loop \u2192</a></p>
-` : ""}<p><a href="/about">About AUREM</a> \u00b7 <a href="/compare">How ORA compares</a> \u00b7 <a href="/pricing">Pricing</a> \u00b7 <a href="/developers">Developers</a> \u00b7 <a href="/api/docs">API Docs</a> \u00b7 <a href="/signup">Start free</a></p>
+` : ""}<p><a href="/about">About AUREM</a> \u00b7 <a href="/compare">How ORA compares</a> \u00b7 <a href="/pricing">Pricing</a> \u00b7 <a href="/developers">Developers</a> \u00b7 <a href="/signup">Start free</a></p>
 </main>`;
 }
 
@@ -745,7 +745,7 @@ function pricingBody() {
     { q: "What is the F12 error debugger?", a: "The F12 error debugger helps diagnose errors in your app. It is included on the Free plan." },
   ];
   const faqHtml = `<section><h2>Frequently asked questions</h2>` + faq.map((item) => `<h3>${esc(item.q)}</h3><p>${esc(item.a)}</p>`).join("") + `</section>`;
-  const footerHtml = `<p><a href="/about">About AUREM</a> · <a href="/compare">How ORA compares</a> · <a href="/pricing">Pricing</a> · <a href="/developers">Developers</a> · <a href="/api/docs">API Docs</a> · <a href="/signup">Start free</a> · <a href="/contact">Contact</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p><p>Cookie preferences</p><p>Still have questions? <a href="/contact">Contact us</a>.</p>`;
+  const footerHtml = `<p><a href="/about">About AUREM</a> · <a href="/compare">How ORA compares</a> · <a href="/pricing">Pricing</a> · <a href="/developers">Developers</a> · <a href="/signup">Start free</a> · <a href="/contact">Contact</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p><p>Cookie preferences</p><p>Still have questions? <a href="/contact">Contact us</a>.</p>`;
   return `<main><h1>Pricing</h1><p>` + pricingHeroHeadline() + `</p><h2>Plans</h2><p>` + pricingDetailLine() + `</p><p>How ORA works: ORA connects to your GitHub repo, writes code, runs a security scan, and commits on your approval. Every plan delivers changes directly to your repo.</p><p>Try it free: one free full scan, no credit card.</p>` + plans + `<section><h2>` + comparisonSectionSub() + `</h2><p>` + comparisonFlatPricingRowLabel() + `</p><p>` + pricingFeatureCardDesc() + `</p></section>` + tableHtml + faqHtml + `<p>` + landingPricingSectionSub() + `</p>` + footerHtml + `</main>`;
 }
 

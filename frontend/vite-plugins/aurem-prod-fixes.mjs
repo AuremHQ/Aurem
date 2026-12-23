@@ -273,8 +273,7 @@ export default function auremProdFixes(options = {}) {
           "<p>Looking for something specific? " +
           "<a href=\"/sitemap.xml\">sitemap.xml</a> · " +
           "<a href=\"/llms.txt\">llms.txt</a> · " +
-          "<a href=\"/developers\">/developers</a> · " +
-          "<a href=\"/api/docs\">/api/docs</a></p>",
+          "<a href=\"/developers\">/developers</a></p>",
         );
       });
     },

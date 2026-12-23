@@ -30,6 +30,5 @@ Markdown sitemap for auremcto.com. The canonical machine-readable sitemap is [si
 ## Machine-readable files
 
 - [llms.txt](https://auremcto.com/llms.txt)
-- [OpenAPI spec](https://auremcto.com/openapi.json)
 - [AGENTS.md](https://auremcto.com/AGENTS.md)
 - [MCP server card](https://auremcto.com/.well-known/mcp.json)

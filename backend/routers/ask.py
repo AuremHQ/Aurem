@@ -13,9 +13,7 @@ it links to). Implements the minimal NLWeb /ask contract:
 
 Response shape: {"query_id", "_meta", "results": [{url, name,
 schema_object}]}. A query with no matches returns an empty ``results``
-array plus a NO_RESULTS failure object, per the NLWeb spec. The detailed
-request/response shapes for the site's API live in the linked
-openapi.json; this endpoint only answers from public site content.
+array plus a NO_RESULTS failure object, per the NLWeb spec. This endpoint only answers from public site content.
 """
 
 import re

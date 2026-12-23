@@ -9,7 +9,7 @@ ORA by Aurem is an autonomous AI software engineer. Connect a GitHub repository,
 ## How agents should use this site
  
 - Start with [llms.txt](https://auremcto.com/llms.txt) for the full site map and facts.
-- For the API, read [openapi.json](https://auremcto.com/openapi.json) (OpenAPI 3.1) and the [developer portal](https://auremcto.com/developers).
+- For the API, see the [developer portal](https://auremcto.com/developers).
 - To run tasks, use the MCP server (see below). Do not scrape the dashboard or admin pages; they need a signed-in user.
 - Respect [robots.txt](https://auremcto.com/robots.txt). The paths under /dashboard, /admin, /settings, /tokens, /projects and /api are not for crawling.
  
@@ -30,7 +30,6 @@ ORA by Aurem is an autonomous AI software engineer. Connect a GitHub repository,
  
 ## APIs
  
-- REST API base: https://auremcto.com/api/aurem-dev (see [openapi.json](https://auremcto.com/openapi.json))
 - MCP server (Streamable HTTP, JSON-RPC 2.0): https://auremcto.com/api/aurem-dev/mcp
 - MCP server card: https://auremcto.com/.well-known/mcp.json
 - OAuth authorization server: https://auremcto.com/.well-known/oauth-authorization-server
