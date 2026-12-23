@@ -8,8 +8,8 @@
   "sources": [
     {
       "id": "aurem_api",
-      "path": "https://auremcto.com/openapi.json",
-      "description": "OpenAPI 3.1 document for the ORA REST API (projects, tasks, billing)."
+      "path": "https://auremcto.com/developers",
+      "description": "Developer portal for the ORA REST API (projects, tasks, billing). The API schema is not published publicly."
     }
   ],
   "flows": [

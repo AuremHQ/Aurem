@@ -215,9 +215,7 @@ export const FOOTER_COLS = [
     { t: "Sign in", href: "https://auremcto.com/login" },
   ] },
   { label: "Developers", links: [
-    { t: "Developer Portal", href: "https://developers.auremcto.com" },
-    { t: "API Docs", href: "https://developers.auremcto.com/docs" },
-    { t: "OpenAPI Spec", href: "https://developers.auremcto.com/openapi.json" },
+    { t: "Developer Portal", href: "https://auremcto.com/developers" },
     { t: "llms.txt", href: "https://auremcto.com/llms.txt" },
   ] },
   { label: "Legal", links: [

@@ -1,24 +1,25 @@
 """tests/test_regression_iter2026_77_api_docs_csp_blank_page.py
 
-Real bug, found live: /api/docs (Swagger UI) and /api/redoc render a
-blank white page in a real browser. curl returns 200 and the page's
-own <title> loads fine, so this never showed up in a status-code
-check — only in an actual browser, where the CSP's script-src never
-allowed cdn.jsdelivr.net (where swagger-ui-dist ships its JS/CSS),
-so the script was silently blocked, window.SwaggerUIBundle stayed
-undefined, and #swagger-ui never rendered.
+2026-12-23 — API docs are no longer public (owner decision). Swagger
+UI (/api/docs), ReDoc (/api/redoc) and the raw OpenAPI schema
+(/api/openapi.json + the static /openapi.json) exposed every internal
+route to anyone on the internet. All are disabled/removed, and the
+cdn.jsdelivr.net CSP allowance those pages needed is gone with them.
 
-Fix: main.py's `_security_headers` middleware now allows
-cdn.jsdelivr.net in script-src/style-src ONLY for /api/docs and
-/api/redoc — every other route's CSP is byte-for-byte unchanged, so
-this doesn't loosen the site-wide policy.
+This file previously locked in the opposite (docs reachable + CDN
+allowed). It now locks in the closed state so the docs cannot quietly
+come back.
 """
 from __future__ import annotations
+
+from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 pytestmark = pytest.mark.asyncio
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 async def _get(path: str):
@@ -27,38 +28,29 @@ async def _get(path: str):
         return await ac.get(path)
 
 
-class TestApiDocsCspAllowsTheSwaggerUiCdn:
-    async def test_api_docs_csp_allows_jsdelivr_script_and_style(self):
+class TestApiDocsAreNotPublic:
+    async def test_swagger_ui_is_gone(self):
         resp = await _get("/api/docs")
-        csp = resp.headers.get("content-security-policy", "")
-        assert "https://cdn.jsdelivr.net" in csp
-        script_src = csp.split("script-src", 1)[1].split(";", 1)[0]
-        style_src = csp.split("style-src", 1)[1].split(";", 1)[0]
-        assert "https://cdn.jsdelivr.net" in script_src
-        assert "https://cdn.jsdelivr.net" in style_src
+        assert resp.status_code == 404
 
-    async def test_api_redoc_csp_also_allows_jsdelivr(self):
+    async def test_redoc_is_gone(self):
         resp = await _get("/api/redoc")
-        csp = resp.headers.get("content-security-policy", "")
-        assert "https://cdn.jsdelivr.net" in csp
+        assert resp.status_code == 404
 
-    async def test_every_other_route_keeps_the_exact_original_csp_unchanged(self):
+    async def test_openapi_schema_is_gone(self):
         resp = await _get("/api/openapi.json")
-        csp = resp.headers.get("content-security-policy", "")
-        assert "cdn.jsdelivr.net" not in csp
-        assert csp == (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://auremcto.com https://bzrcdn.openai.com; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: https:; "
-            "connect-src 'self' https://auremcto.com wss://auremcto.com "
-            "https://openrouter.ai https://api.github.com "
-            "https://bzrcdn.openai.com https://bzr.openai.com; "
-            "frame-src 'self' blob:; "
-            "font-src 'self' data:;"
-        )
+        assert resp.status_code == 404
 
-    async def test_every_other_security_header_on_api_docs_is_unchanged(self):
+    def test_static_openapi_file_is_gone(self):
+        assert not (ROOT / "frontend" / "public" / "openapi.json").exists()
+
+    async def test_no_route_allows_the_swagger_cdn_in_csp(self):
+        for path in ("/api/docs", "/api/redoc", "/api/openapi.json", "/api/health"):
+            resp = await _get(path)
+            csp = resp.headers.get("content-security-policy", "")
+            assert "cdn.jsdelivr.net" not in csp, path
+
+    async def test_security_headers_still_present(self):
         resp = await _get("/api/docs")
         assert resp.headers.get("x-content-type-options") == "nosniff"
         assert resp.headers.get("x-frame-options") == "DENY"

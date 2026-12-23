@@ -12,34 +12,22 @@
 export const DEVELOPERS = {
   title: "Developers — AUREM API, docs & sandbox",
   description:
-    "Build on the AUREM API: interactive OpenAPI docs, a free " +
-    "sandbox (10 tasks/month, no card), self-serve signup, and the " +
-    "raw OpenAPI spec for code generation.",
+    "Build on the AUREM API: a free sandbox (10 tasks/month, no " +
+    "card) and self-serve signup.",
   canonical: "https://auremcto.com/developers",
   heading: "Developers",
   intro: [
-    "Everything you need to build against the AUREM API: interactive " +
-      "docs, a real OpenAPI spec you can feed to a code generator, " +
-      "and a free sandbox account — no credit card, no sales call.",
+    "Everything you need to build against the AUREM API: a free " +
+      "sandbox account — no credit card, no sales call.",
   ],
   sections: [
-    {
-      heading: "API documentation",
-      testid: "api-docs",
-      body: "Interactive Swagger UI and ReDoc, generated live from the same OpenAPI spec our own client uses.",
-      links: [
-        { label: "Swagger UI — auremcto.com/api/docs", href: "/api/docs", testid: "swagger" },
-        { label: "ReDoc — auremcto.com/api/redoc", href: "/api/redoc", testid: "redoc" },
-        { label: "Raw OpenAPI 3.1 spec (JSON)", href: "/api/openapi.json", testid: "openapi-json" },
-      ],
-    },
     {
       heading: "Sandbox & authentication",
       testid: "sandbox",
       body: "Sign up free (10 tasks/month, no card) and authenticate with a Bearer JWT from the login endpoint below — no OAuth dance required for your first call.",
       links: [
         { label: "Create a free sandbox account", href: "/signup", testid: "signup" },
-        { label: "Login endpoint: POST /api/aurem-dev/auth/login", href: "/api/docs#/default/login_api_aurem_dev_auth_login_post", testid: "login-endpoint" },
+        { label: "Login endpoint: POST /api/aurem-dev/auth/login", href: "/developers", testid: "login-endpoint" },
       ],
     },
     {

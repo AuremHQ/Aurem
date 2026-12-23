@@ -2221,11 +2221,12 @@ app = FastAPI(
     title="AUREM API — ORA Developer Docs",
     version="1.0.0",
     lifespan=lifespan,
-    # Iter 140 — expose interactive docs at /api/docs (avoids
-    # default /docs being eaten by frontend SPA routing).
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
-    openapi_url="/api/openapi.json",
+    # 2026-12-23 — API docs are NOT public. Swagger UI, ReDoc and the
+    # raw OpenAPI schema exposed every internal route to anyone on the
+    # internet; all three are disabled (None = route not mounted).
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
     description=(
         "AUREM — Autonomous AI engineer that reads your GitHub repo, "
         "writes code, ships commits. Authenticate with Bearer token from "
@@ -2718,23 +2719,13 @@ async def _security_headers(request, call_next):
     # 'unsafe-inline' kept for style+script because lucide-react and our
     # markdown renderer inject inline CSS; we'll tighten with nonces in a
     # later iteration once the chat preview pane is on its own iframe.
-    # 2026-11-17 — real bug found live: FastAPI's /api/docs (Swagger
-    # UI) and /api/redoc load their JS/CSS from cdn.jsdelivr.net, which
-    # the CSP's script-src/style-src never allowed — the script was
-    # silently blocked, window.SwaggerUIBundle stayed undefined, and
-    # #swagger-ui never rendered (blank white page; curl's 200 and the
-    # page's own <title> both look fine, so this only shows up in a
-    # real browser). Scoped to ONLY these two doc routes rather than
-    # loosening the site-wide CSP for every page.
-    _is_api_docs_route = request.url.path in ("/api/docs", "/api/redoc")
+    # 2026-12-23 — docs routes are disabled (see FastAPI() above), so
+    # no route needs the cdn.jsdelivr.net CSP allowance Swagger UI /
+    # ReDoc used to require. CSP is one fixed policy for every route.
     _csp_script_src = (
-        "script-src 'self' 'unsafe-inline' https://auremcto.com https://bzrcdn.openai.com"
-        + (" https://cdn.jsdelivr.net" if _is_api_docs_route else "") + "; "
+        "script-src 'self' 'unsafe-inline' https://auremcto.com https://bzrcdn.openai.com; "
     )
-    _csp_style_src = (
-        "style-src 'self' 'unsafe-inline'"
-        + (" https://cdn.jsdelivr.net" if _is_api_docs_route else "") + "; "
-    )
+    _csp_style_src = "style-src 'self' 'unsafe-inline'; "
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         + _csp_script_src

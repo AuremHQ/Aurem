@@ -18,7 +18,6 @@ Use this skill when you need to change code in a connected GitHub repository: ad
  
 - MCP (Streamable HTTP, JSON-RPC 2.0): https://auremcto.com/api/aurem-dev/mcp
 - Discovery: https://auremcto.com/.well-known/mcp.json
-- API reference: https://auremcto.com/openapi.json
  
 ## Rules
  
