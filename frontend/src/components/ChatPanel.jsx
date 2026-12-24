@@ -12,6 +12,7 @@
  *   onTurnSaved (optional) — fired after persist, lets sidebar refresh
  */
 import { buildContinueSuffix } from "../lib/continuePrompt.js";
+import { loopProgressPct } from "../lib/loopProgress.js";
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Send, Loader2, Square, Paperclip, Github, Zap,
@@ -859,6 +860,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
   // whether to render the PlanApprovalCard. `retryCount` is reserved
   // for future verify-loop auto-retry UX (max 3).
   const [loopPhase, setLoopPhase] = useState("idle");
+  const progressPct = loopProgressPct(loopPhase);
   const [rateLimitInfo, setRateLimitInfo] = useState(null);
   useEffect(() => { if (!rateLimitInfo) return undefined; const t = setTimeout(() => setRateLimitInfo(null), Math.max(1, rateLimitInfo.retrySecs) * 1000); return () => clearTimeout(t); }, [rateLimitInfo]);
   // Feb 2026 · Retry counter semantics. Historically this tracked the
