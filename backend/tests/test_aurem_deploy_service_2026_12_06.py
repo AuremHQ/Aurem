@@ -12,6 +12,7 @@ import time
 import pytest
 
 from services import aurem_deploy_client as client
+from services import aurem_deploy_config as cfg
 from services import aurem_deploy_service as svc
 from tests._aio_mongomock import AsyncMongoDB
 
@@ -596,3 +597,228 @@ async def test_start_deploy_second_call_while_first_is_in_flight_never_reaches_t
     dep.fail_trigger = RuntimeError("a second trigger must not happen")
     _rec, created = await svc.start_deploy(db, p)
     assert created is False and len(dep.triggered) == 1
+
+
+# ── Dec 25: Preview Deploy hosted/adoption/history ───────────────────
+# SPG was already hosted on Aurem Deploy as deployer project "spg"
+# (repo AuremHQ/spg-hospitality) before Ora linked it. Deploy Now must
+# adopt that project, read paths must never create one on view, and
+# history must include deploys that only exist on the deployer.
+_SPG_ROW = {"id": "dp_spg", "name": "spg", "branch": "main", "status": "live",
+            "live_slot": "blue", "live_sha": SHA,
+            "repo_url": "https://github.com/AuremHQ/spg-hospitality",
+            "created_at": "2026-12-20T10:00:00+00:00", "updated_at": "2026-12-24T10:00:00+00:00"}
+
+
+async def _spg_project(db, **extra):
+    return await _project(db, pid="p_spg", owner="AuremHQ", repo="spg-hospitality", **extra)
+
+
+async def test_ensure_linked_adopts_existing_project_by_exact_repo_match(db, dep):
+    dep.projects.append(dict(_SPG_ROW))
+    p = await _spg_project(db)
+    assert await svc.ensure_linked(db, p) == "dp_spg"
+    assert dep.created == []  # no duplicate deployer project
+    assert (await _row(db, "p_spg"))["aurem_deploy_project_id"] == "dp_spg"
+
+
+@pytest.mark.parametrize("repo_url", [
+    "https://github.com/auremHQ/SPG-Hospitality",      # case
+    "https://github.com/AuremHQ/spg-hospitality.git",  # .git suffix
+    "https://github.com/AuremHQ/spg-hospitality/",     # trailing slash
+    "https://github.com/AuremHQ/spg-hospitality.git/",
+])
+async def test_ensure_linked_repo_match_normalizes_case_git_and_slash(db, dep, repo_url):
+    dep.projects.append({**_SPG_ROW, "repo_url": repo_url})
+    p = await _spg_project(db)
+    assert await svc.ensure_linked(db, p) == "dp_spg"
+    assert dep.created == []
+
+
+async def test_ensure_linked_repo_match_never_matches_a_different_repo(db, dep):
+    dep.projects.append({**_SPG_ROW, "repo_url": "https://github.com/AuremHQ/spg-hospitality-2"})
+    dep.projects.append({**_SPG_ROW, "id": "dp_evil", "name": "evil",
+                         "repo_url": "https://evil.io/AuremHQ/spg-hospitality"})
+    p = await _spg_project(db)
+    assert await svc.ensure_linked(db, p, create=False) is None
+    assert dep.created == []
+
+
+async def test_ensure_linked_prefers_deterministic_name_over_repo_match(db, dep):
+    dep.projects.append(dict(_SPG_ROW))
+    dep.projects.append({"id": "dp_ora", "name": "ora-p-spg",
+                         "repo_url": "https://github.com/AuremHQ/spg-hospitality"})
+    p = await _spg_project(db)
+    assert await svc.ensure_linked(db, p) == "dp_ora"
+    assert dep.created == []
+
+
+async def test_ensure_linked_repo_match_tie_break_live_then_oldest_then_id(db, dep):
+    base = {"name": "x", "repo_url": "https://github.com/AuremHQ/spg-hospitality"}
+    dep.projects += [
+        {**base, "id": "dp_newer_live", "live_sha": SHA, "created_at": "2026-12-22T00:00:00+00:00"},
+        {**base, "id": "dp_older_idle", "created_at": "2026-12-01T00:00:00+00:00"},
+        {**base, "id": "dp_older_live", "live_slot": "green", "created_at": "2026-12-21T00:00:00+00:00"},
+    ]
+    p = await _spg_project(db)
+    # Live beats idle even though idle is oldest; oldest live wins among live.
+    assert await svc.ensure_linked(db, p, create=False) == "dp_older_live"
+    assert dep.created == []
+
+
+async def test_ensure_linked_create_false_without_a_match_returns_none_and_creates_nothing(db, dep):
+    p = await _project(db)
+    assert await svc.ensure_linked(db, p, create=False) is None
+    assert dep.created == [] and dep.projects == []
+    assert "aurem_deploy_project_id" not in await _row(db)
+
+
+async def test_ensure_linked_create_false_adopts_by_repo_and_stores_the_link(db, dep):
+    dep.projects.append(dict(_SPG_ROW))
+    p = await _spg_project(db)
+    assert await svc.ensure_linked(db, p, create=False) == "dp_spg"
+    assert dep.created == []
+    assert (await _row(db, "p_spg"))["aurem_deploy_project_id"] == "dp_spg"
+
+
+async def test_ensure_linked_repo_adoption_still_verifies_the_org(db, dep, monkeypatch):
+    dep.projects.append(dict(_SPG_ROW))
+    monkeypatch.setattr(client, "expected_org_id", lambda: "org_someone_else")
+    p = await _spg_project(db)
+    with pytest.raises(client.AuremDeployError):
+        await svc.ensure_linked(db, p, create=False)
+    assert dep.created == []
+    assert "aurem_deploy_project_id" not in await _row(db, "p_spg")
+
+
+async def test_deploy_status_reports_hosted_and_adopts_the_spg_project(db, dep):
+    dep.projects.append(dict(_SPG_ROW))
+    p = await _spg_project(db, live_url="https://spg.deploy.auremcto.com")
+    out = await svc.deploy_status(db, p, available=True, reason="available")
+    assert out == {"available": True, "reason": "available", "hosted": True,
+                   "linked": True, "live_url": "https://spg.deploy.auremcto.com"}
+    assert dep.created == []
+    assert "aurem_deploy_project_id" not in out  # booleans only, no ids
+
+
+async def test_deploy_status_hosted_from_deploy_url_even_when_unavailable(db, dep):
+    p = await _spg_project(db, preview_url="https://spg.deploy.auremcto.com")
+    out = await svc.deploy_status(db, p, available=False, reason="disabled")
+    assert out["hosted"] is True and out["linked"] is False
+    assert out["available"] is False and out["reason"] == "disabled"
+    assert dep.created == [] and dep.projects == []  # deployer never called
+
+
+async def test_deploy_status_not_hosted_when_nothing_matches(db, dep):
+    p = await _project(db, live_url="https://app.example.com")
+    out = await svc.deploy_status(db, p, available=True, reason="available")
+    assert out["hosted"] is False and out["linked"] is False and out["live_url"] is None
+    assert dep.created == []
+
+
+async def test_list_secret_keys_and_domains_never_create_on_view(db, dep, monkeypatch):
+    async def must_not_call(project_id):
+        raise AssertionError("deployer read called for an unlinked project")
+
+    monkeypatch.setattr(client, "list_project_env", must_not_call)
+    monkeypatch.setattr(client, "list_project_domains", must_not_call)
+    p = await _project(db)
+    assert await svc.list_secret_keys(db, p) == []
+    assert await svc.list_domains(db, p) == []
+    assert dep.created == []
+
+
+async def test_list_secret_keys_adopts_the_existing_project_instead_of_creating(db, dep, monkeypatch):
+    dep.projects.append(dict(_SPG_ROW))
+    seen = []
+
+    async def fake_env(project_id):
+        seen.append(project_id)
+        return [{"key": "DATABASE_URL", "value": "never-returned"}]
+
+    monkeypatch.setattr(client, "list_project_env", fake_env)
+    p = await _spg_project(db)
+    assert await svc.list_secret_keys(db, p) == ["DATABASE_URL"]
+    assert seen == ["dp_spg"] and dep.created == []
+
+
+async def _ora_deploy(db, deploy_id, created_at, status="live", **extra):
+    rec = {"deploy_id": deploy_id, "project_id": "p_spg", "user_id": "u1",
+           "aurem_deploy_project_id": "dp_spg", "status": status, "sha": SHA,
+           "steps": [], "live_url": "https://spg.deploy.auremcto.com",
+           "created_at": created_at, "updated_at": created_at, "finished_at": created_at, **extra}
+    await db.aurem_deploys.insert_one(dict(rec))
+    return rec
+
+
+async def test_history_merges_deployer_rows_dedupes_and_keeps_log_tails(db, dep, monkeypatch):
+    dep.projects.append(dict(_SPG_ROW))
+    p = await _spg_project(db, aurem_deploy_project_id="dp_spg")
+    await _ora_deploy(db, "dep_ora", 1_798_102_800.0, status="live")
+
+    async def fake_list_deploys(project_id, limit=20):
+        assert project_id == "dp_spg"
+        return [
+            # Same deploy Ora already knows: Ora's record wins.
+            {"id": "dep_ora", "project_id": "dp_spg", "sha": "b" * 40, "status": "failed",
+             "created_at": "2026-12-24T09:00:00+00:00", "steps": []},
+            # Older deploy that only exists on the deployer (ISO time, log tail).
+            {"id": "dep_old", "project_id": "dp_spg", "commit_sha": "c" * 40, "status": "success",
+             "created_at": "2026-12-20T09:00:00+00:00",
+             "steps": [{"name": "build", "status": "ok", "log_tail": "built ok\x00 " + "x" * 900}]},
+            {"id": "dep_bad id!", "status": "live", "created_at": "2026-12-25T09:00:00+00:00"},
+        ]
+
+    monkeypatch.setattr(client, "list_deploys", fake_list_deploys)
+    out = await svc.list_deploy_history(db, p, limit=20)
+    assert [d["deploy_id"] for d in out] == ["dep_ora", "dep_old"]
+    assert out[0]["status"] == "live" and out[0]["sha"] == SHA  # Ora record preferred
+    old = out[1]
+    assert old["status"] == "live" and old["sha"] == "c" * 40
+    assert isinstance(old["created_at"], float) and old["created_at"] < out[0]["created_at"]
+    assert old["steps"][0]["name"] == "build"
+    assert old["steps"][0]["log_tail"].startswith("built ok")
+    assert "\x00" not in old["steps"][0]["log_tail"] and len(old["steps"][0]["log_tail"]) <= 500
+    assert dep.created == []
+
+
+async def test_history_adopts_by_repo_and_sorts_newest_first(db, dep, monkeypatch):
+    dep.projects.append(dict(_SPG_ROW))
+    p = await _spg_project(db)  # not linked in Ora yet
+
+    async def fake_list_deploys(project_id, limit=20):
+        return [{"id": "dep_1", "status": "live", "sha": SHA,
+                 "created_at": "2026-12-21T09:00:00+00:00", "steps": []},
+                {"id": "dep_2", "status": "failed", "sha": SHA,
+                 "created_at": 1_797_900_000, "steps": []}]
+
+    monkeypatch.setattr(client, "list_deploys", fake_list_deploys)
+    out = await svc.list_deploy_history(db, p, limit=20)
+    assert [d["deploy_id"] for d in out] == ["dep_2", "dep_1"]
+    assert dep.created == []
+    assert (await _row(db, "p_spg"))["aurem_deploy_project_id"] == "dp_spg"
+
+
+async def test_history_deployer_failure_still_returns_ora_rows(db, dep, monkeypatch):
+    p = await _spg_project(db, aurem_deploy_project_id="dp_spg")
+    await _ora_deploy(db, "dep_ora", 1_798_102_800.0)
+
+    async def broken(project_id, limit=20):
+        raise client.AuremDeployError("down", 502)
+
+    monkeypatch.setattr(client, "list_deploys", broken)
+    out = await svc.list_deploy_history(db, p, limit=20)
+    assert [d["deploy_id"] for d in out] == ["dep_ora"]
+
+
+def test_availability_reason_is_one_coarse_word():
+    snap = lambda **kw: cfg._snapshot(kw.pop("doc", {}), env_url="", stored_url=None, **kw)
+    assert snap(env_key="k", stored_key=None, enabled=True)["reason"] == "available"
+    assert snap(env_key="k", stored_key=None, enabled=False)["reason"] == "disabled"
+    assert snap(env_key="", stored_key=None, enabled=True)["reason"] == "not_configured"
+    unreadable = snap(doc={"api_key_enc": "ciphertext"}, env_key="", stored_key=None, enabled=True)
+    assert unreadable["reason"] == "key_unreadable" and unreadable["available"] is False
+    # An env key wins over an unreadable stored key: only the switch is off.
+    assert snap(doc={"api_key_enc": "ciphertext"}, env_key="k", stored_key=None,
+                enabled=False)["reason"] == "disabled"
+    assert snap(env_key="", stored_key="stored", enabled=True)["reason"] == "available"

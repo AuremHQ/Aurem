@@ -847,14 +847,22 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
       <div style={{ flex: 1, overflow: "hidden", minHeight: 0 }}>
         {viewMode === "deploy" ? (
           // Dec 25 root fix: a project already hosted on Aurem Deploy
-          // (e.g. SPG) must see the Aurem Deploy screen — API-connected
-          // Deploy Now, old deploy logs, secrets — never "Connect your
-          // VPS". The BYOH VPS panel is only the fallback for when
-          // Aurem Deploy is not configured/hosting.
-          <AuremDeployGate fallback={<DeployPanel activeProject={activeProject} />}>
-            <div style={{ height: "100%", overflowY: "auto", padding: "0 16px 16px" }}>
-              <AuremDeployPanel project={activeProject} />
-            </div>
+          // (e.g. SPG) must see the Aurem Deploy screen — Deploy Now,
+          // old deploy logs, secrets, domains — never "Connect your
+          // VPS", even when deploying is currently unavailable (the
+          // panel then shows the exact reason, Deploy Now disabled).
+          // The gate asks per-project deploy-status; the BYOH VPS panel
+          // is only the fallback when the server says not available
+          // AND not hosted.
+          <AuremDeployGate
+            project={activeProject}
+            fallback={<DeployPanel activeProject={activeProject} />}
+          >
+            {(deployStatus) => (
+              <div style={{ height: "100%", overflowY: "auto", padding: "0 16px 16px" }}>
+                <AuremDeployPanel project={activeProject} deployStatus={deployStatus} />
+              </div>
+            )}
           </AuremDeployGate>
         ) : viewMode === "code" && codeSubTab === "changed" ? (
           <WhatChangedView

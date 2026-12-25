@@ -2,11 +2,13 @@
 routers/aurem_deploy.py - deploy an Ora project through Aurem Deploy.
 
   POST /projects/{project_id}/deploy                 start (or return the in-flight) deploy
+  GET  /projects/{project_id}/deploy-status          hosted/linked/available for the Preview panel
   GET  /projects/{project_id}/domains                custom domains on the hosting platform
   POST /projects/{project_id}/domains                add a custom domain (TXT verify next)
   POST /projects/{project_id}/domains/{id}/verify    prove ownership via the TXT record
-  GET  /projects/{project_id}/deploys                Ora's own record of this project's deploys
+  GET  /projects/{project_id}/deploys                Ora's records merged with the deployer's history
   GET  /projects/{project_id}/deploy/{deploy_id}     refresh + return one deploy (status, steps, live URL)
+  GET  /aurem-deploy/availability                    {available, reason} - one coarse word, no settings
 
 Mounted under /api/aurem-dev (the SPA's base) and under /api (the public contract).
 Same router object, so both doors run the same checks.
@@ -16,9 +18,11 @@ Order of every handler (do not reorder):
   2. prove the caller's account owns the project - and, for the detail route,
      that the deploy belongs to that project in Ora's own records - BEFORE any
      deployer call. Missing and not-yours give the same 403 so ids cannot be probed;
-  3. 503 if Aurem Deploy is not configured (so a non-owner never learns that);
+  3. 503 if Aurem Deploy is not configured (so a non-owner never learns that) -
+     except deploy-status, whose whole job is reporting that state to the owner;
   4. per user+project rate limit;
-  5. only then talk to the deployer.
+  5. only then talk to the deployer. Read routes adopt an existing deployer
+     project (exact repo match) but never create one on view.
 
 The deployer API key lives in the server environment only; nothing here reads,
 logs or returns it. Anything that came from the deployer is whitelisted and
@@ -51,7 +55,7 @@ LIST_LIMIT = 20
 _PROJECT_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,60}")
 _DEPLOY_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _PROJECT_FIELDS = {"_id": 0, "project_id": 1, "user_id": 1, "github_owner": 1, "github_repo": 1,
-                   "branch": 1, "aurem_deploy_project_id": 1}
+                   "branch": 1, "aurem_deploy_project_id": 1, "live_url": 1, "preview_url": 1}
 
 
 def _no_access() -> HTTPException:
@@ -102,14 +106,15 @@ async def _ensure_available(db) -> None:
 
 
 async def _authorize(authorization: str | None, level: str, project_id: str, *,
-                     deploy_id: str | None = None, kind: str):
+                     deploy_id: str | None = None, kind: str, require_available: bool = True):
     me = await current_dev(authorization)
     db = require_db()
     ctx = await check_permission(me, "deploy", level, db=db)
     account = ctx["effective_account_id"]
     project = await _owned_project(db, account, project_id)
     rec = await _owned_deploy(db, account, project_id, deploy_id) if deploy_id is not None else None
-    await _ensure_available(db)
+    if require_available:
+        await _ensure_available(db)
     limit = DEPLOY_RATE_PER_MIN if kind in ("deploy", "domain-write") else READ_RATE_PER_MIN
     if not await check_rate_limit_async(f"aurem-{kind}:{account}:{project_id}", limit):
         raise HTTPException(429, "Too many requests. Try again in a minute.")
@@ -139,13 +144,49 @@ async def start_deploy(project_id: str, response: Response,
     return {"ok": True, "created": created, **svc.public_view(rec)}
 
 
+@router.get("/{project_id}/deploy-status")
+async def deploy_status(project_id: str, authorization: str | None = Header(None)) -> dict:
+    """Hosted/linked/available for the Preview panel - never a 503.
+
+    The panel used to gate on global availability alone, so a project already
+    hosted on Aurem Deploy (SPG) was offered a VPS. This answers per project:
+    hosted if linked, on a *.deploy.auremcto.com URL, or already on the
+    deployer under this exact repository (adopted, never created here).
+    """
+    db, project, _ = await _authorize(authorization, "read", project_id, kind="read",
+                                      require_available=False)
+    try:
+        snap = await cfg.load(db)
+        available, reason = bool(snap["available"]), snap["reason"]
+    except Exception as exc:  # noqa: BLE001 - report coarse state, never leak settings text
+        logger.error("aurem-deploy: deploy-status settings load failed error=%s", type(exc).__name__)
+        available, reason = False, "not_configured"
+    try:
+        status = await svc.deploy_status(db, project, available=available, reason=reason)
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - log the type only
+        logger.error("aurem-deploy: deploy-status failed project=%s error=%s",
+                     project_id, type(exc).__name__)
+        raise HTTPException(500, "Couldn't read the deploy status.") from None
+    return {"ok": True, **status}
+
+
 @router.get("/{project_id}/deploys")
 async def list_deploys(project_id: str, authorization: str | None = Header(None)) -> dict:
-    db, project, _ = await _authorize(authorization, "read", project_id, kind="read")
-    rows = await db.aurem_deploys.find(
-        {"project_id": project["project_id"], "user_id": project["user_id"]}, {"_id": 0}
-    ).sort("created_at", -1).limit(LIST_LIMIT).to_list(LIST_LIMIT)
-    return {"ok": True, "deploys": [svc.public_view(r) for r in rows]}
+    # No 503 gate: old deploy logs must stay visible even when the Aurem
+    # Deploy API key is disconnected (Ora's own records always return;
+    # the deployer merge inside is best-effort).
+    db, project, _ = await _authorize(authorization, "read", project_id, kind="read",
+                                      require_available=False)
+    try:
+        await cfg.load(db)  # push admin-stored key/URL into the client if present
+    except Exception as exc:  # noqa: BLE001 - history still returns Ora's rows
+        logger.error("aurem-deploy: history settings load failed error=%s", type(exc).__name__)
+    deploys = await svc.list_deploy_history(db, project, limit=LIST_LIMIT)
+    return {"ok": True, "deploys": deploys}
 
 
 @router.get("/{project_id}/deploy/{deploy_id}")
@@ -170,7 +211,7 @@ async def get_deploy(project_id: str, deploy_id: str,
 async def list_domains(project_id: str, authorization: str | None = Header(None)) -> dict:
     db, project, _ = await _authorize(authorization, "read", project_id, kind="read")
     try:
-        return {"ok": True, "domains": await svc.list_domains(db, project)}
+        return {"ok": True, "domains": await svc.list_domains(db, project, create=False)}
     except client.AuremDeployError as exc:
         raise _to_http(exc) from None
 
@@ -205,7 +246,7 @@ async def verify_domain(project_id: str, domain_id: str,
 async def list_secrets(project_id: str, authorization: str | None = Header(None)) -> dict:
     db, project, _ = await _authorize(authorization, "read", project_id, kind="read")
     try:
-        return {"ok": True, "keys": await svc.list_secret_keys(db, project)}
+        return {"ok": True, "keys": await svc.list_secret_keys(db, project, create=False)}
     except client.AuremDeployError as exc:
         raise _to_http(exc) from None
 
@@ -236,12 +277,12 @@ async def delete_secret(project_id: str, key: str,
 
 @public_router.get("/availability")
 async def availability(authorization: str | None = Header(None)) -> dict:
-    """True when an admin has configured Aurem Deploy and switched it on."""
+    """{available, reason}: reason is available|disabled|key_unreadable|not_configured."""
     await current_dev(authorization)
     try:
-        return {"available": await cfg.is_available(require_db())}
+        return await cfg.availability(require_db())
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - last resort: log the type only
         logger.error("aurem-deploy: availability failed error=%s", type(exc).__name__)
-        return {"available": False}
+        return {"available": False, "reason": "not_configured"}

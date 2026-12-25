@@ -7,7 +7,9 @@ Owns everything that is not raw HTTP (that is services/aurem_deploy_client.py):
     and anything that reaches the browser (live URL, step text);
   * linking an Ora project to a deployer project, once, even under concurrent
     calls (an atomic claim on the cto_projects row, plus adoption of a project
-    the deployer already has under our deterministic name);
+    the deployer already has under our deterministic name or pointing at the
+    exact same repository - e.g. SPG, hosted as deployer project "spg" before
+    Ora ever linked it; read paths adopt-or-return-None and never create);
   * starting a deploy at most once at a time per project, and keeping Ora's own
     record of it in `aurem_deploys` (the deployer's GET /deploy/{id} is not
     always readable with an API key, and the UI must never trust a deploy id
@@ -20,9 +22,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from services import aurem_deploy_client as client
 from services.aurem_deploy_client import AuremDeployError
@@ -72,13 +77,20 @@ async def _release_link_claim(db, pid: str, uid: str, token: str) -> None:
         {"$unset": {"aurem_deploy_link_claim": "", "aurem_deploy_link_claim_at": ""}})
 
 
-async def ensure_linked(db, project: dict) -> str:
+async def ensure_linked(db, project: dict, create: bool = True) -> str | None:
     """Deployer project id for this Ora project, creating it at most once.
 
     The claim is a single atomic update on the project row: only one caller can
     flip it from "no claim / expired claim" to its own token, so concurrent calls
     cannot both create a deployer project. Callers that lose the race wait for
     the winner's result.
+
+    Adoption comes before creation in both modes: a deployer project under our
+    deterministic name, or one pointing at the exact same repository (SPG was
+    hosted as deployer project "spg" long before Ora linked it), is linked
+    instead of duplicated. With create=False (read paths: status, history,
+    secrets/domains listing) nothing is ever created: an unlinked project with
+    no adoptable deployer project returns None.
     """
     pid, uid = project.get("project_id"), project.get("user_id")
     if not isinstance(pid, str) or not isinstance(uid, str):
@@ -88,7 +100,8 @@ async def ensure_linked(db, project: dict) -> str:
     while True:
         fresh = await db.cto_projects.find_one(
             proj_filter,
-            {"_id": 0, "aurem_deploy_project_id": 1, "github_owner": 1, "github_repo": 1, "branch": 1})
+            {"_id": 0, "aurem_deploy_project_id": 1, "github_owner": 1, "github_repo": 1, "branch": 1,
+             "live_url": 1, "preview_url": 1})
         if not fresh:
             raise AuremDeployError("Project not found.", 404)
         existing = _valid_deployer_id(fresh.get("aurem_deploy_project_id"))
@@ -109,7 +122,7 @@ async def ensure_linked(db, project: dict) -> str:
             raise DeployBusy("This project is still being linked to Aurem Deploy. Try again in a moment.")
         await asyncio.sleep(_POLL_S)
     try:
-        return await _link_as_owner(db, pid, uid, token, fresh)
+        return await _link_as_owner(db, pid, uid, token, fresh, create=create)
     finally:
         await _release_link_claim(db, pid, uid, token)
 
@@ -124,14 +137,55 @@ async def _existing_projects() -> list[dict]:
         return []
 
 
-def _find_by_name(rows: list[dict], name: str, repo_url: str) -> dict | None:
+def _normalize_repo_url(value: Any) -> str | None:
+    """Repo URL for exact-match comparison: case, ".git" and trailing slash ignored.
+
+    Nothing else is forgiven - a different host, owner or repo never matches.
+    """
+    if not isinstance(value, str):
+        return None
+    url = value.strip().rstrip("/").lower()
+    if url.endswith(".git"):
+        url = url[:-4].rstrip("/")
+    return url or None
+
+
+def _find_by_name(rows: list[dict], name: str | None, repo_url: str) -> dict | None:
     """The project we already created under this name, if any; a clash with another repo is an error."""
+    if not name:
+        return None
     for row in rows:
         if row.get("name") == name:
-            if row.get("repo_url") != repo_url:
+            if _normalize_repo_url(row.get("repo_url")) != _normalize_repo_url(repo_url):
                 raise AuremDeployError("A deployer project with this name already points at another repository.", 409)
             return row
     return None
+
+
+def _find_by_repo(rows: list[dict], repo_url: str) -> dict | None:
+    """An existing deployer project for this exact repository, whatever its name.
+
+    This is the SPG case: hosted on Aurem Deploy as "spg" before Ora linked
+    it, so Deploy Now must adopt it, never create a duplicate. Deterministic
+    tie-break when several projects point at one repo: one that is actually
+    live (live_sha / live_slot present - the deployer row has no domain or
+    live_url field) first, then oldest created_at, then id.
+    """
+    target = _normalize_repo_url(repo_url)
+    matches = [row for row in rows
+               if _valid_deployer_id(row.get("id"))
+               and _normalize_repo_url(row.get("repo_url")) == target]
+    if not matches:
+        return None
+
+    def rank(row: dict) -> tuple:
+        live = bool(row.get("live_sha")) or row.get("live_slot") not in (None, "", False)
+        created = _parse_ts(row.get("created_at"))  # ISO string on deployer rows
+        return (0 if live else 1,
+                created if created is not None else math.inf,
+                str(row.get("id")))
+
+    return min(matches, key=rank)
 
 
 async def _verified_org_id() -> str | None:
@@ -173,18 +227,33 @@ async def _seat_plan(db, uid: str) -> str:
     return _SEAT_PLAN_BY_TIER.get(tier, "free")
 
 
-async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict) -> str:
+async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict,
+                         create: bool = True) -> str | None:
     try:
         repo_url = build_repo_url(fresh.get("github_owner"), fresh.get("github_repo"))
-        branch = validate_branch(fresh.get("branch") or "main")
-        name = deployer_project_name(pid)
+        # Branch only matters when creating; a read path adopting an existing
+        # project must not fail over a branch it will never send.
+        branch = validate_branch(fresh.get("branch") or "main") if create else "main"
+        try:
+            name: str | None = deployer_project_name(pid)
+        except ValueError:
+            if create:
+                raise
+            name = None
     except ValueError:
+        if not create:
+            return None  # no usable repo: nothing to adopt, and reads never create
         raise AuremDeployError("This project's repository can't be deployed with Aurem Deploy.", 422) from None
+    # Org verification applies to adoption exactly as to creation: a repo match
+    # under the wrong org's key must never be linked.
     org_id = await _verified_org_id()
-    match = _find_by_name(await _existing_projects(), name, repo_url)
+    rows = await _existing_projects()
+    match = _find_by_name(rows, name, repo_url) or _find_by_repo(rows, repo_url)
     if match is not None and org_id and match.get("org_id") not in (None, org_id):
         raise AuremDeployError(
             "Aurem Deploy key belongs to the wrong organisation.", 502)
+    if match is None and not create:
+        return None
     if match is None:
         seat = None
         if org_id:
@@ -204,6 +273,65 @@ async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict) -> str
                   "aurem_deploy_org_id": clean_text(org, 64) if isinstance(org, str) and org else None},
          "$unset": {"aurem_deploy_link_claim": "", "aurem_deploy_link_claim_at": ""}})
     return dpid
+
+
+# ── deploy status for the Preview panel ──────────────────────────────
+_AVAILABILITY_REASONS = frozenset({"available", "disabled", "key_unreadable", "not_configured"})
+
+
+def _is_deploy_host_url(value: Any) -> bool:
+    """True for an https URL on *.deploy.auremcto.com (already hosted with us)."""
+    if not isinstance(value, str) or not value or len(value) > 2048:
+        return False
+    try:
+        parts = urlsplit(value)
+        host = (parts.hostname or "").lower()
+        return (parts.scheme == "https" and parts.username is None and parts.password is None
+                and parts.port is None and host.endswith(".deploy.auremcto.com"))
+    except ValueError:
+        return False
+
+
+async def deploy_status(db, project: dict, *, available: bool, reason: str) -> dict:
+    """{available, reason, hosted, linked, live_url} - booleans only, no ids.
+
+    Hosted means this project already lives on Aurem Deploy: Ora has it
+    linked, its live/preview URL is a *.deploy.auremcto.com host, or the
+    deployer already has a project for this exact repository (adopted here,
+    never created - SPG/"spg" is the case this exists for). When Deploy is
+    unavailable the deployer is not called at all; local signals still count,
+    so the panel can say "hosted" instead of offering a VPS.
+    """
+    pid, uid = project.get("project_id"), project.get("user_id")
+    fresh = None
+    if isinstance(pid, str) and isinstance(uid, str):
+        fresh = await db.cto_projects.find_one(
+            {"project_id": pid, "user_id": uid},
+            {"_id": 0, "project_id": 1, "user_id": 1, "github_owner": 1, "github_repo": 1,
+             "branch": 1, "aurem_deploy_project_id": 1, "live_url": 1, "preview_url": 1})
+    row = fresh or project
+    linked = _valid_deployer_id(row.get("aurem_deploy_project_id")) is not None
+    live_url = safe_live_url(row.get("live_url")) or safe_live_url(row.get("preview_url"))
+    hosted = linked or _is_deploy_host_url(row.get("live_url")) \
+        or _is_deploy_host_url(row.get("preview_url"))
+    if available and not linked and fresh:
+        try:
+            adopted = await ensure_linked(db, row, create=False)
+        except Exception as exc:  # noqa: BLE001 - status must answer even if the deployer cannot
+            logger.warning("aurem-deploy: deploy-status adoption check failed error=%s",
+                           type(exc).__name__)
+            adopted = None
+        if adopted:
+            linked = True
+            hosted = True
+    return {
+        "available": bool(available),
+        "reason": reason if reason in _AVAILABILITY_REASONS
+                  else ("available" if available else "not_configured"),
+        "hosted": bool(hosted),
+        "linked": bool(linked),
+        "live_url": live_url,
+    }
 
 
 # ── deploys ──────────────────────────────────────────────────────────
@@ -336,6 +464,134 @@ async def refresh_deploy(db, rec: dict, project: dict | None = None) -> dict:
     return {**rec, **updates}
 
 
+# ── deploy history: Ora records merged with the deployer's own ───────
+def _parse_ts(value: Any) -> float | None:
+    """Epoch seconds from an epoch number or an ISO-8601 string, else None.
+
+    Ora records store epoch floats; the deployer's public_deploy rows carry
+    ISO strings. Both must sort together, newest first.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        ts = float(value)
+        if not math.isfinite(ts) or ts <= 0:
+            return None
+        return ts / 1000.0 if ts > 10 ** 12 else ts  # epoch milliseconds
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        try:
+            return _parse_ts(float(text))
+        except ValueError:
+            pass
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00").replace("z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    return None
+
+
+def _steps_with_logs(steps: Any) -> list[dict]:
+    """Cleaned steps for history, including a capped log tail per step.
+
+    public_view/_clean_steps keep only name+status (the live-refresh shape);
+    history is where the user reads old deploy logs, so the tail is included
+    here - cleaned and capped like every other deployer-supplied text.
+    """
+    if not isinstance(steps, list):
+        return []
+    out = []
+    for item in steps:
+        if not isinstance(item, dict):
+            continue
+        step = {"name": clean_text(item.get("name"), 120),
+                "status": clean_text(item.get("status"), 40)}
+        log_tail = clean_text(item.get("log_tail"), 500)
+        if log_tail:
+            step["log_tail"] = log_tail
+        out.append(step)
+        if len(out) >= MAX_STEPS:
+            break
+    return out
+
+
+def _history_view(rec: dict) -> dict:
+    view = public_view(rec)
+    view["steps"] = _steps_with_logs(rec.get("steps"))
+    return view
+
+
+def _deployer_deploy_view(row: dict, pid: str) -> dict | None:
+    """One deployer public_deploy row in public_view shape, or None if unusable.
+
+    Row shape: {id, project_id, sha, status, created_at ISO, steps[...]} -
+    deploy_id/commit_sha spellings are accepted too. Only whitelisted fields
+    survive; the live URL must pass the same safe check as Ora's own.
+    """
+    deploy_id = _valid_deployer_id(row.get("deploy_id")) or _valid_deployer_id(row.get("id"))
+    if not deploy_id:
+        return None
+    live_url = safe_live_url(row.get("live_url")) or safe_live_url(row.get("url"))
+    if not live_url and isinstance(row.get("domain"), str) and row["domain"]:
+        live_url = safe_live_url(f"https://{row['domain']}")
+    rec = {
+        "deploy_id": deploy_id,
+        "project_id": pid,
+        "status": normalize_status(row.get("status")),
+        "sha": row.get("sha") or row.get("commit_sha"),
+        "steps": row.get("steps"),
+        "live_url": live_url,
+        "duration_ms": _int_or_none(row.get("duration_ms")),
+        "created_at": _parse_ts(row.get("created_at")),
+        "updated_at": _parse_ts(row.get("updated_at")),
+        "finished_at": _parse_ts(row.get("finished_at")),
+        "degraded": row.get("degraded") is True,
+    }
+    return _history_view(rec)
+
+
+async def list_deploy_history(db, project: dict, limit: int = 20) -> list[dict]:
+    """Newest-first deploy history: Ora's records plus the deployer's own.
+
+    Deploys that happened outside Ora (SPG was deployed on Aurem Deploy
+    directly) only exist in the deployer's list, so both are merged and
+    deduped by deploy_id, preferring Ora's record. Linking here is
+    adopt-only (create=False): viewing history never creates a project.
+    Any deployer failure is best-effort - Ora's rows still return.
+    """
+    pid, uid = project.get("project_id"), project.get("user_id")
+    ora_rows = await db.aurem_deploys.find(
+        {"project_id": pid, "user_id": uid}, {"_id": 0}
+    ).sort("created_at", -1).limit(limit).to_list(limit)
+    views: dict[str, dict] = {}
+    anonymous: list[dict] = []
+    for rec in ora_rows:
+        view = _history_view(rec)
+        if isinstance(view.get("deploy_id"), str) and view["deploy_id"]:
+            views.setdefault(view["deploy_id"], view)
+        else:
+            anonymous.append(view)
+    try:
+        dpid = await ensure_linked(db, project, create=False)
+        deployer_rows = await client.list_deploys(dpid, limit=limit) if dpid else []
+    except Exception as exc:  # noqa: BLE001 - history is best-effort; log the type only
+        logger.warning("aurem-deploy: deployer history unavailable error=%s", type(exc).__name__)
+        deployer_rows = []
+    for row in deployer_rows:
+        if not isinstance(row, dict):
+            continue
+        view = _deployer_deploy_view(row, pid)
+        if view and view["deploy_id"] not in views:
+            views[view["deploy_id"]] = view
+    merged = list(views.values()) + anonymous
+    merged.sort(key=lambda v: (_parse_ts(v.get("created_at")) or 0.0,
+                               str(v.get("deploy_id") or "")), reverse=True)
+    return merged[:limit]
+
+
 # ── custom domains (same enterprise connect, every user, own project) ──
 def public_domain_view(row: Any) -> dict | None:
     """Whitelisted domain row for the browser. Anything unexpected in
@@ -364,8 +620,16 @@ def public_domain_view(row: Any) -> dict | None:
     }
 
 
-async def list_domains(db, project: dict) -> list[dict]:
-    dpid = await ensure_linked(db, project)
+async def list_domains(db, project: dict, create: bool = False) -> list[dict]:
+    """Domains on the linked deployer project; empty when not linked.
+
+    A read must never create a deployer project just because the user opened
+    the panel - adoption of an existing project still happens, creation is
+    left to Deploy Now / add-domain.
+    """
+    dpid = await ensure_linked(db, project, create=create)
+    if not dpid:
+        return []
     rows = await client.list_project_domains(dpid)
     return [v for v in (public_domain_view(r) for r in rows) if v]
 
@@ -388,8 +652,15 @@ async def verify_domain(db, project: dict, domain_id: str) -> dict:
 
 
 # ── project secrets: key names only ever leave the server ───────────
-async def list_secret_keys(db, project: dict) -> list[str]:
-    dpid = await ensure_linked(db, project)
+async def list_secret_keys(db, project: dict, create: bool = False) -> list[str]:
+    """Secret key names on the linked deployer project; empty when not linked.
+
+    Same read rule as list_domains: adopt an existing project, never create
+    one on view. set/delete ensure the link (creating if needed) first.
+    """
+    dpid = await ensure_linked(db, project, create=create)
+    if not dpid:
+        return []
     rows = await client.list_project_env(dpid)
     keys = []
     for row in rows:
