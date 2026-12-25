@@ -6,8 +6,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 
-export default function AuremDeployGate({ children }) {
-  const [available, setAvailable] = useState(false);
+export default function AuremDeployGate({ children, fallback = null }) {
+  const [available, setAvailable] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -17,5 +17,9 @@ export default function AuremDeployGate({ children }) {
     return () => { cancelled = true; };
   }, []);
 
-  return available ? children : null;
+  // Pending: render nothing (no flash). Available: Aurem Deploy panel.
+  // Not available: the caller's fallback (BYOH VPS panel) — the VPS
+  // screen only ever shows when Aurem Deploy does not host the project.
+  if (available === null) return null;
+  return available ? children : fallback;
 }

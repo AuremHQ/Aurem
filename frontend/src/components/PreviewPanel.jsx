@@ -22,6 +22,8 @@ import { X, Copy, Check, RefreshCw, Code2, Eye, ExternalLink, Loader2, Rocket, S
 import { copyText } from "../lib/copyText";
 import { api } from "../lib/api";
 import DeployPanel from "./DeployPanel";
+import AuremDeployGate from "./AuremDeployGate";
+import AuremDeployPanel from "./AuremDeployPanel";
 
 // Trust Surfaces Round (S1-P1), 2026-08-29 — device-frame widths.
 // Pure CSS framing of the EXISTING iframe — no new library, no new
@@ -742,7 +744,7 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
               border: `1px solid ${viewMode === "deploy" ? "var(--accent-2)" : "var(--border)"}`,
               borderRadius: 4,
             }}
-            title="Deploy to your VPS"
+            title="Deploy this project"
           >
             <Rocket size={11} /> Deploy
           </button>
@@ -844,7 +846,16 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
       {/* Body */}
       <div style={{ flex: 1, overflow: "hidden", minHeight: 0 }}>
         {viewMode === "deploy" ? (
-          <DeployPanel activeProject={activeProject} />
+          // Dec 25 root fix: a project already hosted on Aurem Deploy
+          // (e.g. SPG) must see the Aurem Deploy screen — API-connected
+          // Deploy Now, old deploy logs, secrets — never "Connect your
+          // VPS". The BYOH VPS panel is only the fallback for when
+          // Aurem Deploy is not configured/hosting.
+          <AuremDeployGate fallback={<DeployPanel activeProject={activeProject} />}>
+            <div style={{ height: "100%", overflowY: "auto", padding: "0 16px 16px" }}>
+              <AuremDeployPanel project={activeProject} />
+            </div>
+          </AuremDeployGate>
         ) : viewMode === "code" && codeSubTab === "changed" ? (
           <WhatChangedView
             data={whatChanged}
