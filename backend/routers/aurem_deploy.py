@@ -200,6 +200,40 @@ async def verify_domain(project_id: str, domain_id: str,
         raise _to_http(exc) from None
 
 
+# ── project secrets (env vars): write-only, values never returned ───
+@router.get("/{project_id}/secrets")
+async def list_secrets(project_id: str, authorization: str | None = Header(None)) -> dict:
+    db, project, _ = await _authorize(authorization, "read", project_id, kind="read")
+    try:
+        return {"ok": True, "keys": await svc.list_secret_keys(db, project)}
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+
+
+@router.post("/{project_id}/secrets")
+async def set_secret(project_id: str, body: dict = Body(...),
+                     authorization: str | None = Header(None)) -> dict:
+    db, project, _ = await _authorize(authorization, "write", project_id, kind="domain-write")
+    key = body.get("key") if isinstance(body, dict) else None
+    value = body.get("value") if isinstance(body, dict) else None
+    if not isinstance(key, str) or not isinstance(value, str):
+        raise HTTPException(422, "Enter a secret name and value.")
+    try:
+        return {"ok": True, "keys": await svc.set_secret(db, project, key, value)}
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+
+
+@router.delete("/{project_id}/secrets/{key}")
+async def delete_secret(project_id: str, key: str,
+                        authorization: str | None = Header(None)) -> dict:
+    db, project, _ = await _authorize(authorization, "write", project_id, kind="domain-write")
+    try:
+        return {"ok": True, "keys": await svc.delete_secret(db, project, key)}
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+
+
 @public_router.get("/availability")
 async def availability(authorization: str | None = Header(None)) -> dict:
     """True when an admin has configured Aurem Deploy and switched it on."""

@@ -8,7 +8,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
 
-vi.mock("../../lib/api", () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock("../../lib/api", () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 import { api } from "../../lib/api";
 import AuremDeployPanel, {
@@ -66,7 +66,34 @@ describe("AuremDeployPanel", () => {
     await mount();
     expect(api.get).toHaveBeenCalledWith("/projects/p_one/deploys");
     expect(screen.getByTestId("aurem-deploy-button")).toBeEnabled();
+    expect(screen.getByTestId("aurem-deploy-button")).toHaveTextContent(/deploy now/i);
+    expect(screen.getByTestId("aurem-deploy-api-connected")).toBeInTheDocument();
     expect(screen.queryByTestId("aurem-deploy-status")).not.toBeInTheDocument();
+  });
+
+  it("shows previous deploy logs and secret keys (never values), saves a secret", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "dep_old", status: "live", sha: "abcdef1234567",
+              created_at: 1766000000,
+              steps: [{ name: "backend-build", status: "ok" }] }),
+      ] } });
+      if (url.endsWith("/secrets")) return Promise.resolve({ data: { ok: true, keys: ["DATABASE_URL"] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    api.post.mockResolvedValueOnce({ data: { ok: true, keys: ["DATABASE_URL", "API_KEY"] } });
+    await mount();
+    expect(screen.getByTestId("aurem-deploy-history-row")).toHaveTextContent(/live/i);
+    expect(screen.getByTestId("aurem-deploy-history-step")).toHaveTextContent(/backend-build/);
+    expect(screen.getByTestId("aurem-deploy-secret-row")).toHaveTextContent("DATABASE_URL");
+    fireEvent.change(screen.getByTestId("aurem-deploy-secret-key"), { target: { value: "API_KEY" } });
+    fireEvent.change(screen.getByTestId("aurem-deploy-secret-value"), { target: { value: "s3cr3t" } });
+    fireEvent.click(screen.getByTestId("aurem-deploy-secret-save"));
+    await tick(0);
+    expect(api.post).toHaveBeenCalledWith("/projects/p_one/secrets",
+      { key: "API_KEY", value: "s3cr3t" });
+    expect(screen.getAllByTestId("aurem-deploy-secret-row")).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("s3cr3t");
   });
 
   it("explains and disables the button when deploying is not configured (503)", async () => {

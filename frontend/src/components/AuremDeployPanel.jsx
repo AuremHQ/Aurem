@@ -62,6 +62,12 @@ export default function AuremDeployPanel({ project }) {
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [secretKeys, setSecretKeys] = useState([]);
+  const [secretKeyInput, setSecretKeyInput] = useState("");
+  const [secretValueInput, setSecretValueInput] = useState("");
+  const [secretBusy, setSecretBusy] = useState(false);
+  const [secretError, setSecretError] = useState("");
   const [domains, setDomains] = useState([]);
   const [domainInput, setDomainInput] = useState("");
   const [domainBusy, setDomainBusy] = useState(false);
@@ -112,7 +118,9 @@ export default function AuremDeployPanel({ project }) {
       try {
         const r = await api.get(`/projects/${projectId}/deploys`);
         if (runRef.current !== run) return;
-        const latest = r.data?.deploys?.[0];
+        const rows = Array.isArray(r.data?.deploys) ? r.data.deploys : [];
+        setHistory(rows);
+        const latest = rows[0];
         if (latest) {
           setInfo(latest);
           if (isActive(latest.status)) startPolling(latest.deploy_id, run);
@@ -126,6 +134,11 @@ export default function AuremDeployPanel({ project }) {
         if (runRef.current !== run) return;
         setDomains(Array.isArray(r.data?.domains) ? r.data.domains : []);
       } catch { /* domains list is best-effort until first deploy links the project */ }
+      try {
+        const r = await api.get(`/projects/${projectId}/secrets`);
+        if (runRef.current !== run) return;
+        setSecretKeys(Array.isArray(r.data?.keys) ? r.data.keys : []);
+      } catch { /* secrets list is best-effort until the project is linked */ }
     })();
     return () => {
       runRef.current += 1;
@@ -152,6 +165,40 @@ export default function AuremDeployPanel({ project }) {
     } finally {
       inFlightRef.current = false;
       if (runRef.current === run) setBusy(false);
+    }
+  }
+
+  async function saveSecret() {
+    const key = secretKeyInput.trim();
+    if (!key || !secretValueInput || secretBusy || unavailable || !projectId) return;
+    setSecretBusy(true);
+    setSecretError("");
+    try {
+      const r = await api.post(`/projects/${projectId}/secrets`,
+        { key, value: secretValueInput });
+      setSecretKeys(Array.isArray(r.data?.keys) ? r.data.keys : []);
+      setSecretKeyInput("");
+      setSecretValueInput("");
+    } catch (e) {
+      setSecretError(e?.response?.status === 422
+        ? "Secret name must start with a letter or _ and use only letters, digits and _."
+        : "Couldn't save that secret. Please try again.");
+    } finally {
+      setSecretBusy(false);
+    }
+  }
+
+  async function removeSecret(key) {
+    if (!key || secretBusy || !projectId) return;
+    setSecretBusy(true);
+    setSecretError("");
+    try {
+      const r = await api.delete(`/projects/${projectId}/secrets/${encodeURIComponent(key)}`);
+      setSecretKeys(Array.isArray(r.data?.keys) ? r.data.keys : []);
+    } catch {
+      setSecretError("Couldn't remove that secret. Please try again.");
+    } finally {
+      setSecretBusy(false);
     }
   }
 
@@ -201,8 +248,9 @@ export default function AuremDeployPanel({ project }) {
       <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "space-between", flexWrap: "wrap" }}>
         <div>
           <div style={{ fontWeight: 600, fontSize: 14 }}>Deploy with Aurem Deploy</div>
-          <div style={{ fontSize: 12, color: "var(--text-faint)" }}>
-            Builds your repository and gives you a live link. Takes a few minutes.
+          <div data-testid="aurem-deploy-api-connected" style={{ fontSize: 12, color: "var(--text-faint)" }}>
+            API connected — this project is hosted on Aurem Deploy. Builds your
+            repository and gives you a live link. Takes a few minutes.
           </div>
         </div>
         <button
@@ -212,7 +260,7 @@ export default function AuremDeployPanel({ project }) {
           disabled={busy || running || unavailable}
         >
           <Rocket size={14} style={{ marginRight: 6 }} />
-          {busy ? "Starting…" : running ? "Deploying…" : "Deploy"}
+          {busy ? "Starting…" : running ? "Deploying…" : "Deploy Now"}
         </button>
       </div>
 
@@ -261,6 +309,72 @@ export default function AuremDeployPanel({ project }) {
         </div>
       )}
 
+
+      <div data-testid="aurem-deploy-history" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+        <div style={{ fontWeight: 600, fontSize: 13 }}>Previous deploys</div>
+        {history.length === 0 ? (
+          <p style={{ fontSize: 12, color: "var(--text-faint)", margin: "4px 0 0" }}>
+            No deploys yet — hit Deploy Now above.
+          </p>
+        ) : history.map((d, i) => (
+          <details key={d.deploy_id || i} data-testid="aurem-deploy-history-row"
+            style={{ fontSize: 12, marginTop: 8 }}>
+            <summary style={{ cursor: "pointer" }}>
+              {LABELS[d.status] || String(d.status || "unknown")}
+              {d.sha ? ` · ${String(d.sha).slice(0, 7)}` : ""}
+              {d.created_at ? ` · ${new Date(d.created_at * 1000).toLocaleString()}` : ""}
+            </summary>
+            {Array.isArray(d.steps) && d.steps.length > 0 ? (
+              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                {d.steps.map((s, j) => (
+                  <li key={j} data-testid="aurem-deploy-history-step">
+                    {String(s?.name ?? "")} — {String(s?.status ?? "")}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p style={{ color: "var(--text-faint)", margin: "4px 0 0" }}>No step log recorded.</p>
+            )}
+          </details>
+        ))}
+      </div>
+
+      <div data-testid="aurem-deploy-secrets" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+        <div style={{ fontWeight: 600, fontSize: 13 }}>Secrets</div>
+        <p style={{ fontSize: 12, color: "var(--text-faint)", margin: "4px 0 10px" }}>
+          Environment variables for this project. Values are write-only — they
+          are never shown back. Saving a name that exists replaces its value.
+        </p>
+        {secretKeys.map((k) => (
+          <div key={k} data-testid="aurem-deploy-secret-row" style={{ fontSize: 12, marginBottom: 6 }}>
+            <code>{String(k)}</code>{" "}
+            <span style={{ color: "var(--text-faint)" }}>••••••</span>
+            <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-delete"
+              style={{ marginLeft: 8, padding: "2px 8px", fontSize: 11 }}
+              disabled={secretBusy} onClick={() => removeSecret(k)}>
+              Remove
+            </button>
+          </div>
+        ))}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+          <input data-testid="aurem-deploy-secret-key" className="input" value={secretKeyInput}
+            onChange={(e) => setSecretKeyInput(e.target.value)}
+            placeholder="SECRET_NAME" style={{ flex: "1 1 160px" }} />
+          <input data-testid="aurem-deploy-secret-value" className="input" type="password"
+            value={secretValueInput} onChange={(e) => setSecretValueInput(e.target.value)}
+            placeholder="value" style={{ flex: "1 1 160px" }} />
+          <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-save"
+            disabled={secretBusy || unavailable || !secretKeyInput.trim() || !secretValueInput}
+            onClick={saveSecret}>
+            Save secret
+          </button>
+        </div>
+        {secretError && (
+          <p data-testid="aurem-deploy-secret-error" role="alert" style={{ fontSize: 12, marginTop: 8, color: "var(--danger, #c0392b)" }}>
+            {secretError}
+          </p>
+        )}
+      </div>
 
       <div data-testid="aurem-deploy-domains" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
         <div style={{ fontWeight: 600, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>

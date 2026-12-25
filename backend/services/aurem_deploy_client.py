@@ -367,3 +367,43 @@ async def verify_project_domain(project_id: str, domain_id: str) -> dict:
     _api_key()
     return _as_dict(await _request(
         "POST", f"/projects/{pid}/domains/{did}/verify", json_body={}))
+
+
+# ── project secrets (env vars): write-only from Ora's side ──────────
+# Values are NEVER returned to the browser: list returns key names
+# only (the service strips values), set/delete are one-shot writes.
+_ENV_KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+
+
+def _check_env_key(value: Any) -> str:
+    if not isinstance(value, str) or not _ENV_KEY_RE.fullmatch(value.strip()):
+        raise AuremDeployError(
+            "Secret name must start with a letter or _ and use only letters, digits and _.", 422)
+    return value.strip()
+
+
+async def list_project_env(project_id: str) -> list[dict]:
+    """GET /projects/{id}/env — caller MUST strip values before returning."""
+    pid = _check_id(project_id, "project id")
+    _api_key()
+    data = await _request("GET", f"/projects/{pid}/env", retry=True)
+    return _as_list(data, "vars")
+
+
+async def set_project_env(project_id: str, key: str, value: str) -> None:
+    """POST /projects/{id}/env (upsert one var). Sent once, never retried."""
+    pid = _check_id(project_id, "project id")
+    checked = _check_env_key(key)
+    if not isinstance(value, str) or len(value) > 8192 or "\n" in value or "\r" in value:
+        raise AuremDeployError("Secret value is too long or contains a newline.", 422)
+    _api_key()
+    await _request("POST", f"/projects/{pid}/env",
+                   json_body={"key": checked, "value": value})
+
+
+async def delete_project_env(project_id: str, key: str) -> None:
+    """DELETE /projects/{id}/env/{key}. Sent once, never retried."""
+    pid = _check_id(project_id, "project id")
+    checked = _check_env_key(key)
+    _api_key()
+    await _request("DELETE", f"/projects/{pid}/env/{checked}")

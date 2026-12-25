@@ -385,3 +385,26 @@ async def verify_domain(db, project: dict, domain_id: str) -> dict:
     return {"verified": bool(out.get("verified")),
             "reason": clean_text(out.get("reason"), 64) if isinstance(out.get("reason"), str) else None,
             "domain": public_domain_view(out.get("domain"))}
+
+
+# ── project secrets: key names only ever leave the server ───────────
+async def list_secret_keys(db, project: dict) -> list[str]:
+    dpid = await ensure_linked(db, project)
+    rows = await client.list_project_env(dpid)
+    keys = []
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("key"), str):
+            keys.append(clean_text(row["key"], 128))
+    return keys
+
+
+async def set_secret(db, project: dict, key: str, value: str) -> list[str]:
+    dpid = await ensure_linked(db, project)
+    await client.set_project_env(dpid, key, value)
+    return await list_secret_keys(db, project)
+
+
+async def delete_secret(db, project: dict, key: str) -> list[str]:
+    dpid = await ensure_linked(db, project)
+    await client.delete_project_env(dpid, key)
+    return await list_secret_keys(db, project)
