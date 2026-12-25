@@ -3,6 +3,11 @@
  *
  * Props
  *   project { project_id, name }   the project this panel targets.
+ *   deployStatus { available, reason, hosted, linked, live_url }
+ *     optional, from AuremDeployGate (GET /projects/{id}/deploy-status).
+ *     When deploying is unavailable the panel still renders (previous
+ *     deploys, secrets and domains stay visible) with Deploy Now
+ *     disabled and the exact reason shown.
  *
  * The deployer API key never reaches the browser: this component only talks to
  * Ora's own backend (POST /projects/{id}/deploy, GET .../deploys, GET .../deploy/{id}).
@@ -45,6 +50,41 @@ export function isSafeLiveUrl(value) {
   return LIVE_URL_SUFFIXES.some((s) => host === s || host.endsWith("." + s));
 }
 
+/** Exact human reason deploying is unavailable, by server reason code. */
+export function unavailableReasonText(reason) {
+  switch (reason) {
+    case "disabled":
+      return "Deploying is switched off by an admin.";
+    case "key_unreadable":
+    case "not_configured":
+      return "The Aurem Deploy API key is not connected. "
+        + "An admin must reconnect it in Ora admin Deploy settings.";
+    case "error":
+      return "Couldn't reach Aurem Deploy. Please try again in a moment.";
+    default:
+      return "Deploying isn't available right now.";
+  }
+}
+
+/**
+ * History timestamps arrive as epoch seconds from some deploys and as
+ * ISO strings from others. Render both; anything unparseable renders
+ * as nothing rather than "Invalid Date".
+ */
+export function formatDeployDate(createdAt) {
+  if (createdAt === null || createdAt === undefined || createdAt === "") return "";
+  let ms;
+  if (typeof createdAt === "number" || /^\d+(\.\d+)?$/.test(String(createdAt).trim())) {
+    const n = Number(createdAt);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    ms = n < 1e11 ? n * 1000 : n; // epoch seconds vs epoch milliseconds
+  } else {
+    ms = Date.parse(String(createdAt));
+  }
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+}
+
 function deployErrorMessage(e) {
   switch (e?.response?.status) {
     case 429: return "Too many deploy requests. Try again in a minute.";
@@ -55,12 +95,22 @@ function deployErrorMessage(e) {
   }
 }
 
-export default function AuremDeployPanel({ project }) {
+export default function AuremDeployPanel({ project, deployStatus }) {
   const projectId = project?.project_id;
   const [info, setInfo] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [unavailable, setUnavailable] = useState(false);
+  // Reason learned from a 503 on this panel's own endpoints. The gate's
+  // deployStatus reason (when it says unavailable) is more exact and
+  // wins; a bare 503 only proves "unavailable", reason unknown.
+  const [fetchUnavailableReason, setFetchUnavailableReason] = useState(null);
+  const statusUnavailableReason = deployStatus && deployStatus.available === false
+    ? (typeof deployStatus.reason === "string" && deployStatus.reason
+      ? deployStatus.reason
+      : "unknown")
+    : null;
+  const unavailableReason = statusUnavailableReason || fetchUnavailableReason;
+  const unavailable = unavailableReason !== null;
   const [timedOut, setTimedOut] = useState(false);
   const [history, setHistory] = useState([]);
   const [secretKeys, setSecretKeys] = useState([]);
@@ -109,7 +159,7 @@ export default function AuremDeployPanel({ project }) {
     stopPolling();
     setInfo(null);
     setError("");
-    setUnavailable(false);
+    setFetchUnavailableReason(null);
     setTimedOut(false);
     setBusy(false);
     inFlightRef.current = false;
@@ -127,18 +177,26 @@ export default function AuremDeployPanel({ project }) {
         }
       } catch (e) {
         if (runRef.current !== run) return;
-        if (e?.response?.status === 503) setUnavailable(true);
+        if (e?.response?.status === 503) setFetchUnavailableReason((prev) => prev || "unknown");
       }
       try {
         const r = await api.get(`/projects/${projectId}/domains`);
         if (runRef.current !== run) return;
         setDomains(Array.isArray(r.data?.domains) ? r.data.domains : []);
-      } catch { /* domains list is best-effort until first deploy links the project */ }
+      } catch (e) {
+        if (runRef.current !== run) return;
+        if (e?.response?.status === 503) setFetchUnavailableReason((prev) => prev || "unknown");
+        /* otherwise best-effort until first deploy links the project */
+      }
       try {
         const r = await api.get(`/projects/${projectId}/secrets`);
         if (runRef.current !== run) return;
         setSecretKeys(Array.isArray(r.data?.keys) ? r.data.keys : []);
-      } catch { /* secrets list is best-effort until the project is linked */ }
+      } catch (e) {
+        if (runRef.current !== run) return;
+        if (e?.response?.status === 503) setFetchUnavailableReason((prev) => prev || "unknown");
+        /* otherwise best-effort until the project is linked */
+      }
     })();
     return () => {
       runRef.current += 1;
@@ -160,7 +218,7 @@ export default function AuremDeployPanel({ project }) {
       if (isActive(r.data?.status) || r.data?.status === "unknown") startPolling(r.data.deploy_id, run);
     } catch (e) {
       if (runRef.current !== run) return;
-      if (e?.response?.status === 503) setUnavailable(true);
+      if (e?.response?.status === 503) setFetchUnavailableReason((prev) => prev || "unknown");
       else setError(deployErrorMessage(e));
     } finally {
       inFlightRef.current = false;
@@ -249,8 +307,11 @@ export default function AuremDeployPanel({ project }) {
         <div>
           <div style={{ fontWeight: 600, fontSize: 14 }}>Deploy with Aurem Deploy</div>
           <div data-testid="aurem-deploy-api-connected" style={{ fontSize: 12, color: "var(--text-faint)" }}>
-            API connected — this project is hosted on Aurem Deploy. Builds your
-            repository and gives you a live link. Takes a few minutes.
+            {unavailable
+              ? "This project is hosted on Aurem Deploy. Deploying is paused "
+                + "right now — your previous deploys, secrets and domains are still below."
+              : "API connected — this project is hosted on Aurem Deploy. Builds your "
+                + "repository and gives you a live link. Takes a few minutes."}
           </div>
         </div>
         <button
@@ -266,7 +327,7 @@ export default function AuremDeployPanel({ project }) {
 
       {unavailable && (
         <p data-testid="aurem-deploy-unavailable" style={{ fontSize: 12, marginTop: 10, color: "var(--text-faint)" }}>
-          Deploying isn't available right now.
+          {unavailableReasonText(unavailableReason)}
         </p>
       )}
 
@@ -322,7 +383,7 @@ export default function AuremDeployPanel({ project }) {
             <summary style={{ cursor: "pointer" }}>
               {LABELS[d.status] || String(d.status || "unknown")}
               {d.sha ? ` · ${String(d.sha).slice(0, 7)}` : ""}
-              {d.created_at ? ` · ${new Date(d.created_at * 1000).toLocaleString()}` : ""}
+              {formatDeployDate(d.created_at) ? ` · ${formatDeployDate(d.created_at)}` : ""}
             </summary>
             {Array.isArray(d.steps) && d.steps.length > 0 ? (
               <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>

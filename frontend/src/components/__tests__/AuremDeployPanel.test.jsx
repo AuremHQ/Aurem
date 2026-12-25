@@ -13,6 +13,8 @@ vi.mock("../../lib/api", () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi
 import { api } from "../../lib/api";
 import AuremDeployPanel, {
   isSafeLiveUrl,
+  formatDeployDate,
+  unavailableReasonText,
   POLL_MS,
   MAX_POLL_MS,
 } from "../AuremDeployPanel";
@@ -59,6 +61,30 @@ describe("isSafeLiveUrl", () => {
     "//app.auremcto.com", "https://evil.com\\@app.auremcto.com", "data:text/html,x", "", null, undefined, 5, {},
     "https://app.auremcto.com/ x", "https://127.0.0.1",
   ])("rejects %s", (u) => expect(isSafeLiveUrl(u)).toBe(false));
+});
+
+describe("formatDeployDate", () => {
+  it("handles epoch seconds, epoch ms, numeric strings and ISO strings", () => {
+    const expected = new Date(1766000000 * 1000).toLocaleString();
+    expect(formatDeployDate(1766000000)).toBe(expected);
+    expect(formatDeployDate(1766000000000)).toBe(expected);
+    expect(formatDeployDate("1766000000")).toBe(expected);
+    expect(formatDeployDate(new Date(1766000000 * 1000).toISOString())).toBe(expected);
+  });
+
+  it.each([null, undefined, "", 0, -5, NaN, "not-a-date", {}])(
+    "renders nothing for %j", (v) => expect(formatDeployDate(v)).toBe(""));
+});
+
+describe("unavailableReasonText", () => {
+  it.each([
+    ["disabled", /switched off by an admin/i],
+    ["key_unreadable", /API key is not connected/i],
+    ["not_configured", /API key is not connected/i],
+    ["error", /couldn.t reach/i],
+    ["unknown", /isn.t available right now/i],
+    [undefined, /isn.t available right now/i],
+  ])("%s -> %s", (reason, text) => expect(unavailableReasonText(reason)).toMatch(text));
 });
 
 describe("AuremDeployPanel", () => {
@@ -287,6 +313,82 @@ describe("AuremDeployPanel", () => {
     fireEvent.click(screen.getByTestId("aurem-deploy-button"));
     await tick(0);
     expect(screen.getByTestId("aurem-deploy-degraded")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["disabled", /switched off by an admin/i],
+    ["key_unreadable", /API key is not connected.*admin must reconnect it in Ora admin Deploy settings/i],
+    ["not_configured", /API key is not connected.*admin must reconnect it in Ora admin Deploy settings/i],
+    ["error", /couldn.t reach Aurem Deploy/i],
+  ])("unavailable (%s): exact reason, Deploy Now disabled, history/secrets/domains still visible", async (reason, text) => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "dep_old", status: "live", created_at: "2026-12-20T10:30:00Z",
+              steps: [{ name: "backend-build", status: "ok" }] }),
+      ] } });
+      if (url.endsWith("/secrets")) return Promise.resolve({ data: { ok: true, keys: ["DATABASE_URL"] } });
+      if (url.endsWith("/domains")) return Promise.resolve({ data: { ok: true, domains: [
+        { id: "dom_1", domain: "app.example.com", source: "custom", verified: true },
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    render(<AuremDeployPanel project={project} deployStatus={{
+      ok: true, available: false, reason, hosted: true, linked: true,
+      live_url: "https://spg.deploy.auremcto.com",
+    }} />);
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-unavailable")).toHaveTextContent(text);
+    expect(screen.getByTestId("aurem-deploy-button")).toBeDisabled();
+    expect(screen.getByTestId("aurem-deploy-history")).toBeInTheDocument();
+    expect(screen.getByTestId("aurem-deploy-history-row")).toHaveTextContent(/live/i);
+    expect(screen.getByTestId("aurem-deploy-secrets")).toBeInTheDocument();
+    expect(screen.getByTestId("aurem-deploy-secret-row")).toHaveTextContent("DATABASE_URL");
+    expect(screen.getByTestId("aurem-deploy-domains")).toBeInTheDocument();
+    expect(screen.getByTestId("aurem-deploy-domain")).toHaveTextContent("app.example.com");
+  });
+
+  it("available deployStatus leaves Deploy Now enabled and shows no unavailable reason", async () => {
+    render(<AuremDeployPanel project={project} deployStatus={{
+      ok: true, available: true, reason: "available", hosted: true, linked: true, live_url: null,
+    }} />);
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-button")).toBeEnabled();
+    expect(screen.queryByTestId("aurem-deploy-unavailable")).not.toBeInTheDocument();
+  });
+
+  it.each([["/deploys"], ["/secrets"], ["/domains"]])(
+    "a 503 from %s marks the panel unavailable (reason unknown), sections still visible", async (suffix) => {
+      api.get.mockImplementation((url) => {
+        if (url.endsWith(suffix)) return Promise.reject(httpErr(503, "not available"));
+        if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [] } });
+        if (url.endsWith("/secrets")) return Promise.resolve({ data: { ok: true, keys: [] } });
+        if (url.endsWith("/domains")) return Promise.resolve({ data: { ok: true, domains: [] } });
+        return Promise.reject(new Error("unexpected " + url));
+      });
+      await mount();
+      expect(screen.getByTestId("aurem-deploy-unavailable"))
+        .toHaveTextContent(/isn.t available right now/i);
+      expect(screen.getByTestId("aurem-deploy-button")).toBeDisabled();
+      expect(screen.getByTestId("aurem-deploy-history")).toBeInTheDocument();
+      expect(screen.getByTestId("aurem-deploy-secrets")).toBeInTheDocument();
+      expect(screen.getByTestId("aurem-deploy-domains")).toBeInTheDocument();
+    });
+
+  it("history dates render from ISO strings and epoch seconds, never Invalid Date", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "dep_iso", status: "live", created_at: "2026-12-20T10:30:00Z" }),
+        rec({ deploy_id: "dep_epoch", status: "live", created_at: 1766000000 }),
+        rec({ deploy_id: "dep_bad", status: "failed", created_at: "not-a-date" }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    await mount();
+    const rows = screen.getAllByTestId("aurem-deploy-history-row");
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain(new Date("2026-12-20T10:30:00Z").toLocaleString());
+    expect(rows[1].textContent).toContain(new Date(1766000000 * 1000).toLocaleString());
+    expect(document.body.textContent).not.toContain("Invalid Date");
   });
 
   it("an unknown status does not claim success", async () => {

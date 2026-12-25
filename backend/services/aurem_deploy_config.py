@@ -160,20 +160,40 @@ def _url_info(env_url: str, stored_url: str | None) -> tuple[str, str]:
     return client.DEFAULT_BASE_URL, "default"
 
 
+def _availability_reason(*, source: str, enabled: bool, key_unreadable: bool) -> str:
+    """Coarse reason for the UI: available|disabled|key_unreadable|not_configured.
+
+    Never reveals which source holds the key. A stored key that no longer
+    decrypts (and no env key to fall back on) is reported before the on/off
+    switch, because re-entering the key is the action that fixes it; an env
+    key wins over an unreadable stored one, so that case is just disabled.
+    """
+    if source != "none" and enabled:
+        return "available"
+    if source == "none" and key_unreadable:
+        return "key_unreadable"
+    if not enabled:
+        return "disabled"
+    return "not_configured"
+
+
 def _snapshot(doc: dict, *, env_key: str, env_url: str, stored_key: str | None,
               stored_url: str | None, enabled: bool) -> dict:
     source = "env" if env_key else ("admin" if stored_key else "none")
     api_url, url_source = _url_info(env_url, stored_url)
     enc = doc.get("api_key_enc")
+    key_unreadable = bool(isinstance(enc, str) and enc and stored_key is None)
     return {
         "configured": source != "none",
         "enabled": enabled,
         "available": source != "none" and enabled,
+        "reason": _availability_reason(source=source, enabled=enabled,
+                                       key_unreadable=key_unreadable),
         "source": source,
         "api_url": api_url,
         "url_source": url_source,
         "key_last4": key_last4(stored_key) if stored_key else None,
-        "key_unreadable": bool(isinstance(enc, str) and enc and stored_key is None),
+        "key_unreadable": key_unreadable,
         "updated_at": doc["updated_at"] if isinstance(doc.get("updated_at"), (int, float)) else None,
         "updated_by": _str_or_none(doc.get("updated_by")),
     }
@@ -203,6 +223,12 @@ async def load(db, *, force: bool = False) -> dict:
 
 async def is_available(db) -> bool:
     return bool((await load(db))["available"])
+
+
+async def availability(db) -> dict:
+    """{available, reason} for the UI; reason is one coarse word, nothing else."""
+    snap = await load(db)
+    return {"available": bool(snap["available"]), "reason": snap["reason"]}
 
 
 def _build_updates(api_url: Any, api_key: Any, enabled: Any) -> dict[str, Any]:
