@@ -8,14 +8,12 @@ directory so user code never leaves /tmp.
 API:
     verify_files([{"path": "...", "content": "..."}, ...]) -> dict
         {
-          "ok":      bool,  # False if ANY row failed OR its linter
-                            # binary was missing (rc=127, P1 fix B7) —
-                            # a missing binary is an environment
-                            # failure, not a pass; the Loop then
-                            # self-heals / pauses (G1) instead of
-                            # shipping unverified. Unmapped-extension
-                            # skips still keep ok=True (there is no
-                            # linter that could have run).
+          "ok":      bool,  # False only for a real code failure.
+                            # A missing linter binary (rc=127) is an
+                            # infra gap, not a code error: row stays
+                            # ok=True with verified=False + warning,
+                            # so the Loop never self-heals (rewrites)
+                            # code for a tool it cannot install.
           "verified": bool,  # top-level roll-up: True only when a
                             # real linter actually ran on EVERY row.
           "unverified": [path, ...],  # rows with verified=False.
@@ -76,11 +74,9 @@ async def _run(cmd: list[str], cwd: str, timeout: float = _SUBPROCESS_TIMEOUT_S)
     founder was reporting on prod.
 
     Return-value contract: `(returncode, stdout_bytes, stderr_bytes)`.
-    A missing binary returns rc=127 (POSIX "command not found") with
-    a self-describing stderr; `_lint_one` then reports the file as
-    NOT verified (row ok=False, B7 — a missing binary is an
-    environment failure, not a pass), so the Loop self-heals / pauses
-    instead of shipping it as "verified".
+    A missing binary returns rc=127; `_lint_one` reports the file
+    NOT verified (verified=False + warning) but not failed — infra
+    gaps must never trigger a code rewrite.
     """
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -140,7 +136,7 @@ async def verify_files(files: list[dict]) -> dict:
              if isinstance(f, dict) and f.get("path") and f.get("content") is not None]
     if not files:
         return {"ok": True, "verified": True, "unverified": [],
-                "results": [], "errors": []}
+                "warnings": [], "results": [], "errors": []}
 
     sandbox = tempfile.mkdtemp(prefix="loop_verify_")
     # Cap concurrent linter subprocesses.  4 is generous for our pod
@@ -178,28 +174,24 @@ async def verify_files(files: list[dict]) -> dict:
                     f"{rel}: write failed: {e}")
         async with sem:
             rc, so, se = await _run([tool, *flags, disk_path], cwd=sandbox)
-        # Iter 212m-166 — rc=127 = linter binary missing on this pod.
-        # P1 audit fix (2026-11-25, B7): this used to be a soft skip
-        # with row ok=True, so an all-skipped batch reported top-level
-        # ok=True and the ship-gate read it as a pass while NO file
-        # had actually been checked. A missing binary is an
-        # environment failure, not "nothing to check": the row is now
-        # ok=False (and the failure is listed in `errors`), so the
-        # top-level ok flips False and the Loop self-heals / pauses
-        # (G1) instead of shipping unverified. Deliberately different
-        # from the unmapped-extension branch above, which keeps ok=True
-        # — there no linter exists for the language at all, so there
-        # is nothing broken to fix.
+        # rc=127 = linter binary missing on this pod (e.g. no npm,
+        # so eslint can never install — Dec 24 prod: 3 Loops died
+        # here). Infra gap, NOT a code error: rewriting the file
+        # cannot fix a missing tool, so ok stays True and no
+        # self-heal fires. Honesty is kept via verified=False,
+        # error_code and the top-level `warnings`/`unverified`
+        # lists — never reported as a verified pass.
         if rc == 127:
             return ({
                 "path":   rel,
-                "ok":     False,
+                "ok":     True,
                 "linter": "skip",
-                "verified": False,   # R2 · W3 2026-08 — honest: tool missing, no real check ran
-                "error_code": "FILE_LANGUAGE_UNVERIFIED",
+                "verified": False,
+                "error_code": "LINTER_UNAVAILABLE",
+                "warning": f"linter '{tool}' not available on runtime pod (rc=127) — file not lint-verified",
                 "stdout": "",
                 "stderr": se.decode(errors="ignore") or f"{tool} not available on runtime pod",
-            }, f"{rel}: linter '{tool}' not available on runtime pod (rc=127)")
+            }, None)
         ok = (rc == 0)
         stdout = so.decode(errors="ignore")
         stderr = se.decode(errors="ignore")
@@ -237,6 +229,8 @@ async def verify_files(files: list[dict]) -> dict:
         "verified": all(r.get("verified", False) for r in results),
         "unverified": [r["path"] for r in results
                        if not r.get("verified", False)],
+        "warnings": [f"{r['path']}: {r['warning']}" for r in results
+                     if r.get("warning")],
         "results": results,
         "errors":  errors,
     }
