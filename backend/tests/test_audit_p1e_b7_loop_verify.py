@@ -4,8 +4,9 @@ B7: verify_files() reported top-level ok=True when a linter binary
 was missing (rc=127) — every row honestly carried verified=False,
 but a consumer reading only top-level `ok` (the ship-gate) saw a
 pass for files that were never checked. Now:
-  - an rc=127 row is ok=False (missing binary = environment failure,
-    not a pass) and its failure is listed in `errors`;
+  - Dec 25 supersede: rc=127 row ok=True + warning (infra gap must
+    not trigger code self-heal; 3 prod Loops died rewriting code for
+    a missing eslint), verified=False keeps it honest;
   - the report carries a top-level `verified` roll-up (True only when
     a real linter ran on EVERY row) and an `unverified` path list;
   - the unmapped-extension skip keeps row ok=True (no linter exists
@@ -43,24 +44,24 @@ def _run_missing_binary(monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
 
 
-def test_b7_missing_ruff_binary_reports_ok_false(monkeypatch):
-    """The core bug: one .py file, ruff missing → ok must be False,
-    verified False at the top level, path listed unverified."""
+def test_b7_missing_ruff_binary_warns_not_fails(monkeypatch):
+    """Missing tool: ok True (no heal), verified False, warning."""
     _run_missing_binary(monkeypatch)
     report = asyncio.run(lv.verify_files(
         [{"path": "a.py", "content": "x = 1\n"}]))
-    assert report["ok"] is False
+    assert report["ok"] is True
     assert report["verified"] is False
     assert report["unverified"] == ["a.py"]
+    assert report["errors"] == []
+    assert any("a.py" in w and "ruff" in w for w in report["warnings"])
     row = report["results"][0]
-    assert row["ok"] is False
+    assert row["ok"] is True
     assert row["verified"] is False
     assert row["linter"] == "skip"
-    assert row["error_code"] == "FILE_LANGUAGE_UNVERIFIED"
-    assert any("a.py" in e and "ruff" in e for e in report["errors"])
+    assert row["error_code"] == "LINTER_UNAVAILABLE"
 
 
-def test_b7_all_skipped_batch_is_not_a_pass(monkeypatch):
+def test_b7_all_skipped_batch_warns_unverified(monkeypatch):
     """Two files, both linters missing: the old code returned
     ok=True here (all rows ok=True). That is the exact shape the
     ship-gate misread."""
@@ -69,9 +70,10 @@ def test_b7_all_skipped_batch_is_not_a_pass(monkeypatch):
         {"path": "a.py", "content": "x = 1\n"},
         {"path": "b.ts", "content": "const y = 1;\n"},
     ]))
-    assert report["ok"] is False
+    assert report["ok"] is True
     assert report["verified"] is False
     assert report["unverified"] == ["a.py", "b.ts"]
+    assert len(report["warnings"]) == 2
 
 
 def test_b7_unmapped_extension_still_ok_true_but_unverified():
@@ -105,11 +107,9 @@ def test_b7_real_lint_pass_still_ok_and_verified(monkeypatch):
     assert report["results"][0]["linter"] == "ruff"
 
 
-def test_b7_mixed_batch_ok_false_unverified_lists_only_skipped(
+def test_b7_mixed_batch_unverified_lists_only_skipped(
         monkeypatch):
-    """One file genuinely checked, one with a missing binary: ok is
-    False, verified is False, and `unverified` names ONLY the
-    unchecked file."""
+    """Checked + missing-binary: ok True, verified False."""
     # Wrap the real _run: the ruff leg returns 0 (checked, passing)
     # while the eslint leg goes through the real spawn — and eslint
     # is not installed on this VM, so it takes the rc=127 path.
@@ -125,13 +125,13 @@ def test_b7_mixed_batch_ok_false_unverified_lists_only_skipped(
         {"path": "a.py", "content": "x = 1\n"},
         {"path": "b.ts", "content": "const y = 1;\n"},
     ]))
-    assert report["ok"] is False
+    assert report["ok"] is True
     assert report["verified"] is False
     assert report["unverified"] == ["b.ts"]
     by_path = {r["path"]: r for r in report["results"]}
     assert by_path["a.py"]["ok"] is True
     assert by_path["a.py"]["verified"] is True
-    assert by_path["b.ts"]["ok"] is False
+    assert by_path["b.ts"]["ok"] is True
 
 
 def test_b7_empty_batch_shape():
@@ -139,7 +139,7 @@ def test_b7_empty_batch_shape():
     new keys so consumers can rely on the shape unconditionally."""
     report = asyncio.run(lv.verify_files([]))
     assert report == {"ok": True, "verified": True, "unverified": [],
-                      "results": [], "errors": []}
+                      "warnings": [], "results": [], "errors": []}
 
 
 def test_b7_lint_failure_still_ok_false_verified_true(monkeypatch):
