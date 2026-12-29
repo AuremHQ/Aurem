@@ -103,14 +103,31 @@ MAXX_MONTHLY_LIMITS = {
 _DEFAULT_FOUNDERS = {"teji.ss1986@gmail.com"}
 
 
+def normalize_email(email: str | None) -> str:
+    """Canonical form of an email identity, used EVERYWHERE an email
+    is stored or compared. Plain strip().lower() let Unicode
+    lookalikes register as separate accounts (fullwidth Ａdmin@…,
+    admin<ZWSP>@…, Kevin@… — Kelvin sign lowercases to ASCII k)
+    that visually impersonate a real user/founder. NFKC folds
+    compatibility characters to ASCII, format/control characters
+    (zero-width, bidi marks) are stripped, and casefold finishes
+    the job. Non-ASCII that survives this (e.g. Cyrillic homoglyphs)
+    is rejected at signup validation, not silently kept."""
+    import unicodedata
+    s = unicodedata.normalize("NFKC", email or "")
+    s = "".join(ch for ch in s
+                if unicodedata.category(ch) not in ("Cf", "Cc"))
+    return s.strip().casefold()
+
+
 def founder_emails() -> set[str]:
     raw = os.environ.get("FOUNDER_EMAILS", "")
-    extra = {e.strip().lower() for e in raw.split(",") if e.strip()}
+    extra = {normalize_email(e) for e in raw.split(",") if e.strip()}
     return _DEFAULT_FOUNDERS | extra
 
 
 def is_founder_email(email: str | None) -> bool:
-    return bool(email) and email.lower().strip() in founder_emails()
+    return bool(email) and normalize_email(email) in founder_emails()
 
 
 async def get_usage(user_id: str, db=None) -> dict:

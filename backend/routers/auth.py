@@ -25,8 +25,11 @@ from cto_services.auth import (
     CONTEXT_BRIDGE_TOKEN_TTL_S,
 )
 from cto_services.db import get_db
-from services.usage import is_founder_email
-from services.mfa import verify_code, consume_backup_code
+from services.usage import is_founder_email, normalize_email
+from services.mfa import (
+    verify_code_counter, matched_backup_hash,
+    claim_totp_counter, claim_backup_hash,
+)
 from services.rate_limiter import check_rate_limit_async, client_ip_from_request
 
 logger = logging.getLogger(__name__)
@@ -189,7 +192,7 @@ def _validate_email_format(email: str) -> None:
     "not-an-email" silently became a real account. Onboarding spec
     Step 1 requires bad email format to be rejected with a clear
     error, not accepted."""
-    if not _EMAIL_RE.match(email):
+    if not email.isascii() or not _EMAIL_RE.match(email):
         raise HTTPException(400, "Please enter a valid email address.")
 
 
@@ -305,7 +308,7 @@ async def signup(body: SignupBody, request: Request) -> dict:
     db = get_db()
     if db is None:
         raise HTTPException(503, "Database not connected")
-    email = body.email.strip().lower()
+    email = normalize_email(body.email)
     _validate_email_format(email)
     # Iter 365 · signup abuse guards (honeypot / timing / disposable /
     # per-IP rate-limit). Founder emails bypass every guard. Raises
@@ -436,7 +439,7 @@ async def login(body: LoginBody, request: Request) -> dict:
     # lookup so an attacker can't probe for valid emails by timing.
     client_ip = client_ip_from_request(request)
     await _enforce_login_guard(db, client_ip)
-    email = body.email.strip().lower()
+    email = normalize_email(body.email)
     user = await db.dev_users.find_one(_email_ci(email), {"_id": 0})
     if not user:
         await _record_login_failure(db, client_ip, email)
@@ -535,12 +538,22 @@ async def login_2fa_verify(body: TwoFAVerifyBody) -> dict:
     `mfa_pending` token + 6-digit TOTP code (or a backup code) for the
     real session JWT.
 
-    Idempotent on backup codes: a successfully consumed code is removed
-    from the user's `mfa_backup_codes` array so it can never be reused.
+    2026-12-29 replay hardening (18-tricks audit): every factor is
+    SINGLE-USE. The TOTP time-step counter is atomically claimed
+    (a code cannot be replayed inside its ~90 s validity window),
+    a backup code hash is burned with one atomic $pull (no
+    concurrent double-spend), the mfa_pending token's jti is
+    claimed on success (one pending token mints at most one
+    session), and attempts are rate-limited per user — previously
+    only the 300/min global IP ceiling applied, so a stolen
+    password + pending token allowed ~300 TOTP guesses/minute.
     """
     if not body.code and not body.backup_code:
         raise HTTPException(400, "Provide either `code` or `backup_code`")
     payload = consume_mfa_pending_token(body.mfa_token)
+    if not await check_rate_limit_async(
+            f"2fa-verify:{payload['user_id']}", 5):
+        raise HTTPException(429, "Too many 2FA attempts. Try again in a minute.")
     db = get_db()
     if db is None:
         raise HTTPException(503, "Database not connected")
@@ -558,18 +571,34 @@ async def login_2fa_verify(body: TwoFAVerifyBody) -> dict:
 
     ok = False
     if body.code:
-        ok = verify_code(user["mfa_secret"], body.code)
+        counter = verify_code_counter(user["mfa_secret"], body.code)
+        if counter is not None:
+            ok = await claim_totp_counter(db, user["user_id"], counter)
     elif body.backup_code:
-        hashes = list(user.get("mfa_backup_codes") or [])
-        ok, remaining = consume_backup_code(body.backup_code, hashes)
-        if ok:
-            await db.dev_users.update_one(
-                {"user_id": user["user_id"]},
-                {"$set": {"mfa_backup_codes": remaining}},
-            )
-            user["mfa_backup_codes"] = remaining
+        matched = matched_backup_hash(
+            body.backup_code, list(user.get("mfa_backup_codes") or []))
+        if matched is not None:
+            ok = await claim_backup_hash(db, user["user_id"], matched)
     if not ok:
         raise HTTPException(401, "Invalid 2FA code")
+
+    # Claim the pending token itself: a second success with the
+    # same mfa_token (different factor, or a race) must not mint
+    # another session. Duplicate _id = already claimed.
+    jti = payload.get("jti")
+    if jti:
+        try:
+            await db.mfa_pending_claims.insert_one({
+                "_id": jti,
+                "user_id": user["user_id"],
+                "expires_at": datetime.fromtimestamp(
+                    int(payload.get("exp") or time.time() + 300),
+                    tz=timezone.utc),
+            })
+        except Exception as e:
+            if getattr(e, "code", None) == 11000 or "duplicate" in str(e).lower():
+                raise HTTPException(401, "Invalid 2FA code")
+            raise HTTPException(503, "Could not verify 2FA — try again")
 
     is_founder = is_founder_email(user["email"])
     is_admin = bool(user.get("is_admin")) or is_founder
@@ -655,7 +684,7 @@ async def forgot_password(body: ForgotPasswordBody, request: Request) -> dict:
     client_ip = client_ip_from_request(request)
     if not await check_rate_limit_async(f"forgot-pw-ip:{client_ip}", _FORGOT_PW_RATE_PER_MIN):
         raise HTTPException(429, "Too many reset requests. Try again in a minute.")
-    email = body.email.strip().lower()
+    email = normalize_email(body.email)
     user = await db.dev_users.find_one(_email_ci(email), {"_id": 0, "user_id": 1, "email": 1, "password": 1})
     generic = {"ok": True, "message": "If that email exists, a reset link has been sent."}
     if not user or not user.get("password"):

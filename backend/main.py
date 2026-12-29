@@ -2839,19 +2839,18 @@ async def _route_cache_mw(request, call_next):
     key = _route_cache.make_key(path, request.url.query)
     hit = _route_cache.get(key)
     if hit is not None:
-        # Admin endpoints: verify the caller is an admin BEFORE serving
-        # the cached body. Otherwise an anon request right after a warm
-        # cache would leak admin-only aggregates.
+        # Admin endpoints: run the SAME require_admin gate as a
+        # cache miss BEFORE serving the cached body. The previous
+        # check (bare is_admin/tier flag) was weaker than the real
+        # gate — any account with the legacy is_admin flag, no MFA
+        # claim, no team-member row, no route-registry entry, could
+        # read cached admin aggregates it could never fetch live.
         if requires_admin:
-            from cto_services.auth import current_dev as _cd
+            from cto_services.auth import require_admin as _require_admin
             from fastapi import HTTPException as _AuthExc
             try:
-                user = await _cd(request.headers.get("authorization"))
-                if not user.get("is_admin") and user.get("tier") != "founder":
-                    return _CacheResp(
-                        content=b'{"detail":"Admin access required"}',
-                        status_code=403, media_type="application/json",
-                    )
+                await _require_admin(
+                    request.headers.get("authorization"), request=request)
             except _AuthExc as e:
                 return _CacheResp(
                     content=(b'{"detail":"' + str(e.detail).encode() + b'"}'),

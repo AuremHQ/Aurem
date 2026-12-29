@@ -5,7 +5,7 @@ export async function GET(req) {
   const t = req.cookies.get("session")?.value;
   if (!t) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   try {
-    const payload = jwt.verify(t, process.env.JWT_SECRET);
+    const payload = jwt.verify(t, process.env.JWT_SECRET, { algorithms: ["HS256"] });
     if (payload.typ !== "access") {
       return NextResponse.json({ error: "Wrong token type." }, { status: 401 });
     }

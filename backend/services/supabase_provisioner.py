@@ -414,6 +414,15 @@ def translate_schema_to_sql(schemas_by_collection: dict) -> str:
             + ",\n  ".join(cols)
             + "\n);"
         )
+        # 2026-12-29 RLS fix (18-tricks audit): a public-schema
+        # Supabase table without row-level security is readable/
+        # writable through PostgREST by anyone holding the project's
+        # anon key. Enable RLS with NO policies (deny anon +
+        # authenticated); Ora's own access goes through the
+        # Management API / service role, which bypasses RLS. The
+        # ALTER runs even when the table already existed, so
+        # re-provisioning also closes previously-created tables.
+        parts.append(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;")
     return "\n\n".join(parts)
 
 

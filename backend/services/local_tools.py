@@ -3265,18 +3265,35 @@ _SCOPE_DISCOVERY_TOOLS = frozenset({
     "read_repo_file", "read_repo_files", "list_repo_files",
     "search_repo", "semantic_search_repo", "get_repo_structure",
 })
-_EXPLICIT_PATH_RE = re.compile(
-    r"(?:[\w./_-]+/)*[\w._-]+\.(?:jsx|tsx|yaml|toml|html|json|js|ts|py|"
-    r"yml|md|css|sh|env|sql|go|rs|java|kt|swift|rb|php|cs|cpp|hpp|c|h)\b",
-)
+# 2026-12-29 ReDoS fix (18-tricks audit): the old pattern
+# (?:[\w./_-]+/)*[\w._-]+\.(?:ext) backtracks catastrophically —
+# a user prompt of "a/"*4000 + "!" pinned the (single) worker's
+# event loop for >5 s, and _current_scope runs this on every write
+# tool call. Candidate tokens are now scanned with one linear
+# character-class pass and validated in plain code: no nested
+# quantifiers, no backtracking, same accepted path shapes.
+_EXPLICIT_PATH_EXTS = frozenset({
+    "jsx", "tsx", "yaml", "toml", "html", "json", "js", "ts", "py",
+    "yml", "md", "css", "sh", "env", "sql", "go", "rs", "java", "kt",
+    "swift", "rb", "php", "cs", "cpp", "hpp", "c", "h",
+})
+_PATH_TOKEN_RE = re.compile(r"[A-Za-z0-9_./-]+")
 
 
 def _explicit_paths_in_prompt(prompt: str) -> set[str]:
     """Part C — file paths the user's OWN message named explicitly.
-    Same shape of check as MessageBubble.jsx's FILE_RX on the frontend
-    (deliberately consistent — a path the user typed is always in
-    scope without needing a read first)."""
-    return set(_EXPLICIT_PATH_RE.findall(prompt or ""))
+    Same shape of check as MessageBubble.jsx's extractShipFiles on
+    the frontend (deliberately consistent — a path the user typed
+    is always in scope without needing a read first)."""
+    out: set[str] = set()
+    for token in _PATH_TOKEN_RE.findall(prompt or ""):
+        token = token.rstrip(".-")
+        if not token or len(token) > 200 or "." not in token:
+            continue
+        stem, _, ext = token.rpartition(".")
+        if stem and ext in _EXPLICIT_PATH_EXTS:
+            out.add(token)
+    return out
 
 
 def _normalize_scope_path(p: str) -> str:

@@ -8,7 +8,7 @@ export async function POST(req) {
     return NextResponse.json({ error: "No refresh token." }, { status: 401 });
   }
   try {
-    const payload = jwt.verify(rt, process.env.JWT_SECRET);
+    const payload = jwt.verify(rt, process.env.JWT_SECRET, { algorithms: ["HS256"] });
     if (payload.typ !== "refresh") {
       return NextResponse.json({ error: "Wrong token type." }, { status: 401 });
     }
