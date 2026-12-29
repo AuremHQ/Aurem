@@ -26,7 +26,7 @@ export function verifyPassword(pw, hash) { return bcrypt.compare(pw, hash || "")
 
 export function mintToken(type, userId, email, ttl) {
   return jwt.sign({ typ: type, user_id: userId, email }, JWT_SECRET,
-                  { expiresIn: ttl });
+                  { expiresIn: ttl, algorithm: "HS256" });
 }
 
 export function cookieOpts(ttl) {
@@ -68,6 +68,13 @@ export function rateLimitCheck(bucket, ip) {
 }
 
 export function clientIP(req) {
+  // Only trust X-Forwarded-For when the operator says a proxy that
+  // strips/overwrites it sits in front (TRUST_PROXY=1). The leftmost
+  // hop is caller-supplied otherwise, so keying the rate limiter on
+  // it lets anyone mint a fresh bucket per request. Behind a
+  // trusted proxy the LAST hop is the one the proxy appended.
+  if (process.env.TRUST_PROXY !== "1") return "unknown";
   const xff = req.headers.get("x-forwarded-for") || "";
-  return xff.split(",")[0].trim() || "unknown";
+  const hops = xff.split(",").map((h) => h.trim()).filter(Boolean);
+  return hops[hops.length - 1] || "unknown";
 }

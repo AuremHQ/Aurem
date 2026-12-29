@@ -119,6 +119,12 @@ async def ensure_indexes(db) -> None:
     # Per-user barrier index — makes the "list all my logouts" audit
     # query cheap. Not on the hot path (barrier check reads dev_users).
     await coll.create_index("user_id", name="revoked_tokens_user_id")
+    # 2026-12-29 — mfa_pending single-use claims (routers/auth.py
+    # login_2fa_verify) share this TTL discipline: one doc per
+    # claimed pending-token jti, auto-deleted at token expiry.
+    await db["mfa_pending_claims"].create_index(
+        "expires_at", expireAfterSeconds=0,
+        name="mfa_pending_claims_ttl")
 
 
 # ────────────────────────── writes ───────────────────────────

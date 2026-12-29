@@ -41,10 +41,12 @@ from services.mfa import (
     generate_secret,
     otpauth_url,
     qr_png_base64,
-    verify_code,
+    verify_code_counter,
+    matched_backup_hash,
+    claim_totp_counter,
+    claim_backup_hash,
     generate_backup_codes,
     hash_backup_code,
-    consume_backup_code,
 )
 
 logger = logging.getLogger(__name__)
@@ -164,7 +166,8 @@ async def enroll_verify(
         raise HTTPException(
             409, "No pending enrollment — call /enroll-start first",
         )
-    if not verify_code(pending, body.code):
+    counter = verify_code_counter(pending, body.code)
+    if counter is None:
         raise HTTPException(401, "Invalid 2FA code")
     await db.dev_users.update_one(
         {"user_id": payload["user_id"]},
@@ -173,6 +176,9 @@ async def enroll_verify(
                 "mfa_enabled":      True,
                 "mfa_secret":       pending,
                 "mfa_backup_codes": u.get("mfa_backup_codes_pending") or [],
+                # The enrollment code is spent: it cannot be
+                # replayed as the first login code.
+                "mfa_last_counter": counter,
             },
             "$unset": {
                 "mfa_secret_pending":        "",
@@ -205,11 +211,14 @@ async def disable(
 
     ok = False
     if body.code:
-        ok = verify_code(u.get("mfa_secret") or "", body.code)
+        counter = verify_code_counter(u.get("mfa_secret") or "", body.code)
+        if counter is not None:
+            ok = await claim_totp_counter(db, payload["user_id"], counter)
     if not ok and body.backup_code:
-        ok, _remaining = consume_backup_code(
-            body.backup_code, u.get("mfa_backup_codes") or [],
-        )
+        matched = matched_backup_hash(
+            body.backup_code, u.get("mfa_backup_codes") or [])
+        if matched is not None:
+            ok = await claim_backup_hash(db, payload["user_id"], matched)
     if not ok:
         raise HTTPException(401, "Invalid 2FA code")
 
@@ -220,6 +229,7 @@ async def disable(
             "$unset": {
                 "mfa_secret":              "",
                 "mfa_backup_codes":        "",
+                "mfa_last_counter":        "",
                 "mfa_secret_pending":      "",
                 "mfa_backup_codes_pending": "",
             },

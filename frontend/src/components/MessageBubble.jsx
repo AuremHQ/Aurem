@@ -347,9 +347,18 @@ function extractHandoffBrief(content, verifiedPaths) {
 // block to diff against.
 function extractShipFiles(content, brief) {
   if (!brief) return [];
-  const FILE_RX = /(?:[\w./_-]+\/)*[\w._-]+\.(?:jsx|tsx|yaml|toml|html|json|js|ts|py|yml|md|css|sh|env|sql|go|rs|java|kt|swift|rb|php|cs|cpp|hpp|c|h)\b/g;
-  const paths = Array.from(new Set((brief.match(FILE_RX) || [])
-    .filter((p) => p.length < 200)
+  // 2026-12-29 ReDoS fix: the old nested-quantifier FILE_RX
+  // backtracked catastrophically on a brief full of "a/a/a/…"
+  // (model output is attacker-influenceable). Linear token scan +
+  // extension check in code — same accepted path shapes.
+  const PATH_EXTS = new Set(["jsx","tsx","yaml","toml","html","json","js","ts","py","yml","md","css","sh","env","sql","go","rs","java","kt","swift","rb","php","cs","cpp","hpp","c","h"]);
+  const paths = Array.from(new Set((brief.match(/[A-Za-z0-9_./-]+/g) || [])
+    .map((p) => p.replace(/[.-]+$/, ""))
+    .filter((p) => {
+      if (p.length >= 200) return false;
+      const dot = p.lastIndexOf(".");
+      return dot > 0 && PATH_EXTS.has(p.slice(dot + 1));
+    })
     .slice(0, 12)));
   // 2026-02 — the generic fence regex matches ANY ```lang block,
   // including ```aurem-handoff itself (its own brief prose naturally

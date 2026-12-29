@@ -88,11 +88,18 @@ def _rate_limit_check(bucket: str, ip: str) -> None:
 
 
 def _client_ip(request: Request) -> str:
-    """Best-effort IP: honour X-Forwarded-For's leftmost hop (behind a
-    trusted proxy). Falls back to socket peer."""
-    xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
+    """Rate-limit key. X-Forwarded-For is honoured ONLY when
+    TRUST_PROXY=1 (a proxy that strips/overwrites the header sits
+    in front) and then its LAST, proxy-appended hop is used — the
+    leftmost hop is caller-supplied, so trusting it lets anyone
+    mint a fresh rate-limit bucket per request. Otherwise the
+    socket peer is the key."""
+    if os.environ.get("TRUST_PROXY") == "1":
+        hops = [h.strip() for h in
+                request.headers.get("x-forwarded-for", "").split(",")
+                if h.strip()]
+        if hops:
+            return hops[-1]
     return request.client.host if request.client else "unknown"
 
 

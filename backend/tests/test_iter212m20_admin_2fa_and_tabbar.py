@@ -189,7 +189,7 @@ def test_auth_router_has_2fa_verify_endpoint():
     assert "body.backup_code" in src
     # Backup code must be removed from the user doc on success
     # (single-use enforcement).
-    assert "consume_backup_code(" in src
+    assert "claim_backup_hash(" in src
 
 
 # ── 2026 audit Risk #2 — live E2E coverage (was source-lock only) ──

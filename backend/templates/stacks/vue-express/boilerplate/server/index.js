@@ -30,7 +30,7 @@ const RESET_TTL_S   = 15 * 60;
 const IS_PROD       = process.env.NODE_ENV === "production";
 
 function mint(type, userId, email, ttl) {
-  return jwt.sign({ typ: type, user_id: userId, email }, JWT_SECRET, { expiresIn: ttl });
+  return jwt.sign({ typ: type, user_id: userId, email }, JWT_SECRET, { expiresIn: ttl, algorithm: "HS256" });
 }
 function cookieOpts(ttl) {
   return {
@@ -48,7 +48,7 @@ function clearAuthCookies(res) {
 function currentUser(req) {
   const t = req.cookies?.session;
   if (!t) return null;
-  try { const p = jwt.verify(t, JWT_SECRET); return p.typ === "access" ? p : null; }
+  try { const p = jwt.verify(t, JWT_SECRET, { algorithms: ["HS256"] }); return p.typ === "access" ? p : null; }
   catch { return null; }
 }
 
@@ -56,7 +56,16 @@ function currentUser(req) {
 const WINDOWS = new Map(); const LIMIT = 5; const WINDOW_MS = 900_000;
 function rateLimit(bucket) {
   return (req, res, next) => {
-    const ip = (req.headers["x-forwarded-for"] || req.ip || "unknown").toString().split(",")[0].trim();
+    // TRUST_PROXY=1 only when a proxy that strips/overwrites
+    // X-Forwarded-For sits in front; otherwise the leftmost hop is
+    // caller-supplied and the rate limiter keys on the socket peer.
+    // Behind a trusted proxy the LAST hop is proxy-appended.
+    let ip = req.ip || "unknown";
+    if (process.env.TRUST_PROXY === "1") {
+      const hops = (req.headers["x-forwarded-for"] || "").toString()
+        .split(",").map((h) => h.trim()).filter(Boolean);
+      if (hops.length) ip = hops[hops.length - 1];
+    }
     const key = `${bucket}:${ip}`; const now = Date.now();
     const q = (WINDOWS.get(key) || []).filter((t) => t > now - WINDOW_MS);
     if (q.length >= LIMIT) {
@@ -106,7 +115,7 @@ app.post("/api/auth/refresh", (req, res) => {
   const rt = req.cookies?.session_r;
   if (!rt) return res.status(401).json({ error: "No refresh token." });
   try {
-    const p = jwt.verify(rt, JWT_SECRET);
+    const p = jwt.verify(rt, JWT_SECRET, { algorithms: ["HS256"] });
     if (p.typ !== "refresh") return res.status(401).json({ error: "Wrong token type." });
     setAuthCookies(res, p.user_id, p.email);
     res.json({ ok: true });

@@ -21,6 +21,7 @@ which is why the bug slipped historically.
 """
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import time
@@ -73,7 +74,8 @@ def _qa_enabled() -> bool:
 
 def _valid_probe_token(header_value: Optional[str]) -> bool:
     expected = os.environ.get("AUREM_QA_TOKEN") or ""
-    return bool(expected) and header_value == expected
+    return bool(expected) and hmac.compare_digest(
+        header_value or "", expected)
 
 
 @router.post("/chat-probe")

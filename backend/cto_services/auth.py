@@ -403,6 +403,11 @@ def create_mfa_pending_token(user_id: str, email: str) -> str:
         "user_id":     user_id,
         "email":       email,
         "mfa_pending": True,
+        # Single-use: /auth/login/2fa-verify atomically claims this
+        # jti on success, so one pending token can never mint two
+        # sessions (e.g. TOTP first, then a backup code).
+        "jti":         uuid.uuid4().hex,
+        "iat":         int(time.time()),
         "exp":         int(time.time()) + 5 * 60,   # 5 min window
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
