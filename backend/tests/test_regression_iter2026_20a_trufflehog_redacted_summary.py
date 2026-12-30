@@ -127,3 +127,14 @@ def test_secret_scan_job_needs_no_git_credentials_after_checkout():
     for s in steps:
         cmd = str(s.get("run", ""))
         assert "git push" not in cmd and "git fetch" not in cmd and "gh api" not in cmd
+
+
+def test_no_dangling_gitlinks_without_gitmodules():
+    """actions/checkout with persist-credentials:false runs `git submodule foreach`,
+    which dies (exit 128) on a tracked gitlink that has no .gitmodules url."""
+    root = Path(__file__).resolve().parents[2]
+    out = subprocess.run(
+        ["git", "ls-files", "-s"], capture_output=True, text=True, cwd=root, check=True
+    ).stdout
+    gitlinks = [ln.split("\t", 1)[1] for ln in out.splitlines() if ln.startswith("160000")]
+    assert gitlinks == [] or (root / ".gitmodules").exists(), gitlinks
