@@ -10,7 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from scripts.ci_trufflehog_summary import summarize
+from scripts.ci_trufflehog_summary import summarize, summarize_unverified
 
 SECRET = "AKIAZZZZZZZZZZZZZZZZ"  # synthetic marker, not a real credential
 
@@ -138,3 +138,38 @@ def test_no_dangling_gitlinks_without_gitmodules():
     ).stdout
     gitlinks = [ln.split("\t", 1)[1] for ln in out.splitlines() if ln.startswith("160000")]
     assert gitlinks == [] or (root / ".gitmodules").exists(), gitlinks
+
+
+# --- Follow-up: also locate UNVERIFIED findings (location only) ------------
+def test_unverified_listing_shows_location_not_material():
+    rows = [_row(verified=False, detector="Generic", file="backend/x.py", line=7), _row()]
+    out = "\n".join(summarize_unverified(rows))
+    assert "Generic" in out and "backend/x.py" in out and "7" in out
+    assert "AWS" not in out  # verified rows are not repeated here
+    for leaked in (SECRET, "shh", "AKIAZZ", "123456789012"):
+        assert leaked not in out
+
+
+def test_unverified_listing_empty_and_garbage_safe():
+    assert "unverified=0" in "\n".join(summarize_unverified([]))
+    assert "unverified=0" in "\n".join(summarize_unverified([None, 3, "x"]))
+
+
+def test_unverified_listing_is_injection_safe_and_capped():
+    evil = "a.py\n::error::pwned"
+    for line in summarize_unverified([_row(verified=False, file=evil)]):
+        assert "\n" not in line and not line.lstrip().startswith("::")
+    rows = [_row(verified=False, file=f"f{i}.py", line=i) for i in range(300)]
+    out = summarize_unverified(rows)
+    assert len(out) < 80 and "unverified=300" in "\n".join(out)
+
+
+def test_cli_flag_prints_unverified_locations(tmp_path):
+    p = tmp_path / "t.jsonl"
+    p.write_text(json.dumps(_row(verified=False, file="backend/y.py", line=3)) + "\n")
+    root = Path(__file__).resolve().parents[1]
+    r = subprocess.run(
+        [sys.executable, "-I", str(root / "scripts" / "ci_trufflehog_summary.py"), str(p), "--unverified"],
+        capture_output=True, text=True, cwd=root, check=False,
+    )
+    assert r.returncode == 0 and "backend/y.py" in r.stdout and SECRET not in r.stdout + r.stderr

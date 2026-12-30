@@ -753,6 +753,7 @@ jobs:
           PY
           # Name VERIFIED findings (detector/file/line, never the value) so the owner knows what to rotate.
           python3 backend/scripts/ci_trufflehog_summary.py /tmp/trufflehog.jsonl
+          python3 backend/scripts/ci_trufflehog_summary.py /tmp/trufflehog.jsonl --unverified
 
       - name: Upload trufflehog raw output
         if: always()

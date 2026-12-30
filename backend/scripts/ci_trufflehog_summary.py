@@ -5,7 +5,7 @@ each VERIFIED finding, the detector, file and line so the owner knows what
 to rotate. It never prints Raw / RawV2 / Redacted / ExtraData: location
 only, no credential material.
 
-Usage: python scripts/ci_trufflehog_summary.py /tmp/trufflehog.jsonl
+Usage: python scripts/ci_trufflehog_summary.py /tmp/trufflehog.jsonl [--unverified]
 Always exits 0 (the gate step decides pass/fail).
 """
 import json
@@ -43,6 +43,19 @@ def summarize(rows):
     return out
 
 
+def summarize_unverified(rows):
+    """Location of UNVERIFIED findings (detector/file/line), never the value."""
+    rows = [r for r in rows if isinstance(r, dict) and not r.get("Verified")]
+    out = [f"Trufflehog unverified locations: unverified={len(rows)}"]
+    for r in rows[:MAX_LISTED]:
+        file, line = _location(r)
+        out.append(f"  UNVERIFIED detector={_clean(r.get('DetectorName', 'unknown'), 60)} "
+                   f"file={file} line={line}")
+    if len(rows) > MAX_LISTED:
+        out.append(f"  ... {len(rows) - MAX_LISTED} more unverified not listed")
+    return out
+
+
 def _load(path):
     rows = []
     try:
@@ -58,5 +71,7 @@ def _load(path):
 
 
 if __name__ == "__main__":
-    for line in summarize(_load(sys.argv[1] if len(sys.argv) > 1 else "")):
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    fn = summarize_unverified if "--unverified" in sys.argv else summarize
+    for line in fn(_load(args[0] if args else "")):
         print(line)
