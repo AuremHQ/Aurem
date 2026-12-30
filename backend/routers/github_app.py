@@ -1115,6 +1115,66 @@ _STATUS_CACHE_TTL_S = 10
 # hammering GitHub's rate limits (still capped, just not serial).
 _STATUS_FETCH_CONCURRENCY = 5
 
+# 2026-12-30 — existing-installation discovery. Live root cause: the
+# App was already installed on the org and covered the repo, but the
+# workspace had no github_installations row (callback state dropped /
+# wizard timed out on GitHub's Configure screen), so Add Project said
+# "No GitHub App access granted" forever. Status only read DB rows and
+# never asked GitHub. Discovery uses the user's stored GitHub OAuth
+# token: GET /user/installations returns only installations of THIS
+# App that GitHub itself says the user can access — that is the
+# verification; no client-supplied installation_id is trusted.
+# upsert_installation still refuses to re-point another account's row.
+# Bounded to one attempt per account per minute (status polls ~2.5s).
+_DISCOVERY_TTL_S = 60
+_DISCOVERY_LAST_ATTEMPT: dict[str, float] = {}
+
+
+async def _discover_and_link_installations(db, account_id: str,
+                                           user_id: str) -> int:
+    now = time.time()
+    if now - _DISCOVERY_LAST_ATTEMPT.get(account_id, 0) < _DISCOVERY_TTL_S:
+        return 0
+    _DISCOVERY_LAST_ATTEMPT[account_id] = now
+    token = None
+    for uid in dict.fromkeys([account_id, user_id]):
+        row = await db.dev_users.find_one(
+            {"user_id": uid}, {"_id": 0, "github": 1},
+        )
+        token = ((row or {}).get("github") or {}).get("access_token")
+        if token:
+            break
+    if not token:
+        return 0
+    try:
+        installations = await _ga.list_installations_for_user(token)
+    except Exception as e:  # noqa: BLE001 — discovery is best-effort
+        logger.warning("[status] installation discovery failed: %r", e)
+        return 0
+    linked = 0
+    for inst in installations or []:
+        iid = inst.get("id")
+        if not iid or inst.get("suspended_at"):
+            continue
+        existing = await db.github_installations.find_one(
+            {"installation_id": int(iid)}, {"user_id": 1},
+        )
+        owner = (existing or {}).get("user_id")
+        if owner and owner != account_id:
+            continue  # never steal another account's installation
+        await _upsert_installation(
+            db, int(iid), inst, user_id=account_id,
+        )
+        if owner != account_id:
+            linked += 1
+            logger.info(
+                "GH_CONNECT_DISCOVERED_EXISTING_INSTALL installation_id=%s "
+                "account=%s user_id=%s — linked pre-existing GitHub App "
+                "installation that had no workspace record",
+                iid, (inst.get("account") or {}).get("login"), account_id,
+            )
+    return linked
+
 
 @router.get("/status")
 async def connect_status(authorization: Optional[str] = Header(None)):
@@ -1123,6 +1183,13 @@ async def connect_status(authorization: Optional[str] = Header(None)):
     from services.team_permissions import check_permission
     ctx = await check_permission(user, "repo_connect", "read", db=db)
     account_id = ctx["effective_account_id"]
+
+    # Discover pre-existing installations GitHub already grants this
+    # user before reading rows, so a missing workspace record self-
+    # heals on the wizard's normal status poll (2026-12-30).
+    await _discover_and_link_installations(
+        db, account_id, user.get("user_id") or account_id,
+    )
 
     rows = await db.github_installations.find(
         {"user_id": account_id, "active": True},

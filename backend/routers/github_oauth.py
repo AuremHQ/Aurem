@@ -737,17 +737,33 @@ async def callback(
         )
 
     # ── Account-switch-then-install flow (Iter 2026-10-24) ────────────
-    # Identity exchange above already did its one job: it forced the
-    # browser's github.com session onto whichever account the user just
-    # picked on the `prompt=select_account` screen. Nothing from this
-    # token/identity is persisted — chain straight into the REAL GitHub
-    # App install URL (same one `/github/app/install` would have built)
-    # so `routers/github_app.py::install_callback` + the existing
-    # `/github/app/installed` popup bridge finish the flow unchanged.
+    # Identity exchange above forced the browser's github.com session
+    # onto whichever account the user just picked on the
+    # `prompt=select_account` screen. Chain straight into the REAL
+    # GitHub App install URL (same one `/github/app/install` would
+    # have built) so `routers/github_app.py::install_callback` + the
+    # existing `/github/app/installed` popup bridge finish the flow.
+    # 2026-12-30: the verified GitHub identity/token IS persisted now
+    # (same shape as the connect flow below). When the App is already
+    # installed, GitHub drops callback state and the install never
+    # links; /github/app/status discovery needs this token to ask
+    # GitHub which existing installations the user can access.
     if flow == "app_install_switch":
         user_id = s.get("user_id") or mode_or_user
         if not user_id:
             raise HTTPException(400, "Invalid state")
+        await db.dev_users.update_one(
+            {"user_id": user_id},
+            {"$set": {"github": {
+                "id":           (info or {}).get("id"),
+                "access_token": token,
+                "login":        gh_login,
+                "name":         gh_name,
+                "email":        gh_email or "",
+                "avatar_url":   gh_avatar,
+                "connected_at": time.time(),
+            }}},
+        )
         gha_state = f"gha:{user_id}:{secrets.token_urlsafe(24)}"
         await db.oauth_states.insert_one({
             "state":       gha_state,
