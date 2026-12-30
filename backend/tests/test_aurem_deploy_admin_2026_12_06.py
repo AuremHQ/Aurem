@@ -312,7 +312,11 @@ async def test_availability_requires_login_and_exposes_only_a_boolean(world):
         await _put(http, {"enabled": False})
         off_again = await http.get("/api/aurem-dev/aurem-deploy/availability", headers=_tok("usr"))
     assert anon.status_code == 401
-    assert off.json() == {"available": False} and on.json() == {"available": True} and off_again.json() == {"available": False}
+    # Contract since #461/#462: {available, reason} - ONE coarse word, nothing else.
+    assert off.json() == {"available": False, "reason": "not_configured"}
+    assert on.json() == {"available": True, "reason": "available"}
+    assert off_again.json() == {"available": False, "reason": "disabled"}
+    assert set(on.json()) == {"available", "reason"}  # still no settings, URL or key in the body
     assert KEY not in on.text and "deployer.test" not in on.text
 
 
@@ -338,7 +342,9 @@ async def test_switching_off_stops_users_immediately_even_with_an_env_key(world,
         await _put(http, {"enabled": False})
         blocked = await http.post("/api/aurem-dev/projects/p_u/deploy", headers=_tok("usr"))
         list_blocked = await http.get("/api/aurem-dev/projects/p_u/deploys", headers=_tok("usr"))
-    assert ok.status_code == 202 and blocked.status_code == 503 and list_blocked.status_code == 503
+    # New deploys stop at once (503). Old deploy logs stay readable (200) by design since #461/#462:
+    # list_deploys has no availability gate. Ownership is still enforced (see the routes tests).
+    assert ok.status_code == 202 and blocked.status_code == 503 and list_blocked.status_code == 200
     assert len(world.server.calls("POST", "/projects/dp_1/deploy")) == 1
 
 
@@ -350,7 +356,8 @@ async def test_removing_the_key_stops_users(world):
         await http.delete(BASE + "/key", headers=_tok("adm"))
         blocked = await http.post("/api/aurem-dev/projects/p_u/deploy", headers=_tok("usr"))
         avail = await http.get("/api/aurem-dev/aurem-deploy/availability", headers=_tok("usr"))
-    assert blocked.status_code == 503 and avail.json() == {"available": False}
+    assert blocked.status_code == 503
+    assert avail.json() == {"available": False, "reason": "disabled"}
 
 
 async def test_another_worker_or_a_restart_picks_the_settings_up_from_the_database(world):
