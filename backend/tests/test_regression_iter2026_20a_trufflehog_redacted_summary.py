@@ -99,3 +99,31 @@ def test_cli_missing_file_is_not_a_crash(tmp_path):
         capture_output=True, text=True, cwd=root, check=False,
     )
     assert r.returncode == 0 and "verified=0" in r.stdout
+
+
+# --- Root cause found via the redacted summary (PR #464 CI log) -----------
+# The only VERIFIED finding was detector=Github file=.git/config line=12: the
+# CI checkout's own ephemeral GITHUB_TOKEN, persisted into .git/config by
+# actions/checkout and then "verified" live by trufflehog `filesystem .`.
+# It is not a repo secret. The scan job must not persist that credential.
+
+def _secret_scan_job():
+    import yaml
+
+    wf = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+    jobs = yaml.safe_load(wf.read_text(encoding="utf-8"))["jobs"]
+    return next(j for j in jobs.values() if "trufflehog" in str(j.get("name", "")).lower())
+
+
+def test_secret_scan_checkout_does_not_persist_github_token():
+    steps = _secret_scan_job()["steps"]
+    checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout"))
+    assert checkout["with"].get("persist-credentials") is False
+    assert checkout["with"].get("fetch-depth") == 0  # full-history scan kept
+
+
+def test_secret_scan_job_needs_no_git_credentials_after_checkout():
+    steps = _secret_scan_job()["steps"]
+    for s in steps:
+        cmd = str(s.get("run", ""))
+        assert "git push" not in cmd and "git fetch" not in cmd and "gh api" not in cmd
