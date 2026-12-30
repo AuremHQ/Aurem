@@ -300,7 +300,10 @@ async def test_missing_key_is_503_for_the_owner_but_403_for_everyone_else(world,
     async with _http(world) as http:
         for method, url in (("post", DEPLOY.format(pid="p_a")), ("get", LIST.format(pid="p_a")),
                             ("get", DETAIL.format(pid="p_a", did="dep_1"))):
-            assert (await getattr(http, method)(url, headers=_token("u_a"))).status_code == 503
+            # The deploy log list has no availability gate since #461/#462 (old logs stay readable
+            # for the owner); every other route still answers 503 to the owner.
+            owner_status = 200 if url == LIST.format(pid="p_a") else 503
+            assert (await getattr(http, method)(url, headers=_token("u_a"))).status_code == owner_status
             assert (await getattr(http, method)(url, headers=_token("u_b"))).status_code == 403
     assert world.server.requests == []
 
