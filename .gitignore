@@ -165,3 +165,7 @@ e2e_iter280_v4_logs/
 
 # Personal Claude Code permissions (per-developer, never shared)
 .claude/settings.local.json
+
+# Nested clones used as CI scratch space must never be committed (broken gitlinks
+# make actions/checkout fail when persist-credentials is false).
+/ci_work_*/

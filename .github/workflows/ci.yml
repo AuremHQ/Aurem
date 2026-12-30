@@ -692,6 +692,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # Do not write the job's ephemeral GITHUB_TOKEN into .git/config:
+          # trufflehog `filesystem .` found it there and "verified" it live,
+          # failing the gate on a credential that is not a repo secret.
+          persist-credentials: false
 
       - name: Install trufflehog
         run: |
@@ -747,6 +751,8 @@ jobs:
           with open("/tmp/trufflehog.compact.json", "w") as fh:
               json.dump(rows[:2000], fh)
           PY
+          # Name VERIFIED findings (detector/file/line, never the value) so the owner knows what to rotate.
+          python3 backend/scripts/ci_trufflehog_summary.py /tmp/trufflehog.jsonl
 
       - name: Upload trufflehog raw output
         if: always()
