@@ -26,7 +26,7 @@ import math
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal, cast, overload
 from urllib.parse import urlsplit
 
 from services import aurem_deploy_client as client
@@ -77,8 +77,16 @@ async def _release_link_claim(db, pid: str, uid: str, token: str) -> None:
         {"$unset": {"aurem_deploy_link_claim": "", "aurem_deploy_link_claim_at": ""}})
 
 
+@overload
+async def ensure_linked(db, project: dict, create: Literal[True] = True) -> str: ...
+@overload
+async def ensure_linked(db, project: dict, create: bool) -> str | None: ...
 async def ensure_linked(db, project: dict, create: bool = True) -> str | None:
     """Deployer project id for this Ora project, creating it at most once.
+
+    Typing contract (no runtime effect): create=True always returns a str
+    (every None return below is guarded by `not create`); only the read
+    paths (create=False) can return None.
 
     The claim is a single atomic update on the project row: only one caller can
     flip it from "no claim / expired claim" to its own token, so concurrent calls
@@ -259,7 +267,8 @@ async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict,
         if org_id:
             await client.register_seat(org_id, uid, await _seat_plan(db, uid))
             seat = uid
-        match = await client.create_project(name, repo_url, branch, seat=seat)
+        # name is None only when `not create` (see above), and this branch is create-only.
+        match = await client.create_project(cast(str, name), repo_url, branch, seat=seat)
     dpid = _valid_deployer_id(match.get("id"))
     if not dpid:
         raise AuremDeployError("Aurem Deploy returned an unusable project id.")
@@ -524,7 +533,7 @@ def _history_view(rec: dict) -> dict:
     return view
 
 
-def _deployer_deploy_view(row: dict, pid: str) -> dict | None:
+def _deployer_deploy_view(row: dict, pid: str | None) -> dict | None:
     """One deployer public_deploy row in public_view shape, or None if unusable.
 
     Row shape: {id, project_id, sha, status, created_at ISO, steps[...]} -
@@ -583,9 +592,9 @@ async def list_deploy_history(db, project: dict, limit: int = 20) -> list[dict]:
     for row in deployer_rows:
         if not isinstance(row, dict):
             continue
-        view = _deployer_deploy_view(row, pid)
-        if view and view["deploy_id"] not in views:
-            views[view["deploy_id"]] = view
+        row_view = _deployer_deploy_view(row, pid)
+        if row_view and row_view["deploy_id"] not in views:
+            views[row_view["deploy_id"]] = row_view
     merged = list(views.values()) + anonymous
     merged.sort(key=lambda v: (_parse_ts(v.get("created_at")) or 0.0,
                                str(v.get("deploy_id") or "")), reverse=True)
