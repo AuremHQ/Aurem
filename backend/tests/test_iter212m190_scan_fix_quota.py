@@ -22,20 +22,16 @@ import pytest
 import requests
 import pymongo
 
-BASE_URL   = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
+# 2026-12-30: this suite seeds users and writes quota state through the
+# public API, so it must only ever run against a target the operator names
+# on purpose. It used to read REACT_APP_BACKEND_URL / frontend/.env (the
+# DEPLOYED backend), so every CI run posted a signup to production at
+# IMPORT time; a 404 there aborted collection and took the whole
+# source_of_truth trip-wire lane down with it. Opt-in only now.
+BASE_URL = os.environ.get("ORA_LIVE_TEST_URL", "").strip().rstrip("/")
 if not BASE_URL:
-    # Iter 309 · Phase 0.2 · Round 4 — try/except so a missing
-    # /app/frontend/.env in CI doesn't abort pytest collection.
-    try:
-        with open("/app/frontend/.env") as f:
-            for line in f:
-                if line.startswith("REACT_APP_BACKEND_URL="):
-                    BASE_URL = line.split("=", 1)[1].strip().strip('"').rstrip("/")
-                    break
-    except FileNotFoundError:
-        pass
-if not BASE_URL:
-    pytest.skip("REACT_APP_BACKEND_URL not set — skipping live-URL smoke tests",
+    pytest.skip("live-server suite: set ORA_LIVE_TEST_URL=<staging url> to run it "
+                "(never defaults to the deployed backend)",
                 allow_module_level=True)
 API = f"{BASE_URL}/api/aurem-dev"
 
