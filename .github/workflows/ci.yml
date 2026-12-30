@@ -747,6 +747,8 @@ jobs:
           with open("/tmp/trufflehog.compact.json", "w") as fh:
               json.dump(rows[:2000], fh)
           PY
+          # Name VERIFIED findings (detector/file/line, never the value) so the owner knows what to rotate.
+          python3 backend/scripts/ci_trufflehog_summary.py /tmp/trufflehog.jsonl
 
       - name: Upload trufflehog raw output
         if: always()
