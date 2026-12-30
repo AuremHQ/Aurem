@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """scripts/ci_trufflehog_summary.py — name a VERIFIED trufflehog finding safely.
 
 The CI secret-scan gate used to fail with only a count. This prints, for
@@ -32,8 +31,9 @@ def _location(row):
 def summarize(rows):
     rows = [r for r in rows if isinstance(r, dict)]
     verified = [r for r in rows if r.get("Verified")]
-    out = [f"Trufflehog redacted summary: total={len(rows)} verified={len(verified)} "
-           f"unverified={len(rows) - len(verified)}"]
+    head = (f"Trufflehog redacted summary: total={len(rows)} "
+            f"verified={len(verified)} unverified={len(rows) - len(verified)}")
+    out = [head]
     for r in verified[:MAX_LISTED]:
         file, line = _location(r)
         out.append(f"  VERIFIED detector={_clean(r.get('DetectorName', 'unknown'), 60)} "

@@ -10,8 +10,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from scripts.ci_trufflehog_summary import summarize
 
 SECRET = "AKIAZZZZZZZZZZZZZZZZ"  # synthetic marker, not a real credential
@@ -88,7 +86,7 @@ def test_cli_reads_jsonl_and_exits_clean_on_bad_lines(tmp_path):
     root = Path(__file__).resolve().parents[1]
     r = subprocess.run(
         [sys.executable, "-I", str(root / "scripts" / "ci_trufflehog_summary.py"), str(p)],
-        capture_output=True, text=True, cwd=root,
+        capture_output=True, text=True, cwd=root, check=False,
     )
     assert r.returncode == 0
     assert "verified=1" in r.stdout and SECRET not in r.stdout + r.stderr
@@ -98,6 +96,6 @@ def test_cli_missing_file_is_not_a_crash(tmp_path):
     root = Path(__file__).resolve().parents[1]
     r = subprocess.run(
         [sys.executable, "-I", str(root / "scripts" / "ci_trufflehog_summary.py"), str(tmp_path / "none")],
-        capture_output=True, text=True, cwd=root,
+        capture_output=True, text=True, cwd=root, check=False,
     )
     assert r.returncode == 0 and "verified=0" in r.stdout
