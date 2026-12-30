@@ -38,6 +38,56 @@ logger = logging.getLogger(__name__)
 PLAN_LLM_TIMEOUT_S = int(os.environ.get("PLAN_LLM_TIMEOUT_S", "30"))
 
 
+def _parse_plan_content(content: str) -> Optional[dict]:
+    """Extract the plan JSON object from a planner reply.
+
+    2026-12-30 live P0: strict json.loads on the whole reply meant any
+    prose/fence around the JSON (or an empty provider reply) became a
+    fabricated 1-bullet / 0-file plan card; Approve then executed
+    nothing. Tolerate fences and surrounding prose by scanning for the
+    first balanced {...} object (string/escape aware) that parses to a
+    dict. Returns None when no JSON object exists — the caller must
+    surface that as an error, never invent an approvable empty plan.
+    """
+    text = (content or "").strip()
+    if not text:
+        return None
+    try:
+        plan = json.loads(text)
+        return plan if isinstance(plan, dict) else None
+    except (json.JSONDecodeError, TypeError):
+        pass
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        in_str = False
+        escaped = False
+        for i in range(start, len(text)):
+            ch = text[i]
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        plan = json.loads(text[start:i + 1])
+                    except (json.JSONDecodeError, TypeError):
+                        break
+                    return plan if isinstance(plan, dict) else None
+        start = text.find("{", start + 1)
+    return None
+
+
 class _CostCapPaused(Exception):
     """2026-08 hardening (F2) — raised when the G13 LLM cost cap blocks
     a call mid-loop. Caught in start() and _do_execute() to PAUSE (not
@@ -218,24 +268,38 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
         _time.monotonic() - _t0 - _profile["graph_refresh_s"]
         - _profile["repo_map_read_s"], 3,
     )
+    # 2026-12-30 live P0: a provider failure (ok=False, empty content)
+    # or a non-JSON reply used to fall through to a fabricated
+    # 1-bullet / 0-file "Unable to parse plan." card; Approve then
+    # executed nothing and the user was told no files changed.
+    # Surface the real error instead — a failed plan must fail loudly,
+    # never become an approvable empty plan.
+    if isinstance(meta, dict) and meta.get("ok") is False:
+        raise RuntimeError(
+            "Plan generation failed: "
+            + str(meta.get("error") or "the model provider returned an error")
+            + " Try again shortly."
+        )
     content = (meta or {}).get("content", "").strip()
-    # Tolerate a stray ```json fence.
-    if content.startswith("```"):
-        first_nl = content.find("\n")
-        content = content[first_nl + 1:]
-        if content.endswith("```"):
-            content = content[:-3].rstrip()
+    if not content:
+        raise RuntimeError(
+            "Plan generation failed: the model returned an empty "
+            "response. Try again shortly."
+        )
     _t_jp0 = _time.monotonic()
-    try:
-        plan = json.loads(content)
-    except (json.JSONDecodeError, TypeError):
-        plan = {
-            "title": "Plan",
-            "files_to_change": [],
-            "bullets": [content[:500] or "Unable to parse plan."],
-            "estimated_time": "?",
-            "raw": content[:2000],
-        }
+    plan = _parse_plan_content(content)
+    if plan is None:
+        raise RuntimeError(
+            "Plan generation failed: the model returned a non-JSON "
+            "plan that could not be parsed. Try again, or rephrase "
+            "with a shorter request."
+        )
+    plan.setdefault("title", "Plan")
+    if not isinstance(plan.get("files_to_change"), list):
+        plan["files_to_change"] = []
+    if not isinstance(plan.get("bullets"), list):
+        plan["bullets"] = [str(plan["bullets"])] if plan.get("bullets") else []
+    plan.setdefault("estimated_time", "?")
     _profile["json_parse_s"] = round(
         _time.monotonic() - _t_jp0, 3,
     )
