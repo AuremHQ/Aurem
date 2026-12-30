@@ -110,15 +110,13 @@ def test_b7_real_lint_pass_still_ok_and_verified(monkeypatch):
 def test_b7_mixed_batch_unverified_lists_only_skipped(
         monkeypatch):
     """Checked + missing-binary: ok True, verified False."""
-    # Wrap the real _run: the ruff leg returns 0 (checked, passing)
-    # while the eslint leg goes through the real spawn — and eslint
-    # is not installed on this VM, so it takes the rc=127 path.
-    orig_run = lv._run
-
+    # The ruff leg returns 0 (checked, passing); the eslint leg simulates a
+    # missing binary (rc=127) explicitly, so the test does not depend on
+    # whether the host happens to have eslint installed (CI installs it).
     async def _mixed_run(cmd, cwd, timeout=8):
         if cmd[0] == "ruff":
             return 0, b"", b""
-        return await orig_run(cmd, cwd, timeout)
+        return 127, b"", b"linter binary 'eslint' not installed"
 
     monkeypatch.setattr(lv, "_run", _mixed_run)
     report = asyncio.run(lv.verify_files([
