@@ -128,6 +128,38 @@ def find_elision_markers(text: Optional[str]) -> list[dict]:
     return hits
 
 
+# ── Rule 4 · Model wrapping (2026-12-31 SPG live) ───────────────────
+# AdminManage.tsx shipped literally starting with a ```tsx fence and
+# ending with ``` plus a fake "Commit SHA: ..." trailer, while checks
+# reported passed. Strip the wrapping at generation time; reject any
+# body that still carries it at verify/ship time. Markdown files are
+# exempt — a fence is legitimate content there.
+_FENCE_OPEN = re.compile(r"^\s*```[A-Za-z0-9_+-]*\s*\n")
+_FAKE_TRAILER = re.compile(
+    r"\n\s*(Commit SHA|commit sha|SHA):\s*[0-9a-fA-F]{7,40}\s*$")
+
+
+def strip_model_wrapping(text: Optional[str]) -> str:
+    """Remove a wrapping markdown fence and fake commit trailer."""
+    if not text:
+        return text or ""
+    out = text.strip("\n")
+    m = _FENCE_OPEN.match(out)
+    if m:
+        out = out[m.end():]
+        out = re.sub(r"\n\s*```\s*$", "", out)
+    out = _FAKE_TRAILER.sub("", out)
+    out = re.sub(r"\n\s*```\s*$", "", out)
+    return out.strip("\n") + ("\n" if out.strip() else "")
+
+
+def has_model_wrapping(path: str, text: Optional[str]) -> bool:
+    if not text or path.endswith((".md", ".markdown", ".mdx")):
+        return False
+    return bool(_FENCE_OPEN.match(text.strip("\n"))
+                or _FAKE_TRAILER.search(text))
+
+
 def has_deletion_intent(original_request: Optional[str]) -> bool:
     """True when the founder's verbatim prompt explicitly asks for
     a wipe / rewrite. Lifts Rule 2 for that path only."""
@@ -212,6 +244,13 @@ def check_file_integrity(
 
     Rule 1 takes priority — elision markers are the P0 defect.
     """
+    if has_model_wrapping(path, submitted_content):
+        return {
+            "rule_fired":     "model_wrapping",
+            "offending_path": path,
+            "marker_pattern": "markdown_fence_or_fake_trailer",
+            "marker_text":    (submitted_content or "").strip()[:80],
+        }
     hits = find_elision_markers(submitted_content)
     if hits:
         # First hit only — keeps the founder-visible blob tight.
