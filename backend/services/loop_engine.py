@@ -1810,6 +1810,29 @@ class LoopEngine:
                     f"- {b}" for b in (plan.get("bullets") or [])[:12]
                 )
                 plan_title = plan.get("title", "")
+                # 2026-12-31 SPG live: read current state from the open
+                # ship PR branch when one exists, not base — otherwise
+                # a follow-up loop cannot see/patch its own shipped
+                # state (cleanup ship failed exactly this way).
+                read_branch = branch
+                try:
+                    from services.feature_flags import is_enabled as _ff
+                    from services.loop_safety import resolve_ship_read_branch
+                    read_branch = await resolve_ship_read_branch(
+                        owner=owner, repo=repo, base_branch=branch,
+                        project_id=self.project_id or "", token=token,
+                        ship_via_pr=await _ff(
+                            "ship_via_pr", user_id=self.user_id))
+                    if read_branch != branch:
+                        logger.info(
+                            "[loop %s] EXECUTE reading from open ship "
+                            "branch %s (base %s)",
+                            self.loop_id, read_branch, branch)
+                except Exception as _rb_err:  # noqa: BLE001
+                    logger.warning(
+                        "[loop %s] ship read-branch resolve skipped: %r",
+                        self.loop_id, _rb_err)
+                    read_branch = branch
 
                 async def _gen_via_parliament(path, attempt: int = 1):
                     async with sem:
@@ -1836,7 +1859,7 @@ class LoopEngine:
                         )
                         try:
                             current = await fetch_file(
-                                owner, repo, path, branch, token,
+                                owner, repo, path, read_branch, token,
                             ) or ""
                         except (BinaryFileError, UnsupportedEncodingError) as e:
                             # Part B · W3 · 2026-08 · R2 graceful
@@ -2158,6 +2181,34 @@ class LoopEngine:
                             )
                             return None
                         if result.get("status") == "success" and result.get("output"):
+                            # 2026-12-31 SPG live: a .tsx shipped wrapped
+                            # in a markdown fence with a fake Commit SHA
+                            # trailer. Strip model wrapping, then syntax
+                            # gate — broken bodies never enter ship.
+                            try:
+                                from services.loop_integrity_guard import (
+                                    strip_model_wrapping as _strip_wrap,
+                                )
+                                if not path.endswith(
+                                        (".md", ".markdown", ".mdx")):
+                                    result["output"] = _strip_wrap(
+                                        result.get("output") or "")
+                            except Exception:
+                                pass
+                            from services.loop_hunks import file_syntax_ok
+                            if not file_syntax_ok(
+                                    path, result.get("output") or "",
+                                    current):
+                                logger.warning(
+                                    "[parliament] %s generated body "
+                                    "failed syntax gate — trying "
+                                    "targeted patch", path)
+                                if current:
+                                    _hp = await self._try_hunk_patch(
+                                        path, current, force=True)
+                                    if _hp is not None:
+                                        return _hp
+                                return None
                             # 2026-12-30 live: truncated rewrite passed
                             # EXECUTE, died in VERIFY byte_count, self-heal
                             # repeated the same rewrite. Switch to patch.
@@ -2540,8 +2591,16 @@ class LoopEngine:
                 timeout=PER_FILE_TIMEOUT_S)
             return str((res or {}).get("output") or "")
 
-        new = await _hunks.patch_large_file(
-            current, self.user_message or "", path, _llm)
+        # Plan bullets carry the exact anchors; user message alone
+        # scored the hunk window onto the wrong region (SPG live).
+        _plan = self.context.get("plan") or {}
+        _task = "\n".join(filter(None, [
+            self.user_message or "",
+            str(_plan.get("title") or ""),
+            "\n".join(f"- {b}" for b in (_plan.get("bullets") or [])[:12]),
+            f"FILE: {path}",
+        ]))
+        new = await _hunks.patch_large_file(current, _task, path, _llm)
         if new is None:
             return None
         await self._narrate(

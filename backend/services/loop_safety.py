@@ -600,6 +600,29 @@ def ship_branch_name(slug: str) -> str:
     return f"{SHIP_BRANCH_PREFIX}ship-{safe}"
 
 
+async def resolve_ship_read_branch(
+    *, owner: str, repo: str, base_branch: str, project_id: str,
+    token: str, ship_via_pr: bool,
+) -> str:
+    """Branch EXECUTE must read current file state from.
+
+    2026-12-31 SPG live: ship landed on the project's deterministic
+    ship branch with an open PR, but the next loop read `main`, so a
+    cleanup task could not see (or patch) its own shipped state.
+    When ship-via-PR is on and that branch has an open PR, read from
+    it; otherwise the base branch. Lookup failure falls back to base
+    (never guess a branch state)."""
+    if not ship_via_pr or not project_id:
+        return base_branch
+    ship_branch = ship_branch_name(project_id)
+    try:
+        pr = await find_open_pr_for_branch(
+            owner=owner, repo=repo, head_branch=ship_branch, token=token)
+    except Exception:  # noqa: BLE001
+        return base_branch
+    return ship_branch if pr else base_branch
+
+
 async def add_pr_label(
     *, owner: str, repo: str, pr_number: int, label: str, token: str,
 ) -> tuple[bool, Optional[str]]:
