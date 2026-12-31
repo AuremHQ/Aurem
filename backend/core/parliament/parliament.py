@@ -147,6 +147,17 @@ class Parliament:
                 reason="single_model",
             )
 
+        # Phase 4 (ORA speed plan) — Maxx call budget (flag LOOP_MAXX_BUDGET,
+        # default OFF). Decided here, from the engine's mode/attempt, by the
+        # same pure gate the tests use: flag ON + maxx + code_fix + attempt 1.
+        from . import maxx_budget as _mb_gate
+        if (council_name == "A"
+                and _mb_gate.should_use_maxx_budget(
+                    mode=ctx.get("loop_mode"),
+                    task_type=ctx.get("task_type"),
+                    attempt=ctx.get("loop_attempt", 1))):
+            return await self._run_maxx_budget(task, ctx, t0, trace_id)
+
         # GAP 1 — circuit breaker check.  If the upstream LLM is sick,
         # skip the council fan-out entirely and fall back to a single
         # protected LLM call.  This guarantees Loop Mode never fully
@@ -208,6 +219,73 @@ class Parliament:
         await self._log_aggregate(task=task, context=ctx,
                                   votes=votes, decision=decision,
                                   trace_id=trace_id)
+        return decision
+
+
+    # ── Phase 4 — Maxx call budget ────────────────────────────────
+    async def _run_maxx_budget(self, task: str, ctx: dict, t0: float,
+                               trace_id: str) -> dict:
+        """One draft call; review (2 more drafts + CEO judge) only when the
+        draft fails the existing quality gate or the file is high-risk.
+        Hard cap: maxx_budget.MAX_CALLS LLM calls, CEO rescue included."""
+        from . import maxx_budget as _mb
+        draft = await self._fallback_single_call(
+            task=task, context=ctx, trace_id=trace_id, started=t0,
+            reason="maxx_draft",
+        )
+        calls = 1
+        out = draft.get("output")
+        score = (draft.get("scores") or [{}])[0].get("score")
+        reason = _mb.review_reason(
+            out if draft.get("status") == "success" else None,
+            file_path=ctx.get("file_path"), score=score,
+        )
+        self._log_event("maxx_budget_draft", trace_id, ctx, {
+            "review_reason": reason, "draft_status": draft.get("status"),
+        })
+        if reason is None:
+            draft.update({"maxx_budget": True, "llm_calls": calls,
+                          "review": "skipped", "single_model": False})
+            return draft
+        if not self._breaker.should_attempt():
+            # A required review cannot run: fail closed, no extra calls.
+            draft.update({
+                "status": "manual_review", "output": None, "winner": None,
+                "maxx_budget": True, "llm_calls": calls, "review": reason,
+                "reasoning": (f"Review required ({reason}) but the LLM circuit "
+                              f"breaker is open."),
+            })
+            return draft
+        council = self.councils["A"]
+        # Review: 2 more drafts + (at most) 1 judge = MAX_CALLS - 1 + 1.
+        extra = council.members[: _mb.MAX_CALLS - 2]
+        votes = [{
+            "member": "maxx-draft", "output": out or "",
+            "score": (score or 0.0) if draft.get("status") == "success" else 0.0,
+            "temp": 0.1, "error": None,
+        }]
+        if extra:
+            votes += await asyncio.gather(
+                *[m.cast_vote(task=task, context=ctx) for m in extra[:2]]
+            )
+        calls += len(extra[:2])
+        review_ctx = {**ctx, "no_ceo_rescue": True}
+        decision = await self.ceo.decide(task=task, votes=votes,
+                                         context=review_ctx)
+        calls += int(review_ctx.get("_ceo_llm_calls") or 0)
+        decision.update({
+            "council": "A", "trace_id": trace_id,
+            "gateway_ms": round((time.monotonic() - t0) * 1000, 1),
+            "circuit_breaker_state": self._breaker.state,
+            "circuit_breaker_fallback": False,
+            "maxx_budget": True, "llm_calls": calls, "review": reason,
+        })
+        self._log_event("final", trace_id, ctx, {
+            "status": decision["status"], "maxx_budget": True,
+            "llm_calls": calls, "review": reason,
+        })
+        await self._log_aggregate(task=task, context=ctx, votes=votes,
+                                  decision=decision, trace_id=trace_id)
         return decision
 
     # ── Fallback path when circuit breaker is OPEN (GAP 1) ────────

@@ -2074,6 +2074,11 @@ class LoopEngine:
                                         # single-model shortcut flag
                                         # (False = full Council).
                                         "single_model":    _single_model,
+                                        # Phase 4 (ORA speed plan): Parliament
+                                        # decides the Maxx call budget itself
+                                        # (flag LOOP_MAXX_BUDGET) from these.
+                                        "loop_mode":       self.mode,
+                                        "loop_attempt":    attempt,
                                         # Iter 362 · Bug A · dynamic
                                         # output budget threaded to
                                         # Council A members via
