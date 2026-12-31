@@ -143,3 +143,51 @@ def test_norm_path_keeps_unprefixed_and_handles_empty_input():
     assert qa_matrix._norm_path("  services/x.py ") == "services/x.py"
     assert qa_matrix._norm_path("") == ""
     assert qa_matrix._norm_path(None) == ""
+
+
+# ── matrix_coverage_gap: honest per-journey gap list ────────────────
+def test_gap_reports_empty_matrix_instead_of_inventing_rows(monkeypatch):
+    monkeypatch.setattr(qa_matrix, "load_matrix", lambda: {"journeys": []})
+    assert qa_matrix.matrix_coverage_gap() == {"ok": False, "reason": "empty_matrix"}
+
+
+def test_gap_scores_backend_and_frontend_paths_against_real_coverage_files(tmp_path, monkeypatch):
+    be = {"files": {
+        "routers/hit.py": {"summary": {"percent_covered": 80.0}},
+        "routers/cold.py": {"summary": {"percent_covered": 1.0}},
+        "routers/bad.py": {"summary": {"percent_covered": None}},
+    }}
+    fe = {
+        "total": {"statements": {"pct": 50.0}},
+        "/app/frontend/src/Hit.jsx": {"statements": {"pct": 70.0}},
+        "src/Cold.jsx": {"statements": {"pct": 0.0}},
+        "src/Odd.jsx": None,
+    }
+    monkeypatch.setattr(qa_matrix, "_COVERAGE_JSON", _write(tmp_path / "be.json", be))
+    monkeypatch.setattr(qa_matrix, "_FRONTEND_COV_JSON", _write(tmp_path / "fe.json", fe))
+    monkeypatch.setattr(qa_matrix, "load_matrix", lambda: {"journeys": [{
+        "journey_id": "J1", "title": "t", "status": "OPEN", "severity": "P0",
+        "system_paths": [
+            "backend/routers/hit.py", "/app/backend/routers/cold.py",
+            "frontend/src/Hit.jsx", "src/Cold.jsx", ".env", 123,
+        ],
+    }]})
+    out = qa_matrix.matrix_coverage_gap()
+    j = out["per_journey"][0]
+    assert j["hit"] == ["backend/routers/hit.py", "frontend/src/Hit.jsx"]
+    assert j["uncovered"] == ["/app/backend/routers/cold.py", "src/Cold.jsx", ".env"]
+    layers = {t["path"]: t["layer"] for t in j["tracked_paths"]}
+    assert layers[".env"] == "other" and layers["src/Cold.jsx"] == "frontend"
+    assert 123 not in [t["path"] for t in j["tracked_paths"]]
+
+
+def test_gap_survives_corrupt_coverage_files_and_marks_everything_uncovered(tmp_path, monkeypatch):
+    bad_be, bad_fe = tmp_path / "be.json", tmp_path / "fe.json"
+    bad_be.write_text("{oops", encoding="utf-8")
+    bad_fe.write_text("{oops", encoding="utf-8")
+    monkeypatch.setattr(qa_matrix, "_COVERAGE_JSON", str(bad_be))
+    monkeypatch.setattr(qa_matrix, "_FRONTEND_COV_JSON", str(bad_fe))
+    monkeypatch.setattr(qa_matrix, "load_matrix", lambda: {"journeys": [
+        {"journey_id": "J2", "system_paths": ["backend/a.py", "src/b.jsx"]}]})
+    j = qa_matrix.matrix_coverage_gap()["per_journey"][0]
+    assert j["hit"] == [] and len(j["uncovered"]) == 2
