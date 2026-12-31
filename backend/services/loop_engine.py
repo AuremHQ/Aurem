@@ -1947,10 +1947,35 @@ class LoopEngine:
                         # default OFF. ON: patch only the relevant slice
                         # via SEARCH/REPLACE hunks instead of skipping.
                         # Any failure falls through to the old skip below.
-                        if _cur_bytes > _HUGE_FILE_BYTES:
-                            _hp = await self._try_hunk_patch(path, current)
+                        # 2026-12-31 SPG live: a 1191-line file under
+                        # the 96KB ceiling was whole-file rewritten
+                        # (1798 lines changed for a small edit). Large
+                        # existing files are hunk-patched, never
+                        # rewritten; a failed patch skips the file
+                        # instead of falling through to a rewrite.
+                        from services.loop_hunks import should_hunk_patch
+                        if should_hunk_patch(current):
+                            _hp = await self._try_hunk_patch(
+                                path, current, force=True)
                             if _hp is not None:
                                 return _hp
+                            if _cur_bytes <= _HUGE_FILE_BYTES:
+                                logger.warning(
+                                    "[parliament] large_file_hunk_failed "
+                                    "%s (%d bytes) — skipping, no "
+                                    "whole-file rewrite", path, _cur_bytes)
+                                await self._emit(
+                                    LoopState.EXECUTING, "execute",
+                                    step=2, total_steps=5,
+                                    message=(
+                                        f"Targeted patch failed on {path}; "
+                                        "skipping instead of rewriting "
+                                        "the whole file."),
+                                    data={"file": path,
+                                          "sub_step": "large_file_hunk_failed",
+                                          "bytes": _cur_bytes},
+                                )
+                                return None
                         if _cur_bytes > _HUGE_FILE_BYTES:
                             logger.warning(
                                 "[parliament] file %s is %d bytes — "
