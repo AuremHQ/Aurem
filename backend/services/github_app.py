@@ -527,8 +527,11 @@ async def verify_installation_for_repo(
     """
     install_row = await db.github_installations.find_one({
         "installation_id": int(installation_id),
-        "user_id":         user_id,
         "active":          True,
+        # Primary owner OR GitHub-verified additional linked workspace
+        # (2026-12-31 SPG heal — see routers/github_app.py discovery).
+        "$or": [{"user_id": user_id},
+                {"linked_account_ids": user_id}],
     })
     if not install_row:
         return False, "installation_not_found_or_inactive", (

@@ -137,7 +137,15 @@ export default function AddProjectWizard({ onClose, onAdded, stayOnProjects = fa
   // for the same full-isolation reason as allGrantedRepos above.
   const installationForRepo = React.useMemo(() => {
     if (!repo) return null;
-    for (const inst of freshInstallations) {
+    // 2026-12-31 SPG heal: a manually entered repo must match ANY
+    // installation the authoritative status endpoint already proved
+    // this workspace can access — not only ones freshly confirmed in
+    // this wizard session. Otherwise an existing grant (repo added
+    // on GitHub, project first linked in another workspace) showed
+    // "No GitHub App access granted" forever. The picker list stays
+    // fresh-scoped (isolation); only the access verdict widens, and
+    // the backend re-verifies installation+repo on save.
+    for (const inst of (status.installations || [])) {
       if (repo.installation_id && String(repo.installation_id) !== String(inst.installation_id)) continue;
       const has = (inst.repositories || []).some(
         (r) => (r.full_name || "").toLowerCase() === repo.full_name.toLowerCase(),
@@ -145,7 +153,7 @@ export default function AddProjectWizard({ onClose, onAdded, stayOnProjects = fa
       if (has) return inst;
     }
     return null;
-  }, [repo, freshInstallations]);
+  }, [repo, status.installations]);
 
   function openAppInstallPopup() {
     setUseExistingAccess(false);

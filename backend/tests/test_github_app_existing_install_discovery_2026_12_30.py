@@ -36,7 +36,16 @@ class _Collection:
 
     @staticmethod
     def _match(row, query):
-        return all(row.get(k) == v for k, v in query.items())
+        for k, v in query.items():
+            if k == "$or":
+                if not any(_Collection._match(row, sub) for sub in v):
+                    return False
+            elif isinstance(row.get(k), list):
+                if v not in row[k]:
+                    return False
+            elif row.get(k) != v:
+                return False
+        return True
 
     async def find_one(self, query, projection=None):
         for row in self.rows:
@@ -51,6 +60,10 @@ class _Collection:
         for row in self.rows:
             if self._match(row, query):
                 row.update(update.get("$set") or {})
+                for k, v in (update.get("$addToSet") or {}).items():
+                    row.setdefault(k, [])
+                    if v not in row[k]:
+                        row[k].append(v)
                 return
         raise AssertionError(f"update_one matched nothing: {query}")
 
@@ -130,7 +143,7 @@ async def test_existing_installation_missing_workspace_record_is_discovered_and_
     assert row["github_login"] == "AuremHQ"
 
 
-async def test_discovery_never_steals_another_accounts_installation(monkeypatch):
+async def test_discovery_links_second_workspace_without_stealing_primary(monkeypatch):
     db = _Db(
         installations=[{
             "installation_id": 164054940, "user_id": "other-user",
@@ -151,10 +164,20 @@ async def test_discovery_never_steals_another_accounts_installation(monkeypatch)
     monkeypatch.setattr(gha._ga, "list_installations_for_user",
                         _fake_user_installations)
 
+    async def _fake_repos(installation_id):
+        return [{"id": 9, "full_name": "AuremHQ/spg-hospitality",
+                 "private": True, "default_branch": "main"}]
+
+    monkeypatch.setattr(gha._ga, "list_installation_repos", _fake_repos)
+
     result = await gha.connect_status(authorization="Bearer x")
 
-    assert result["installations"] == []
+    # 2026-12-31 SPG heal: GitHub proved access, so the second
+    # workspace links as additional account; primary owner unchanged.
+    assert result["state"] == "connected"
+    assert result["repos"][0]["full_name"] == "AuremHQ/spg-hospitality"
     assert db.github_installations.rows[0]["user_id"] == "other-user"
+    assert db.github_installations.rows[0]["linked_account_ids"] == ["ws-user-1"]
 
 
 async def test_no_github_token_stays_pending_without_discovery(monkeypatch):
