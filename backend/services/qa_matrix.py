@@ -1376,6 +1376,21 @@ async def _harvest_ci_status() -> dict:
 
 
 
+def problem_rows(results: list) -> list:
+    """One line per non-PASS row ("RESULT scenario/variant: detail").
+
+    The CLI used to print only the overall verdict, so a red Auto-QA check showed no
+    reason; the failing row lived only in the report artifact.
+    """
+    lines = []
+    for r in results:
+        for row in r.get("rows", []):
+            if row.get("result") != "PASS":
+                lines.append(f"{row.get('result')} {r.get('scenario', '?')}/"
+                             f"{row.get('variant', '?')}: {row.get('detail', '')}")
+    return lines
+
+
 def _cli() -> None:
     # NOTE: invoked as `python -m services.qa_matrix --message .. --files ..`
     # (founder snippet's `python -m services.qa_matrix.run_auto` is not
@@ -1396,6 +1411,14 @@ def _cli() -> None:
                             locks_only=a.locks_only))
     print(json.dumps({"scope": out["scope"], "overall": out["overall"],
                        "report": out["report"]}, indent=2))
+    problems = problem_rows(out.get("results", []))
+    for line in problems:
+        print(line)
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path and problems:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write("### Auto-QA: rows that are not PASS\n\n"
+                     + "\n".join(f"- {line}" for line in problems) + "\n")
     # Exit non-zero on FAIL so the CI job goes red for real failures;
     # SUSPICIOUS/INCONCLUSIVE are surfaced in the report, not hidden,
     # but don't hard-fail the gate.
