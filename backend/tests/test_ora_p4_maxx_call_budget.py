@@ -139,7 +139,8 @@ def test_flag_off_maxx_still_runs_full_council(monkeypatch):
 
 
 def test_routing_hands_the_budget_marker_only_for_first_attempt_maxx_code_fix(monkeypatch):
-    from core.parliament.routing import MAXX_BUDGET, should_use_single_model as gate
+    from core.parliament.routing import MAXX_BUDGET
+    from core.parliament.routing import should_use_single_model as gate
     monkeypatch.setenv("LOOP_MAXX_BUDGET", "1")
     assert gate(mode="maxx", task_type="code_fix", attempt=1) == MAXX_BUDGET
     assert gate(mode="MAXX", task_type="code_fix") == MAXX_BUDGET
