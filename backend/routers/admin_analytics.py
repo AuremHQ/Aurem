@@ -3040,6 +3040,21 @@ async def speed_diagnostic(
     )
 
 
+@router.get("/blocker-report")
+async def blocker_report(
+    window_days: int = 30,
+    authorization: Optional[str] = Header(None),
+):
+    """Phase 0 (ORA speed plan): ALL real loops by outcome + why they
+    failed + file_too_large stats. Read-only; admin only."""
+    await _require_admin(authorization)
+    from services.loop_speed_diagnostic import compute_blocker_report
+    return await compute_blocker_report(
+        require_db(),
+        window_days=max(1, min(int(window_days or 30), 180)),
+    )
+
+
 @router.get("/scope-drift-audit")
 async def scope_drift_audit(
     days: int = 30,

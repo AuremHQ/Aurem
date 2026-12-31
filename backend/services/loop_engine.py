@@ -2279,7 +2279,9 @@ class LoopEngine:
                 # usable content") most likely to succeed on a retry.
                 _MAX_ARTIFACT_ATTEMPTS = 2
 
-                async def _gen_with_bounded_retry(path):
+                _ckpt_ctx: dict = {"fp": "", "pre": {}}
+
+                async def _gen_retry_core(path):
                     last_result = None
                     for attempt in range(1, _MAX_ARTIFACT_ATTEMPTS + 1):
                         last_result = await _gen_via_parliament(path, attempt=attempt)
@@ -2294,6 +2296,27 @@ class LoopEngine:
                             )
                     return None
 
+                async def _gen_with_bounded_retry(path):
+                    from services import loop_checkpoint as _ck
+                    return await _ck.generate_with_checkpoint(
+                        self.db, self.loop_id, self.user_id, _ckpt_ctx["fp"],
+                        path, _gen_retry_core, _ckpt_ctx["pre"])
+
+                # Phase 1 (ORA speed plan) — checkpoint resume (flag
+                # LOOP_CHECKPOINT_RESUME, default OFF: no reads/writes).
+                # Load what an earlier attempt already generated; the
+                # wrapper below reuses it instead of calling the LLM again.
+                from services import loop_checkpoint as _ckpt
+                _ckpt_ctx["fp"] = _ckpt.fingerprint(plan, self.user_message)
+                _ckpt_ctx["pre"] = await _ckpt.load_files(
+                    self.db, self.loop_id, self.user_id, _ckpt_ctx["fp"], list(paths))
+                if _ckpt_ctx["pre"]:
+                    await self._narrate(
+                        step="execute", tone="pending",
+                        text=(f"Resuming: {len(_ckpt_ctx['pre'])}/{len(paths)} "
+                              f"file(s) already generated, skipping them"),
+                        correlation_id="execute:checkpoint",
+                    )
                 _tasks = [_gen_with_bounded_retry(p) for p in paths]
                 _results = await asyncio.gather(*_tasks, return_exceptions=False)
                 generated = [r for r in _results if r]
@@ -2445,6 +2468,8 @@ class LoopEngine:
 
         self.context["submitted_files"] = generated
         await _persist_session(self.db, self._doc())
+        from services import loop_checkpoint as _ckpt_done
+        await _ckpt_done.clear(self.db, self.loop_id, self.user_id)
         logger.info("[loop %s] EXECUTE DONE — %d files in submitted_files",
                     self.loop_id, len(generated))
 
