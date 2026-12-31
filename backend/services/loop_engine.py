@@ -1943,6 +1943,14 @@ class LoopEngine:
                         # explicit message; the per_file_diag row
                         # captures the reason for audit.
                         _HUGE_FILE_BYTES = 96_000  # ~30K output tokens
+                        # Phase 2 (ORA speed plan) — flag LOOP_HUNK_PATCH,
+                        # default OFF. ON: patch only the relevant slice
+                        # via SEARCH/REPLACE hunks instead of skipping.
+                        # Any failure falls through to the old skip below.
+                        if _cur_bytes > _HUGE_FILE_BYTES:
+                            _hp = await self._try_hunk_patch(path, current)
+                            if _hp is not None:
+                                return _hp
                         if _cur_bytes > _HUGE_FILE_BYTES:
                             logger.warning(
                                 "[parliament] file %s is %d bytes — "
@@ -2464,6 +2472,35 @@ class LoopEngine:
         await _ckpt_done.clear(self.db, self.loop_id, self.user_id)
         logger.info("[loop %s] EXECUTE DONE — %d files in submitted_files",
                     self.loop_id, len(generated))
+
+    async def _try_hunk_patch(self, path: str, current: str) -> dict | None:
+        """Phase 2 — hunk-patch a file above the single-pass ceiling.
+        Returns {"path", "content"} or None (flag off / could not patch)."""
+        from services import loop_hunks as _hunks
+        if not _hunks.is_enabled():
+            return None
+        from core.parliament import Parliament
+        from services.loop_execute import PER_FILE_TIMEOUT_S
+        _parl = Parliament(db=self.db)
+
+        async def _llm(prompt: str) -> str:
+            res = await asyncio.wait_for(
+                _parl.run(task=prompt, context={
+                    "file_path": path, "task_type": "code_fix",
+                    "loop_session_id": self.loop_id, "user_id": self.user_id,
+                    "single_model": True, "max_tokens_override": 4_000}),
+                timeout=PER_FILE_TIMEOUT_S)
+            return str((res or {}).get("output") or "")
+
+        new = await _hunks.patch_large_file(
+            current, self.user_message or "", path, _llm)
+        if new is None:
+            return None
+        await self._narrate(
+            step="execute", tone="pending",
+            text=f"Patched {path} with targeted edits (file too large to rewrite)",
+            correlation_id=f"execute:{path}")
+        return {"path": path, "content": new}
 
     # ── Phase 3 — Verify (Phase C: real ruff/eslint + self-heal) ────
     def _apply_integrity_guard_to_report(
