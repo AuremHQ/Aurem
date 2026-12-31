@@ -231,12 +231,19 @@ def test_verify_filter_keeps_finding_without_any_path_key():
     "const authToken = 'spg_auth_token_storage_key_v1';",
     "static const kAccessToken = 'spg_access_token_storage_key_v1';",
     "final refreshToken = \"app.refresh.token.key\";",
-    "const api_key = 'stripe_api_key_pref_name';",
 ])
 def test_storage_key_names_are_downgraded_not_blocked(line):
     f = VG.scan_text(line + "\n", filepath="lib/a.dart")
     assert f, "scanner should still report it (INFO), not hide it"
     assert all(x["severity"] == "INFO" and x.get("downgraded") for x in f)
+
+
+def test_all_word_storage_key_name_never_blocks():
+    # main's own rule (_is_storage_key_name, #503) skips an all-word
+    # snake name outright, so there may be no finding at all; what must
+    # hold is that nothing blocking is reported for it.
+    f = VG.scan_text("const api_key = 'stripe_api_key_pref_name';\n", filepath="lib/a.dart")
+    assert all(x["severity"] == "INFO" for x in f)
 
 
 @pytest.mark.parametrize("line", [
