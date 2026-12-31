@@ -11,7 +11,7 @@ _LITERALS = re.compile(r'```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`')
 _TOKEN = re.compile(r'\bsk[-_]live[-_][A-Za-z0-9]{20,}\b')
 BLOCKED_REPLY = (
     "I couldn't validate this response against the current request. "
-    "No completion is confirmed. Please clarify the intended outcome before I proceed."
+    "No completion is confirmed. Tell me the outcome you intended before I proceed."
 )
 
 
