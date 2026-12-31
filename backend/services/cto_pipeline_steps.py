@@ -110,6 +110,22 @@ def _syntax_errors(blocks: dict[str, str]) -> list[str]:
     return out
 
 
+# Pre-edit file contents per task, remembered by the hallucination gate (which
+# the worker already feeds `contents`) so the lint/secret gate that runs later
+# can judge only the lines the edit changed. Bounded; popped when used. No
+# entry = no base = every line is judged (the old, stricter behaviour).
+_BASE_BY_TASK: dict[str, dict] = {}
+_BASE_BY_TASK_MAX = 64
+
+
+def _remember_base(task_id: str, contents: dict | None) -> None:
+    if not task_id or not isinstance(contents, dict):
+        return
+    while len(_BASE_BY_TASK) >= _BASE_BY_TASK_MAX:
+        _BASE_BY_TASK.pop(next(iter(_BASE_BY_TASK)))
+    _BASE_BY_TASK[task_id] = {p: c for p, c in contents.items() if isinstance(c, str)}
+
+
 async def _run_hallucination_gate(task_id: str, edits: dict, contents: dict,
                                    user_msg: str, ai_sys: str) -> tuple[dict, Optional[str]]:
     """P0-4a HALLUCINATION GATE (pre-push, before Vanguard) — SHARED by
@@ -143,6 +159,7 @@ async def _run_hallucination_gate(task_id: str, edits: dict, contents: dict,
     kind of task). Narrower trigger than the two checks above (see
     its own docstring) so it never flags legitimate multi-line edits.
     Returns (possibly-updated edits, error_or_None)."""
+    _remember_base(task_id, contents)
     _verb = _verbatim_reasons(user_msg, edits)
     _dropped_imports = _dropped_import_reasons(edits, contents)
     _dropped_stmts = _dropped_statement_reasons(user_msg, edits, contents)
@@ -290,7 +307,8 @@ async def _run_syntax_gate(task_id: str, edits: dict,
     return edits, None
 
 
-async def _run_lint_gate(task_id: str, edits: dict) -> tuple[dict, dict, Optional[str]]:
+async def _run_lint_gate(task_id: str, edits: dict,
+                         base_blocks: dict | None = None) -> tuple[dict, dict, Optional[str]]:
     """Design-linter gate — auto-fix safe issues (console.log,
     transition: all), then block on any critical finding (hardcoded
     secrets, etc). SHARED by both task workers. Returns
@@ -301,7 +319,9 @@ async def _run_lint_gate(task_id: str, edits: dict) -> tuple[dict, dict, Optiona
         if fix_log:
             total_fixes = sum(len(v) for v in fix_log.values())
             await _log(task_id, f"🛠️ Auto-fixed {total_fixes} safe lint issue(s) across {len(fix_log)} file(s)", "info")
-        lint_result = lint_file_blocks(edits)
+        if base_blocks is None:
+            base_blocks = _BASE_BY_TASK.pop(task_id, None)
+        lint_result = lint_file_blocks(edits, base_blocks=base_blocks)
     except Exception:
         lint_result = {"blocked": False, "issues": [], "warnings": [], "summary": ""}
     if lint_result.get("blocked"):

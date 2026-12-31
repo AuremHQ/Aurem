@@ -250,26 +250,29 @@ def _quoted_value(matched: str) -> str | None:
     return m.group(1) if m else None
 
 
-_STORAGE_KEY_SEGMENTS: frozenset[str] = frozenset({
-    "token", "key", "secret", "password", "auth", "session",
-    "access", "refresh", "user", "id", "name", "storage",
+# A token STORAGE KEY NAME ('spg_access_token_storage_key_v1',
+# 'app.refresh.token.key') names where a secret lives; it is not the secret.
+# Only these generic key-name+quoted-value rules apply it (never password,
+# never vendor-shaped rules). Needs a separator, a key-ish word, short
+# word-like segments and no random-looking digit/letter mix.
+_KEY_NAME_RULES: frozenset[str] = frozenset({
+    "generic_api_key", "token_assignment", "generic_secret",
 })
+_KEY_NAME_SHAPE = re.compile(r"^[A-Za-z][A-Za-z0-9]*(?:[._:-][A-Za-z0-9]+)+$")
+_KEY_NAME_HINT = re.compile(
+    r"(?i)(token|key|secret|jwt|auth|session|credential|storage|pref|bearer|refresh|access)")
 
 
-def _is_storage_key_name(value: str) -> bool:
-    """True for a storage/preference KEY NAME like 'spg_refresh_token'.
-
-    2026-12-31 SPG live: _keyRefreshToken = 'spg_refresh_token' was
-    blocked as a hardcoded secret — the value is the name of the slot
-    the token is stored in, not a token. A snake/kebab identifier made
-    of plain words, one of them a key-ish word, is a name; a real
-    secret value is high-entropy and does not read as words."""
+def _is_key_name_value(value: str) -> bool:
     v = (value or "").strip()
-    if not re.fullmatch(r"[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+", v):
+    if len(v) > 64 or not _KEY_NAME_SHAPE.match(v) or not _KEY_NAME_HINT.search(v):
         return False
-    segments = re.split(r"[_-]", v)
-    return any(seg in _STORAGE_KEY_SEGMENTS for seg in segments) and all(
-        seg.isalpha() or seg.isdigit() for seg in segments)
+    for seg in re.split(r"[._:-]", v):
+        if len(seg) > 16:
+            return False
+        if len(seg) > 8 and re.search(r"[A-Za-z]", seg) and re.search(r"\d", seg):
+            return False  # long letter+digit mix looks random, not a word
+    return True
 
 
 def _is_placeholder_value(value: str) -> bool:
@@ -449,10 +452,6 @@ def scan_text(
             ):
                 continue
             m = pattern.search(line)
-            if m and name in _GENERIC_SECRET_RULES:
-                _val = _quoted_value(m.group(0))
-                if _val is not None and _is_storage_key_name(_val):
-                    continue
             if m:
                 sev = severity
                 extra: dict = {}
@@ -466,6 +465,11 @@ def scan_text(
                         sev = "INFO"
                         extra = {"downgraded": True,
                                  "downgrade_reason": "placeholder value"}
+                    elif (name in _KEY_NAME_RULES and val is not None
+                          and _is_key_name_value(val)):
+                        sev = "INFO"
+                        extra = {"downgraded": True,
+                                 "downgrade_reason": "storage key name, not a secret value"}
                 findings.append({
                     "name": name,
                     "severity": sev,
@@ -475,7 +479,10 @@ def scan_text(
                     "source": "vanguard_007_secrets",
                     **extra,
                 })
-                break
+                # A downgraded (placeholder / key-name) hit must not hide a
+                # later REAL secret for the same rule: keep scanning.
+                if not extra.get("downgraded"):
+                    break
     if include_dangerous:
         # Iter 212m-229 — File-level DOMPurify detection. When the
         # file uses `DOMPurify.sanitize(` anywhere (import + at least
