@@ -346,13 +346,18 @@ async def _run_turn_impl(db, *, admin_id: str, session: dict, user_message: str,
     # product's core promise ("no fabrication") — not optional polish.
     ungrounded: list[str] = []
 
+    _bad_args_rounds = 0   # consecutive rounds whose tool JSON was unreadable
     for round_idx in range(MAX_TOOL_ROUNDS):
         is_final_round_attempt = round_idx == MAX_TOOL_ROUNDS - 1
         round_text = ""
         tool_calls = None
         async for evt in llm_client.stream_chat(
-                messages=messages, tools=tools, reasoning=think_mode, db=db,
-                user_id=admin_id):
+                messages=messages,
+                # After two unreadable-JSON rounds in a row stop offering
+                # tools: the model answers in words instead of burning the
+                # remaining rounds (and money) on the same broken call.
+                tools=None if _bad_args_rounds >= 2 else tools,
+                reasoning=think_mode, db=db, user_id=admin_id):
             if evt["type"] == "resolved":
                 resolved_model = evt.get("model")
                 resolved_label = evt.get("label")
@@ -534,8 +539,26 @@ async def _run_turn_impl(db, *, admin_id: str, session: dict, user_message: str,
                                             # -calling spec.
                                             "arguments": json.dumps(c["arguments"])}}
                               for c in tool_calls]})
+        if any(c.get("arguments_error") for c in tool_calls):
+            _bad_args_rounds += 1
+        else:
+            _bad_args_rounds = 0
         for call in tool_calls:
-            if call["name"] == "propose_action" and allow_actions and proposed_action is None:
+            if call.get("arguments_error"):
+                # Broken tool JSON that could not be repaired losslessly.
+                # Never run the tool on guessed (empty) arguments: tell the
+                # model plainly and let it send them again. The user sees a
+                # short retry note, never a parser message.
+                tool_result = {
+                    "error": "invalid_arguments",
+                    "detail": (f"{call['arguments_error']}. Send this tool "
+                               "call again with the arguments as one complete, "
+                               "valid JSON object."),
+                }
+                yield {"type": "tool_result", "name": call["name"],
+                       "summary": "retrying: the tool arguments were not readable",
+                       "browser_available": None}
+            elif call["name"] == "propose_action" and allow_actions and proposed_action is None:
                 proposed_action = call["arguments"]
                 tool_result = {"queued": True,
                                 "note": "Proposal captured; will render as an approval card."}

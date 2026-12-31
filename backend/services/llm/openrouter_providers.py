@@ -490,6 +490,26 @@ _DEEPSEEK_DIRECT_URL   = "https://api.deepseek.com/chat/completions"
 _DEEPSEEK_DIRECT_MODEL = os.getenv("DEEPSEEK_DIRECT_MODEL", "deepseek-v4-flash")
 
 
+def native_tool_calls_to_fences(tool_calls: list) -> str:
+    """Serialise native tool_calls into the markdown fences that
+    tools_bridge.extract_tool_calls reads. Arguments that are almost-JSON
+    are repaired losslessly; a call whose arguments cannot be read is
+    DROPPED (it used to become `{}` and run the tool on empty arguments).
+    Returns "" when nothing readable is left, so the caller's existing
+    empty-reply handling asks the model again."""
+    from services.llm_json_repair import parse_tool_arguments
+    parts = []
+    for tc in tool_calls or []:
+        fn = (tc or {}).get("function", {}) if isinstance(tc, dict) else {}
+        name = fn.get("name", "")
+        args, err, _repaired = parse_tool_arguments(fn.get("arguments") or "")
+        if err or not name:
+            logger.warning("native tool call %r dropped: %s", name, err or "no name")
+            continue
+        parts.append("```tool_call\n" + json.dumps({"tool": name, "args": args}) + "\n```")
+    return "\n".join(parts)
+
+
 def _deepseek_direct_key() -> str:
     return os.environ.get("DEEPSEEK_API_KEY", "")
 
@@ -966,20 +986,7 @@ async def _call_deepseek(messages: list, system: str = "",
         # parse them with its existing Shape-1/2/3 logic.
         tool_calls = msg.get("tool_calls") or []
         if tool_calls and not msg.get("content"):
-            parts = []
-            for tc in tool_calls:
-                fn = tc.get("function", {})
-                name = fn.get("name", "")
-                try:
-                    args = json.loads(fn.get("arguments", "{}"))
-                except json.JSONDecodeError:
-                    args = {}
-                parts.append(
-                    "```tool_call\n"
-                    + json.dumps({"tool": name, "args": args})
-                    + "\n```"
-                )
-            return "\n".join(parts)
+            return native_tool_calls_to_fences(tool_calls)
         return msg.get("content") or ""
     except (KeyError, IndexError, TypeError) as e:
         raise RuntimeError(f"OpenRouter malformed response: {e}: {data!r}")
