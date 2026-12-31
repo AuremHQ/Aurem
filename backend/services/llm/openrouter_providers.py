@@ -575,12 +575,16 @@ async def _call_deepseek(messages: list, system: str = "",
     # the parent `services/llm/__init__.py` imports THIS module at
     # load time (see the D-2d re-export block there).
     from services.llm import _openrouter_key
-    from ._state import _set_last_provider, get_prompt_cache_context, prompt_caching_enabled
+    from ._state import (
+        _set_last_provider, _set_last_llm_failure, clear_last_llm_failure,
+        get_last_provider, get_prompt_cache_context, prompt_caching_enabled,
+    )
     from ._probes import _deepseek_model
     from ._routing import _DEEPSEEK_HOSTS
     from .openrouter_client import (
         OPENROUTER_URL, _MAX_RETRIES, _OPENROUTER_REFERER,
         _free_fallback_models, _retryable, _retry_delay, _is_fallback_worthy,
+        _parse_openrouter_account_block,
     )
     from .groq_client import _call_groq, _groq_key, _GROQ_MODEL
     from services.loop_token_ledger import current_ambient_user_id
@@ -674,6 +678,8 @@ async def _call_deepseek(messages: list, system: str = "",
         candidates = []
 
     last_exc: Exception | None = None
+    _account_block: dict | None = None
+    _ds_tried = False
     data: dict | None = None
     served_by: str | None = None
     for ci, (cand_model, with_provider) in enumerate(candidates):
@@ -774,6 +780,23 @@ async def _call_deepseek(messages: list, system: str = "",
                 "OpenRouter %s failed (fallback-worthy, %d/%d): %r — walking chain",
                 cand_model, ci + 1, len(candidates), e,
             )
+            # 2026-12-31 — account-level block (budget/auth/credits):
+            # remaining OR candidates hit the same wall. Record the
+            # clear reason, try DeepSeek-direct once, then break
+            # straight to Groq instead of hammering OpenRouter.
+            _block = _parse_openrouter_account_block(e)
+            if _block is not None:
+                _account_block = _block
+                _set_last_llm_failure(
+                    _block["message"], kind=_block["kind"],
+                    reset_at=_block.get("reset_at") or "",
+                    status=_block.get("status"))
+                logger.warning(
+                    "OpenRouter %s block (HTTP %s, limit_source=%s, "
+                    "reset_at=%s) — skipping remaining OR candidates",
+                    _block["kind"], _block.get("status"),
+                    _block.get("limit_source") or "-",
+                    _block.get("reset_at") or "-")
             # Iter 212m-51 — after the PRIMARY OpenRouter model fails
             # (and before we walk the OpenRouter free chain), try the
             # DeepSeek direct API. Independent vendor / billing →
@@ -781,7 +804,8 @@ async def _call_deepseek(messages: list, system: str = "",
             # still delivering paid-tier quality. Only attempted once
             # per call; if it ALSO fails we silently continue down
             # the free chain.
-            if ci == 0 and _deepseek_direct_key():
+            if (ci == 0 or _account_block is not None) and not _ds_tried and _deepseek_direct_key():
+                _ds_tried = True
                 try:
                     logger.warning(
                         "OpenRouter primary failed, trying DeepSeek direct (model=%s)…",
@@ -800,36 +824,62 @@ async def _call_deepseek(messages: list, system: str = "",
                             _DEEPSEEK_DIRECT_MODEL,
                         )
                         _set_last_provider("deepseek_direct", _DEEPSEEK_DIRECT_MODEL)
+                        clear_last_llm_failure()
                         return ds_content
                     logger.warning(
-                        "DeepSeek direct returned empty content — walking free chain"
+                        "DeepSeek direct returned empty content — walking chain"
                     )
                 except Exception as dse:
-                    if isinstance(dse, httpx.HTTPStatusError) and \
-                       dse.response.status_code in (400, 422):
+                    _ds_status = (dse.response.status_code
+                                  if isinstance(dse, httpx.HTTPStatusError)
+                                  else None)
+                    if _ds_status in (400, 422) and _account_block is None:
                         # GENUINE prompt-level error from DeepSeek
                         # (request shape / parameters bad). Burning
                         # the free chain on the same broken prompt
-                        # is pointless — abort.
+                        # is pointless — abort. (On an OR account
+                        # block Groq still gets its chance below.)
                         logger.warning(
                             "DeepSeek direct rejected request (%d) — aborting chain",
-                            dse.response.status_code,
+                            _ds_status,
                         )
                         raise
                     # 401 = bad key (config drift), 402 = balance,
                     # 429 = throttle, 5xx = vendor issue. None of
-                    # these are the user's fault — keep walking the
-                    # OR free chain so they still get a response.
+                    # these are the user's fault — keep walking so
+                    # they still get a response.
                     logger.warning(
-                        "DeepSeek direct failed (%r) — walking OpenRouter free chain",
-                        dse,
+                        "DeepSeek direct failed (status=%s, %r) — walking chain",
+                        _ds_status, dse,
                     )
+            if _account_block is not None:
+                break
             continue
 
     if data is None:
         # Iter 360 · Guard 17 — whole OpenRouter chain exhausted.
         if _or_attempted:
             _or_br.record_failure(repr(last_exc))
+        # Breaker-open path never walked OR, so DeepSeek-direct has
+        # not had its hop yet — give it one before Groq.
+        if not _ds_tried and _deepseek_direct_key():
+            _ds_tried = True
+            try:
+                ds_content = await _call_deepseek_direct(
+                    messages=messages, system=system,
+                    max_tokens=max_tokens, temperature=temperature,
+                    feature=feature,
+                )
+                if ds_content:
+                    _set_last_provider("deepseek_direct", _DEEPSEEK_DIRECT_MODEL)
+                    clear_last_llm_failure()
+                    return ds_content
+            except Exception as dse:
+                _ds_status = (dse.response.status_code
+                              if isinstance(dse, httpx.HTTPStatusError) else None)
+                logger.warning(
+                    "DeepSeek direct failed (status=%s, %r) — trying Groq",
+                    _ds_status, dse)
         # All OpenRouter candidates exhausted — try the Groq emergency
         # net as the absolute final link. This is the vendor-
         # independent safety hop (different infra, different account).
@@ -848,14 +898,16 @@ async def _call_deepseek(messages: list, system: str = "",
                     feature=feature,
                 )
                 if content:
+                    _prov = get_last_provider()
+                    _served = (_prov.get("model")
+                               if _prov.get("provider") == "groq" and _prov.get("model")
+                               else _GROQ_MODEL)
                     logger.warning(
                         "DeepSeek call served by Groq fallback model=%s",
-                        _GROQ_MODEL,
+                        _served,
                     )
-                    # Stash provenance on a module-global so the SSE
-                    # pipeline can surface a "⚡ free mode" pill to
-                    # the frontend on this turn.
-                    _set_last_provider("groq", _GROQ_MODEL)
+                    _set_last_provider("groq", _served)
+                    clear_last_llm_failure()
                     return content
             except Exception as ge:
                 logger.error(
@@ -867,6 +919,14 @@ async def _call_deepseek(messages: list, system: str = "",
             "OpenRouter exhausted all %d candidates. Last error: %r",
             len(candidates), last_exc,
         )
+        if _account_block is None:
+            _st = (last_exc.response.status_code
+                   if isinstance(last_exc, httpx.HTTPStatusError) else None)
+            _set_last_llm_failure(
+                "All model providers failed"
+                + (f" (last error HTTP {_st})" if _st else "")
+                + ". Try again shortly.",
+                kind="chain_exhausted", status=_st)
         try:
             from services.loop_token_ledger import log_real_usage
             await log_real_usage(

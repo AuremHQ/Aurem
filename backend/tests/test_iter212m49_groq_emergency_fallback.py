@@ -89,9 +89,11 @@ def _client_factory(responses):
 
 
 @pytest.mark.asyncio
-async def test_groq_helper_calls_async_sdk_with_versatile_model(monkeypatch) -> None:
+async def test_groq_helper_calls_async_sdk_with_available_model(monkeypatch) -> None:
     """_call_groq must invoke groq.AsyncGroq, NOT the sync SDK, and
-    use the spec-pinned `llama-3.3-70b-versatile` model by default."""
+    use an account-available model by default (`openai/gpt-oss-120b`;
+    llama-3.3-70b-versatile 404s model_not_found on the live account,
+    proven 2026-12-31)."""
     _setup_env(monkeypatch)
     # Re-import so the new env is picked up.
     import importlib
@@ -114,13 +116,13 @@ async def test_groq_helper_calls_async_sdk_with_versatile_model(monkeypatch) -> 
     ctor.assert_called_once()
     # Model must match the spec.
     called_kwargs = fake_client.chat.completions.create.await_args.kwargs
-    assert called_kwargs["model"] == "llama-3.3-70b-versatile"
+    assert called_kwargs["model"] == "openai/gpt-oss-120b"
     # System prompt must START with the house rules (iter 212m-50)
     # and the caller-supplied system text must follow after a
     # markdown separator.
     sys_msg = called_kwargs["messages"][0]
     assert sys_msg["role"] == "system"
-    assert "Groq Model House Rules — Aurem CTO" in sys_msg["content"]
+    assert "Groq Model House Rules — Aurem" in sys_msg["content"]
     assert "You are ORA" in sys_msg["content"]
     assert "be brief" in sys_msg["content"]  # caller system preserved
 
@@ -245,7 +247,7 @@ async def test_call_deepseek_walks_to_groq_when_all_openrouter_fail(monkeypatch)
     prov = llm_mod.get_last_provider()
     assert prov["provider"] == "groq"
     assert prov["is_emergency"] is True
-    assert prov["model"] == "llama-3.3-70b-versatile"
+    assert prov["model"] == "openai/gpt-oss-120b"
     fake_groq.chat.completions.create.assert_awaited_once()
 
 

@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 from typing import AsyncIterator, Optional
 
@@ -67,7 +68,14 @@ _BASE_DELAY_S = 0.4   # Iter 129 — was 0.8. Halves the worst-case
 #
 # Order matters: best quality → smallest. Env override:
 #   OPENROUTER_FREE_MODELS=model1,model2,model3
-_FALLBACK_STATUSES = {400, 402, 404, 408, 425, 429, 500, 502, 503, 504}
+# 401/403 (2026-12-31): account-level blocks (auth, workspace daily
+# budget) used to be "non-retryable" — the chain aborted before the
+# DeepSeek-direct / Groq hops and every user got a generic failure
+# while a working Groq key sat unused. They are fallback-worthy now;
+# _parse_openrouter_account_block additionally SKIPS the remaining
+# OpenRouter candidates for budget/auth blocks (same account, same
+# wall — hammering them only burns time).
+_FALLBACK_STATUSES = {400, 401, 402, 403, 404, 408, 425, 429, 500, 502, 503, 504}
 # 404 → primary model slug isn't routable on OpenRouter (rare config
 # drift). Treat as "this candidate is broken — try the next" rather
 # than a hard fail.
@@ -113,6 +121,83 @@ def _is_fallback_worthy(exc: Exception) -> bool:
                         httpx.ReadError, httpx.RemoteProtocolError)):
         return True
     return False
+
+
+_ISO_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:?\d{2})?")
+_BUDGET_WORDS = ("budget", "spend limit", "spending limit", "daily limit",
+                 "limit exceeded", "limit_source")
+_AUTH_WORDS = ("invalid api key", "invalid key", "unauthorized",
+               "authentication", "auth", "no auth credentials")
+
+
+def _parse_openrouter_account_block(exc: Exception) -> dict | None:
+    """Classify an OpenRouter 401/402/403 as an ACCOUNT-level block.
+
+    Returns {"kind": "budget"|"auth"|"credits", "message": <clear,
+    secret-free user-facing reason>, "reset_at": <iso or "">,
+    "status": int} — or None when the error is model/prompt-level
+    (e.g. a moderation 403), in which case the normal candidate walk
+    still applies. Parses limit_source / reset fields wherever they
+    sit in the body (error.metadata.*, error.*, top level) and falls
+    back to the message text. Never echoes the raw body."""
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return None
+    status = exc.response.status_code
+    if status not in (401, 402, 403):
+        return None
+    try:
+        body = exc.response.json()
+    except Exception:                                        # noqa: BLE001
+        body = {}
+    flat: dict = {}
+
+    def _walk(node, depth=0):
+        if depth > 4 or not isinstance(node, dict):
+            return
+        for k, v in node.items():
+            if isinstance(v, dict):
+                _walk(v, depth + 1)
+            elif isinstance(v, (str, int, float)) and k not in flat:
+                flat[str(k).lower()] = v
+
+    _walk(body if isinstance(body, dict) else {})
+    text = " ".join(str(v) for v in flat.values()).lower()
+    if not text:
+        try:
+            text = (exc.response.text or "")[:500].lower()
+        except Exception:                                    # noqa: BLE001
+            text = ""
+    limit_source = str(flat.get("limit_source") or "")
+    reset_at = ""
+    for key in ("reset_at", "resets_at", "reset", "reset_time",
+                "retry_after", "limit_reset_at"):
+        val = flat.get(key)
+        if val:
+            m = _ISO_TS_RE.search(str(val))
+            reset_at = m.group(0) if m else str(val)[:64]
+            break
+    if not reset_at:
+        m = _ISO_TS_RE.search(text)
+        if m:
+            reset_at = m.group(0)
+    is_budget = bool(limit_source) or any(w in text for w in _BUDGET_WORDS)
+    is_auth = status == 401 or any(w in text for w in _AUTH_WORDS)
+    if status == 402:
+        kind = "credits"
+        message = "OpenRouter credits are exhausted."
+    elif is_budget:
+        kind = "budget"
+        message = "OpenRouter daily budget is exhausted."
+        if reset_at:
+            message += f" It resets at {reset_at}."
+    elif is_auth:
+        kind = "auth"
+        message = "OpenRouter rejected the API key (auth error)."
+    else:
+        return None
+    return {"kind": kind, "message": message,
+            "reset_at": reset_at, "status": status,
+            "limit_source": limit_source[:80]}
 
 
 def _retryable(exc: Exception) -> tuple[bool, int | None]:
@@ -189,7 +274,11 @@ async def call_openrouter_model(
         _DEEPSEEK_DIRECT_MODEL, _GROQ_MODEL,
         _call_deepseek_direct, _call_groq,
     )
-    from ._state import _set_finish_reason, _set_last_provider, get_prompt_cache_context, prompt_caching_enabled
+    from ._state import (
+        _set_finish_reason, _set_last_provider, _set_last_llm_failure,
+        clear_last_llm_failure, get_last_provider,
+        get_prompt_cache_context, prompt_caching_enabled,
+    )
 
     api_key = _openrouter_key()
     if not api_key:
@@ -268,6 +357,47 @@ async def call_openrouter_model(
     if _dl is not None:
         candidates = _fbp.order_candidates(candidates)
     last_exc: Exception | None = None
+    _account_block: dict | None = None
+
+    async def _try_deepseek_direct() -> tuple[str, bool]:
+        """One DeepSeek-direct hop. Returns (content, abort_chain).
+        401/402/429/5xx walk forward (bad key / balance / vendor);
+        only a 422 prompt rejection aborts the whole chain."""
+        if not _deepseek_direct_key():
+            return "", False
+        try:
+            logger.warning(
+                "call_openrouter_model: primary %r failed, "
+                "trying DeepSeek direct (model=%s)…",
+                model, _DEEPSEEK_DIRECT_MODEL,
+            )
+            ds_content = await _call_deepseek_direct(
+                messages=[{"role": "user", "content": user}],
+                system=system,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+            if ds_content:
+                logger.warning(
+                    "call_openrouter_model: served by DeepSeek-direct model=%s",
+                    _DEEPSEEK_DIRECT_MODEL,
+                )
+                _set_last_provider("deepseek_direct", _DEEPSEEK_DIRECT_MODEL)
+                clear_last_llm_failure()
+                return ds_content, False
+            logger.warning("DeepSeek direct returned empty — walking chain")
+        except Exception as dse:
+            _status = (dse.response.status_code
+                       if isinstance(dse, httpx.HTTPStatusError) else None)
+            if _status == 422:
+                logger.warning(
+                    "DeepSeek direct rejected agent prompt (422) — aborting chain")
+                return "", True
+            logger.warning(
+                "DeepSeek direct failed (status=%s, %r) — walking chain "
+                "to next provider", _status, dse)
+        return "", False
+
     for i, candidate in enumerate(candidates):
         if _dl is not None and i > 0 and _dl.expired():
             logger.warning(
@@ -399,6 +529,7 @@ async def call_openrouter_model(
                 _set_last_provider("openrouter", candidate)
             else:
                 _set_last_provider("openrouter", candidate)
+            clear_last_llm_failure()
             return content
         except Exception as e:
             last_exc = e
@@ -409,6 +540,12 @@ async def call_openrouter_model(
                 # Prompt-level bug (422 / other non-fallback 4xx).
                 # Don't burn extra free quota — surface the failure.
                 logger.warning("call_openrouter_model(%s) non-retryable: %r", candidate, e)
+                _st = (e.response.status_code
+                       if isinstance(e, httpx.HTTPStatusError) else None)
+                _set_last_llm_failure(
+                    f"Model provider rejected the request"
+                    + (f" (HTTP {_st})" if _st else "") + ".",
+                    kind="rejected", status=_st)
                 try:
                     from services.loop_token_ledger import log_real_usage
                     await log_real_usage(
@@ -423,56 +560,42 @@ async def call_openrouter_model(
                 "call_openrouter_model(%s) fallback-worthy failure (%d/%d): %r",
                 candidate, i + 1, len(candidates), e,
             )
+            # 2026-12-31 — account-level block (workspace daily budget
+            # / auth / credits): every remaining OpenRouter candidate
+            # hits the SAME wall. Skip them, go straight to the
+            # direct providers (DeepSeek-direct, then Groq below),
+            # and record the clear reason for the user-facing error.
+            _block = _parse_openrouter_account_block(e)
+            if _block is not None:
+                _account_block = _block
+                _set_last_llm_failure(
+                    _block["message"], kind=_block["kind"],
+                    reset_at=_block.get("reset_at") or "",
+                    status=_block.get("status"))
+                logger.warning(
+                    "call_openrouter_model: OpenRouter %s block (HTTP %s, "
+                    "limit_source=%s, reset_at=%s) — skipping %d remaining "
+                    "OR candidate(s), going direct",
+                    _block["kind"], _block.get("status"),
+                    _block.get("limit_source") or "-", _block.get("reset_at") or "-",
+                    len(candidates) - i - 1)
+                ds_content, _abort = await _try_deepseek_direct()
+                if ds_content:
+                    return ds_content
+                if _abort:
+                    return ""
+                break
             # Iter 212m-51 — after the PRIMARY OpenRouter model fails
             # (and before walking the OpenRouter :free chain), try
             # DeepSeek direct. Same priority order as `_call_deepseek`
             # so all paths (chat / agents / Vanguard / Mode D) share
             # the same vendor-independent failover.
-            if i == 0 and _deepseek_direct_key():
-                try:
-                    logger.warning(
-                        "call_openrouter_model: primary %r failed, "
-                        "trying DeepSeek direct (model=%s)…",
-                        model, _DEEPSEEK_DIRECT_MODEL,
-                    )
-                    ds_content = await _call_deepseek_direct(
-                        messages=[{"role": "user", "content": user}],
-                        system=system,
-                        max_tokens=max_tokens,
-                        temperature=temperature,
-                    )
-                    if ds_content:
-                        logger.warning(
-                            "call_openrouter_model: served by DeepSeek-direct model=%s",
-                            _DEEPSEEK_DIRECT_MODEL,
-                        )
-                        _set_last_provider("deepseek_direct", _DEEPSEEK_DIRECT_MODEL)
-                        return ds_content
-                except Exception as dse:
-                    if isinstance(dse, httpx.HTTPStatusError) and \
-                       dse.response.status_code == 422:
-                        logger.warning(
-                            "DeepSeek direct rejected agent prompt (%d) — aborting chain",
-                            dse.response.status_code,
-                        )
-                        return ""
-                    if isinstance(dse, httpx.HTTPStatusError) and \
-                       dse.response.status_code == 400:
-                        # Part XII (c2): a 400 from DeepSeek direct is
-                        # treated like a 400 from OpenRouter — walk
-                        # forward to the free chain / Groq instead of
-                        # aborting the whole call.
-                        logger.warning(
-                            "DeepSeek direct rejected agent prompt (400) — "
-                            "walking OR free chain",
-                        )
-                    # 401/402/429/5xx → bad key / balance / vendor
-                    # issue. Walk forward instead of failing the
-                    # whole agent call.
-                    logger.warning(
-                        "DeepSeek direct failed inside call_openrouter_model (%r) — "
-                        "walking OR free chain", dse,
-                    )
+            if i == 0:
+                ds_content, _abort = await _try_deepseek_direct()
+                if ds_content:
+                    return ds_content
+                if _abort:
+                    return ""
     # Iter 212m-49 — All OpenRouter candidates exhausted. Try the Groq
     # emergency net before giving up. Vendor-independent infra so an
     # OpenRouter-wide outage / global-free-tier 429 storm still gets
@@ -491,11 +614,16 @@ async def call_openrouter_model(
                 temperature=temperature,
             )
             if content:
+                _prov = get_last_provider()
+                _served = (_prov.get("model")
+                           if _prov.get("provider") == "groq" and _prov.get("model")
+                           else _GROQ_MODEL)
                 logger.warning(
                     "call_openrouter_model: served by Groq fallback model=%s",
-                    _GROQ_MODEL,
+                    _served,
                 )
-                _set_last_provider("groq", _GROQ_MODEL)
+                _set_last_provider("groq", _served)
+                clear_last_llm_failure()
                 return content
         except Exception as ge:
             logger.error(
@@ -506,6 +634,14 @@ async def call_openrouter_model(
         "call_openrouter_model: all %d candidates exhausted (primary=%r). Last error: %r",
         len(candidates), model, last_exc,
     )
+    if _account_block is None:
+        _st = (last_exc.response.status_code
+               if isinstance(last_exc, httpx.HTTPStatusError) else None)
+        _set_last_llm_failure(
+            "All model providers failed"
+            + (f" (last error HTTP {_st})" if _st else "")
+            + ". Try again shortly.",
+            kind="chain_exhausted", status=_st)
     try:
         from services.loop_token_ledger import log_real_usage
         await log_real_usage(
@@ -693,6 +829,25 @@ async def stream_openrouter_model(
                 "stream_openrouter_model(%s) fallback-worthy failure (%d/%d): %r",
                 candidate, i + 1, len(candidates), e,
             )
+            # 2026-12-31 — account block (budget/auth): remaining OR
+            # candidates hit the same wall; stop and let the caller
+            # fall back to the buffered direct-provider chain.
+            if isinstance(e, httpx.HTTPStatusError):
+                try:
+                    await e.response.aread()
+                except Exception:                            # noqa: BLE001
+                    pass
+            _block = _parse_openrouter_account_block(e)
+            if _block is not None:
+                from ._state import _set_last_llm_failure
+                _set_last_llm_failure(
+                    _block["message"], kind=_block["kind"],
+                    reset_at=_block.get("reset_at") or "",
+                    status=_block.get("status"))
+                logger.warning(
+                    "stream_openrouter_model: OpenRouter %s block — "
+                    "skipping remaining OR candidates", _block["kind"])
+                raise
             continue
     logger.error(
         "stream_openrouter_model: all %d candidates exhausted (primary=%r). Last error: %r",

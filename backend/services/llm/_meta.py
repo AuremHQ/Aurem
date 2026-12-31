@@ -45,6 +45,22 @@ from fastapi import HTTPException
 logger = logging.getLogger(__name__)
 
 
+def _chain_failure_error(fallback: str) -> str:
+    """2026-12-31 — user-facing error for a dead provider chain.
+    Prefer the transport's recorded REAL reason (e.g. "OpenRouter
+    daily budget is exhausted. It resets at 2027-01-01T00:00:00Z.")
+    over a generic "both models unavailable: <raw exc>". The recorded
+    message is secret-free by construction (see _state)."""
+    try:
+        from ._state import get_last_llm_failure
+        failure = get_last_llm_failure()
+    except Exception:                                        # noqa: BLE001
+        failure = None
+    if failure and failure.get("message"):
+        return failure["message"]
+    return fallback
+
+
 async def call_llm_with_meta(system: str, user: str,
                               max_tokens: int = 1500,
                               mode: str = "chat",
@@ -79,8 +95,11 @@ async def call_llm_with_meta(system: str, user: str,
             # Iter 427 — clear any finish_reason left by an earlier call
             # in this context, so a stale "length" can never be blamed
             # on this call. The client that actually serves it sets it.
-            from ._state import _set_finish_reason, get_last_provider
+            from ._state import (
+                _set_finish_reason, clear_last_llm_failure, get_last_provider,
+            )
             _set_finish_reason(None)
+            clear_last_llm_failure()
             result = await _call_llm_with_meta_impl(
                 system, user, max_tokens=max_tokens, mode=mode, user_id=user_id,
                 review_mode=review_mode, step_hook=step_hook, feature=feature,
@@ -470,7 +489,8 @@ async def _call_llm_with_meta_inner(system: str, user: str,
                 "maxx_capped":    maxx_capped,
                 "maxx_overage":   False,
                 "maxx_remaining": maxx_remaining,
-                **({"error": f"{primary_provider} unavailable: {glm_err}"} if glm_err else {}),
+                **({"error": _chain_failure_error(
+                    f"{primary_provider} unavailable: {glm_err}")} if glm_err else {}),
             }
 
         if rm == "pro":
@@ -515,10 +535,12 @@ async def _call_llm_with_meta_inner(system: str, user: str,
                     "maxx_capped":    maxx_capped,
                     "maxx_overage":   maxx_overage,
                     "maxx_remaining": maxx_remaining,
-                    "error": f"Both {primary_provider} and Claude unavailable: {e}",
+                    "error": _chain_failure_error(
+                        f"Both {primary_provider} and Claude unavailable: {e}"),
                 }
+            _pro_ok = bool(claude_content.strip())
             return {
-                "ok":             bool(claude_content.strip()),
+                "ok":             _pro_ok,
                 "provider":       "claude-sonnet-pro-fallback",
                 "content":        claude_content,
                 "temperature":    temperature,
@@ -529,6 +551,8 @@ async def _call_llm_with_meta_inner(system: str, user: str,
                 "maxx_capped":    maxx_capped,
                 "maxx_overage":   maxx_overage,
                 "maxx_remaining": maxx_remaining,
+                **({} if _pro_ok else {"error": _chain_failure_error(
+                    f"Both {primary_provider} and Claude unavailable.")}),
             }
 
         # rm == "maxx" — primary produces the draft, Claude reviews+improves.
@@ -559,7 +583,8 @@ async def _call_llm_with_meta_inner(system: str, user: str,
                     "maxx_capped":    maxx_capped,
                     "maxx_overage":   maxx_overage,
                     "maxx_remaining": maxx_remaining,
-                    "error": f"{primary_provider} empty and Claude failed: {e}",
+                    "error": _chain_failure_error(
+                        f"{primary_provider} empty and Claude failed: {e}"),
                 }
             return {
                 "ok":             bool(claude_content.strip()),
@@ -708,7 +733,8 @@ async def _call_llm_with_meta_inner(system: str, user: str,
                     "fallback_chain": ["glm-5.2", "deepseek-v3"],
                     "maxx_capped": False, "maxx_overage": False,
                     "maxx_remaining": None,
-                    "error": f"Both GLM-5.2 and DeepSeek unavailable: {e}",
+                    "error": _chain_failure_error(
+                        f"Both GLM-5.2 and DeepSeek unavailable: {e}"),
                 }
             return {
                 "ok":             bool(ds_content.strip()),
@@ -746,7 +772,7 @@ async def _call_llm_with_meta_inner(system: str, user: str,
                 "fallback_chain": ["deepseek-v3"],
                 "maxx_capped": False, "maxx_overage": False,
                 "maxx_remaining": None,
-                "error": f"DeepSeek unavailable: {e}",
+                "error": _chain_failure_error(f"DeepSeek unavailable: {e}"),
             }
         return {
             "ok":             bool((content or "").strip()),
@@ -840,7 +866,7 @@ async def _call_llm_with_meta_inner(system: str, user: str,
             err_msg = (f"Upstream model is briefly unavailable (HTTP {status}) "
                        "— try again in a moment.")
         else:
-            err_msg = f"LLM unavailable (HTTP {status})"
+            err_msg = _chain_failure_error(f"LLM unavailable (HTTP {status})")
         return {
             "ok": False, "provider": None, "content": "",
             "temperature": temperature, "mode": mode,
@@ -859,5 +885,5 @@ async def _call_llm_with_meta_inner(system: str, user: str,
             "maxx_capped":    maxx_capped,
             "maxx_overage":   maxx_overage,
             "maxx_remaining": maxx_remaining,
-            "error": f"LLM unavailable: {e}",
+            "error": _chain_failure_error(f"LLM unavailable: {e}"),
         }
