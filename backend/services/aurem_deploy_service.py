@@ -115,7 +115,7 @@ async def ensure_linked(db, project: dict, create: bool = True) -> str | None:
             raise AuremDeployError("Project not found.", 404)
         existing = _valid_deployer_id(fresh.get("aurem_deploy_project_id"))
         if existing:
-            return existing
+            return await _heal_stale_link(db, pid, uid, fresh, existing)
         token, now = uuid.uuid4().hex, time.time()
         won = await db.cto_projects.update_one(
             {**proj_filter,
@@ -188,13 +188,75 @@ def _find_by_repo(rows: list[dict], repo_url: str) -> dict | None:
         return None
 
     def rank(row: dict) -> tuple:
-        live = bool(row.get("live_sha")) or row.get("live_slot") not in (None, "", False)
+        # A configured project (build/start commands set, e.g. SPG) beats a
+        # bare duplicate Ora auto-created with defaults, live or not.
+        configured = bool(row.get("build_command")) or bool(row.get("start_command"))
         created = _parse_ts(row.get("created_at"))  # ISO string on deployer rows
-        return (0 if live else 1,
+        return (0 if _is_live(row) else 1,
+                0 if configured else 1,
                 created if created is not None else math.inf,
                 str(row.get("id")))
 
     return min(matches, key=rank)
+
+
+def _is_live(row: dict) -> bool:
+    return bool(row.get("live_sha")) or row.get("live_slot") not in (None, "", False)
+
+
+async def _heal_stale_link(db, pid: str, uid: str, fresh: dict, existing: str) -> str:
+    """Relink a stale Ora-created duplicate to the live hosted project.
+
+    Before adoption existed, Deploy Now created an "ora-p-*" duplicate with
+    default dirs/commands and no env or domains, and the stored link then
+    won forever (SPG: duplicate proj_46130498b98a vs live "spg"). Heal
+    only that exact shape: the linked project is Ora-named, never went
+    live, and another project for the same repo+branch in the same org
+    IS live. A user's own project, a live link, or any doubt keeps the
+    stored link - healing must never break a working deploy.
+    """
+    try:
+        repo_url = build_repo_url(fresh.get("github_owner"), fresh.get("github_repo"))
+    except Exception:
+        return existing
+    try:
+        rows = await _existing_projects()
+        current = next((r for r in rows if r.get("id") == existing), None)
+        best = _find_by_repo(rows, repo_url)
+        if current is None or best is None or best.get("id") == existing:
+            return existing
+        if not str(current.get("name") or "").startswith("ora-p-"):
+            return existing
+        if _is_live(current) or not _is_live(best):
+            return existing
+        branch = fresh.get("branch") or "main"
+        if best.get("branch") not in (None, "", branch):
+            return existing
+        if current.get("org_id") and best.get("org_id") not in (None, current.get("org_id")):
+            return existing
+        org_id = await _verified_org_id()
+        if org_id and best.get("org_id") not in (None, org_id):
+            return existing
+        dpid = _valid_deployer_id(best.get("id"))
+        if not dpid:
+            return existing
+        now = time.time()
+        won = await db.cto_projects.update_one(
+            {"project_id": pid, "user_id": uid,
+             "aurem_deploy_project_id": existing,
+             "$or": [{"aurem_deploy_link_claim_at": None},
+                     {"aurem_deploy_link_claim_at": {"$lt": now - LINK_LOCK_TTL_S}}]},
+            {"$set": {"aurem_deploy_project_id": dpid,
+                      "aurem_deploy_org_id": clean_text(best.get("org_id") or org_id, 64)
+                      if isinstance(best.get("org_id") or org_id, str) else None},
+             "$unset": {"aurem_deploy_link_claim": "", "aurem_deploy_link_claim_at": ""}})
+        if won.matched_count == 1:
+            logger.warning("aurem-deploy: healed stale duplicate link %s -> %s", existing, dpid)
+            return dpid
+        return existing
+    except Exception:
+        logger.warning("aurem-deploy: stale-link heal check failed; keeping %s", existing)
+        return existing
 
 
 async def _verified_org_id() -> str | None:
@@ -257,7 +319,10 @@ async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict,
     # under the wrong org's key must never be linked.
     org_id = await _verified_org_id()
     rows = await _existing_projects()
-    match = _find_by_name(rows, name, repo_url) or _find_by_repo(rows, repo_url)
+    # Name check only for the clash error: a stale ora-p-* duplicate under
+    # our name must never beat the live hosted project for the same repo.
+    _find_by_name(rows, name, repo_url)
+    match = _find_by_repo(rows, repo_url)
     if match is not None and org_id and match.get("org_id") not in (None, org_id):
         raise AuremDeployError(
             "Aurem Deploy key belongs to the wrong organisation.", 502)
