@@ -86,6 +86,17 @@ export function formatDeployDate(createdAt) {
 }
 
 function deployErrorMessage(e) {
+  // A deployer 403 reaches us as a 502 whose detail is the backend's
+  // allowlisted/sanitized reason (org mismatch, GitHub App access, plan
+  // limit). Show that exact reason instead of a generic "couldn't start";
+  // any other server detail is never rendered.
+  const detail = e?.response?.data?.detail;
+  if (
+    typeof detail === "string"
+    && detail.startsWith("Aurem Deploy refused this request (HTTP 403):")
+    && detail.length <= 320
+    && !detail.includes("\n")
+  ) return detail;
   switch (e?.response?.status) {
     case 429: return "Too many deploy requests. Try again in a minute.";
     case 403: return "You don't have permission to deploy this project.";

@@ -244,6 +244,18 @@ describe("AuremDeployPanel", () => {
     expect(screen.getByTestId("aurem-deploy-button")).toBeEnabled();
   });
 
+  it("a sanitized deployer 403 reason (sent as 502) is shown, not hidden", async () => {
+    await mount();
+    const reason = "Aurem Deploy refused this request (HTTP 403): "
+      + "Aurem Deploy does not have GitHub access to this repository — "
+      + "check the GitHub App is installed on it.";
+    api.post.mockRejectedValueOnce(httpErr(502, reason));
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-error")).toHaveTextContent(/GitHub App is installed/);
+    expect(screen.getByTestId("aurem-deploy-button")).toBeEnabled();
+  });
+
   it("an error with no response (network down) is handled", async () => {
     await mount();
     api.post.mockRejectedValueOnce(new Error("Network Error"));

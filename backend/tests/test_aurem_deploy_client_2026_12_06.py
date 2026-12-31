@@ -363,3 +363,71 @@ def test_key_not_in_not_configured_error_or_module_repr(monkeypatch):
     with pytest.raises(c.AuremDeployNotConfigured) as ei:
         c.base_url()
     assert KEY not in str(ei.value)
+
+
+# ── 403 detail: safe reason reaches the user, secrets never do ───────
+# Regression (2026-12-31): a deployer 403 became a generic message, so
+# Deploy Now showed only "Couldn't start the deploy" and the real root
+# (org mismatch / GitHub App access / plan limit) was invisible.
+async def test_403_safe_detail_is_shown_to_the_user(monkeypatch):
+    _install(monkeypatch, lambda r: httpx.Response(
+        403, json={"detail": "Project is not linked to a GitHub repository"}))
+    with pytest.raises(c.AuremDeployForbidden) as ei:
+        await c.trigger_deploy("dp_1")
+    assert ei.value.status_code == 403
+    assert "not linked to a GitHub repository" in ei.value.message
+
+
+@pytest.mark.parametrize("body", [
+    {"message": "Seat limit reached for this plan"},
+    {"error": "Seat limit reached for this plan"},
+    {"detail": {"message": "Seat limit reached for this plan"}},
+])
+async def test_403_detail_read_from_message_error_or_nested(monkeypatch, body):
+    _install(monkeypatch, lambda r: httpx.Response(403, json=body))
+    with pytest.raises(c.AuremDeployForbidden) as ei:
+        await c.trigger_deploy("dp_1")
+    assert "plan limit" in ei.value.message.lower()
+
+
+async def test_403_org_mismatch_maps_to_a_fixed_clear_reason(monkeypatch):
+    _install(monkeypatch, lambda r: httpx.Response(403, json={
+        "detail": "API key cannot select another org "
+                  "(X-Org-Id does not match the key's org)"}))
+    with pytest.raises(c.AuremDeployForbidden) as ei:
+        await c.trigger_deploy("dp_1")
+    assert "different organisation" in ei.value.message
+    assert "X-Org-Id" not in ei.value.message  # fixed wording, not a raw echo
+
+
+async def test_403_github_app_access_maps_to_a_fixed_clear_reason(monkeypatch):
+    _install(monkeypatch, lambda r: httpx.Response(403, json={
+        "detail": "GitHub App is not installed on this repository"}))
+    with pytest.raises(c.AuremDeployForbidden) as ei:
+        await c.trigger_deploy("dp_1")
+    assert "GitHub" in ei.value.message and "installed" in ei.value.message
+
+
+@pytest.mark.parametrize("detail", [
+    f"bad credentials for Bearer {KEY}",
+    "token=abc123def456ghi789jkl012mno345",
+    "see https://internal.example.com/admin for help",
+    "contact owner@example.com to continue",
+    "x" * 500,
+    "nope",
+    "",
+])
+async def test_403_unsafe_or_empty_detail_stays_generic(monkeypatch, caplog, detail):
+    _install(monkeypatch, lambda r: httpx.Response(403, json={"detail": detail}))
+    with caplog.at_level(logging.DEBUG), pytest.raises(c.AuremDeployForbidden) as ei:
+        await c.trigger_deploy("dp_1")
+    assert ei.value.message == "Aurem Deploy refused this request (HTTP 403)."
+    assert KEY not in ei.value.message
+    assert all(KEY not in rec.getMessage() for rec in caplog.records)
+
+
+async def test_403_non_json_body_stays_generic(monkeypatch):
+    _install(monkeypatch, lambda r: httpx.Response(403, text="<html>forbidden</html>"))
+    with pytest.raises(c.AuremDeployForbidden) as ei:
+        await c.trigger_deploy("dp_1")
+    assert ei.value.message == "Aurem Deploy refused this request (HTTP 403)."

@@ -70,7 +70,8 @@ def _to_http(exc: client.AuremDeployError) -> HTTPException:
         return HTTPException(409, exc.message)
     if exc.status_code in (409, 422):
         return HTTPException(exc.status_code, exc.message)
-    # exc.message is built from fixed text + a status code (never the deployer's body).
+    # exc.message is fixed text + a status code; a deployer 403 adds only the
+    # client's allowlisted/sanitized reason, never the raw deployer body.
     return HTTPException(502, exc.message)
 
 
