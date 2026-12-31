@@ -1157,11 +1157,34 @@ async def _discover_and_link_installations(db, account_id: str,
         if not iid or inst.get("suspended_at"):
             continue
         existing = await db.github_installations.find_one(
-            {"installation_id": int(iid)}, {"user_id": 1},
+            {"installation_id": int(iid)},
+            {"user_id": 1, "linked_account_ids": 1},
         )
         owner = (existing or {}).get("user_id")
         if owner and owner != account_id:
-            continue  # never steal another account's installation
+            # 2026-12-31 SPG root fix: GitHub itself just proved this
+            # signed-in GitHub user can access the installation
+            # (GET /user/installations). The row's primary owner is a
+            # different Aurem workspace (SPG was first linked under
+            # teji.ss1986, deploy runs in polarisbuiltinc), so the old
+            # code skipped it forever: "No GitHub App access granted"
+            # + "No projects" in the second workspace. Never steal /
+            # re-point the primary owner; add this workspace as an
+            # additional linked account instead.
+            await db.github_installations.update_one(
+                {"installation_id": int(iid)},
+                {"$addToSet": {"linked_account_ids": account_id},
+                 "$set": {"active": True}},
+            )
+            if account_id not in ((existing or {}).get("linked_account_ids") or []):
+                linked += 1
+                logger.info(
+                    "GH_CONNECT_LINKED_EXISTING_INSTALL installation_id=%s "
+                    "account=%s primary_owner=%s — GitHub-verified access "
+                    "linked as additional workspace",
+                    iid, (inst.get("account") or {}).get("login"), owner,
+                )
+            continue
         await _upsert_installation(
             db, int(iid), inst, user_id=account_id,
         )
@@ -1192,7 +1215,9 @@ async def connect_status(authorization: Optional[str] = Header(None)):
     )
 
     rows = await db.github_installations.find(
-        {"user_id": account_id, "active": True},
+        {"active": True,
+         "$or": [{"user_id": account_id},
+                 {"linked_account_ids": account_id}]},
     ).to_list(length=50)
 
     if not rows:
