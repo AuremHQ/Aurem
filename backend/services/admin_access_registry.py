@@ -94,6 +94,7 @@ ADMIN_ROUTE_REGISTRY: list[tuple[str, str, str, object]] = [
     ("POST", "/api/aurem-dev/admin/project-brain/{project_id}/preference", "work.idea", WORK),
     ("GET", "/api/aurem-dev/admin/loop-inspect/{loop_id}", "work.tasks", VIEW),
     ("GET", "/api/aurem-dev/admin/speed-diagnostic", "work.slow", VIEW),
+    ("GET", "/api/aurem-dev/admin/blocker-report", "work.slow", VIEW),
     ("GET", "/api/aurem-dev/admin/scope-drift-audit", "work.scope", VIEW),
     ("GET", "/api/aurem-dev/admin/visibility-kit/dashboard", "work.visibility", VIEW),
     ("GET", "/api/aurem-dev/admin/postscan-issues", "ora.reliability", VIEW),
