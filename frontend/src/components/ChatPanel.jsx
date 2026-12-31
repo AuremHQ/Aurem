@@ -6212,17 +6212,33 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
           entirely so the chat column stays clean, and let the
           composer grow taller (3-line min) to give more room for
           the user's question. */}
+            {/* 2026-12-31 · width-rail fix — these four loop-state
+                cards rendered bare, so .ora-ui-card filled the whole
+                panel and overshot the reply/input column on both
+                sides (Teji screenshot: "Uploading Fix loop" card far
+                wider than the main chat column). Wrapped in
+                .chat-inline-card like every other inline card, so
+                they sit on the same --chat-rail-x left/right edges
+                as the messages + composer at every viewport. */}
             {execMode === EXEC_MODES.LOOP && loopPhase !== "idle" && loopPhase !== "done" && loopPhase !== "cancelled" && loopPhase !== "failed" && progressPct > 0 && (
-              <ProgressState fileName="Fix loop" percent={progressPct} onCancel={() => { loopAbortRef.current?.abort("loop_cancelled"); setLoopPhase("cancelled"); }} />
+              <div className="chat-inline-card">
+                <ProgressState fileName="Fix loop" percent={progressPct} onCancel={() => { loopAbortRef.current?.abort("loop_cancelled"); setLoopPhase("cancelled"); }} />
+              </div>
             )}
             {queuedCount > 0 && (
-              <QueueState position={queuedCount} total={queuedCount} />
+              <div className="chat-inline-card">
+                <QueueState position={queuedCount} total={queuedCount} />
+              </div>
             )}
             {loopPhase === "cancelled" && (
-              <CancelledState title="Loop cancelled" message="The fix loop was stopped. Work completed so far is kept." onRestart={() => setLoopPhase("idle")} />
+              <div className="chat-inline-card">
+                <CancelledState title="Loop cancelled" message="The fix loop was stopped. Work completed so far is kept." onRestart={() => setLoopPhase("idle")} />
+              </div>
             )}
             {loopPhase === "failed" && (
-              <TimeoutState referenceId={loopId} onCheckStatus={() => setLoopPhase("idle")} />
+              <div className="chat-inline-card">
+                <TimeoutState referenceId={loopId} onCheckStatus={() => setLoopPhase("idle")} />
+              </div>
             )}
 
       {/* Iter 212m-58 — Plan approval card.  Renders the moment the
