@@ -4,9 +4,11 @@ services/ora_chat_v2/llm_client.py — Admin ORA Chat rebuild, P2.
 Vendor-swappable OpenAI-compatible client. Resolution priority per
 role ('chat'/'vision'):
   1. MOCK_LLM=true always wins (deterministic mock, no network).
-  2. The admin's active `llm_configs` entry for that role (Settings ->
-     Models & LLM — self-serve, no deploy/restart).
-  3. Env fallback: LLM_BASE_URL/LLM_API_KEY/LLM_MODEL, or
+  2. Env OPENROUTER_API_KEY (Aurem Deploy Environment — one place for
+     every key, founder order 2026-12-30). Model/label/params still
+     come from the active config when present; only the key is env's.
+  3. The admin's active `llm_configs` entry for that role, then env
+     fallback: LLM_BASE_URL/LLM_API_KEY/LLM_MODEL, or
      LLM_VISION_BASE_URL/LLM_VISION_API_KEY/LLM_VISION_MODEL.
 No vendor name anywhere in code — the vendor lives entirely in #2/#3.
 """
@@ -55,16 +57,23 @@ async def _resolve(db, role: str) -> dict:
             from services import llm_config
             active = await llm_config.get_active_config(db, role)
             if active:
-                return {"base_url": active["base_url"], "api_key": active["api_key"],
-                        "model": active["model"], "label": active["label"], "source": "db",
+                # Env key wins over the DB-stored key: keys live in one
+                # place (Aurem Deploy Environment). A stale DB key must
+                # never shadow a rotated env key.
+                _env_or_key = os.environ.get("OPENROUTER_API_KEY") or ""
+                return {"base_url": active["base_url"],
+                        "api_key": _env_or_key or active["api_key"],
+                        "model": active["model"], "label": active["label"],
+                        "source": "env" if _env_or_key else "db",
                         # F3 — sampling params travel with the config;
                         # _resolve used to drop them, so the provider
                         # default (~1.0) applied on every v2 call.
                         "params": active.get("params") or {}}
         except Exception as e:                                    # noqa: BLE001
             logger.warning("llm_client: active-config lookup failed, using env: %r", e)
-    return {"base_url": os.environ.get(env_base, ""),
-            "api_key": os.environ.get(env_key) or "",
+    return {"base_url": os.environ.get(env_base, "") or (
+                "https://openrouter.ai/api/v1" if os.environ.get("OPENROUTER_API_KEY") else ""),
+            "api_key": os.environ.get("OPENROUTER_API_KEY") or os.environ.get(env_key) or "",
             "model": os.environ.get(env_model, ""),
             "label": None, "source": "env", "params": {}}
 
