@@ -235,6 +235,12 @@ jobs:
           # as belt-and-braces so the `2>&1 | tee` pipe returns the
           # left-hand exit code by default.
           set -o pipefail
+          # 2026-12-31: Actions runs this block under `bash -e`, so a failing
+          # pytest pipeline aborted the step HERE and the `exit 0` below was
+          # never reached (Backend — pytest went red with the baseline lock
+          # green, blocking the deploy gate). Turn -e off for the pytest
+          # pipeline so its exit code is captured, not fatal.
+          set +e
           python -m pytest \
             --tb=short \
             --timeout=30 \
