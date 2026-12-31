@@ -150,7 +150,8 @@ def lint_file(filepath: str, content: str) -> list[LintIssue]:
     return issues
 
 
-def lint_file_blocks(file_blocks: dict, block_level: str = "MEDIUM") -> dict:
+def lint_file_blocks(file_blocks: dict, block_level: str = "MEDIUM",
+                     base_blocks: dict | None = None) -> dict:
     """
     Lints all file blocks from an agent output.
 
@@ -160,6 +161,11 @@ def lint_file_blocks(file_blocks: dict, block_level: str = "MEDIUM") -> dict:
     CRITICAL+HIGH. Default MEDIUM preserves the previous behaviour
     (CRITICAL → block). Callers without a mode (lint preview, the
     pipeline gate) keep the default.
+
+    `base_blocks` (2026-12-31): the pre-edit content per path. When given,
+    the secret overlay judges only lines the edit added or changed, so an
+    untouched old line (e.g. an existing token storage key name) is never
+    blamed on the new patch. No base for a path = new file = all lines.
 
     Returns:
         {
@@ -192,7 +198,21 @@ def lint_file_blocks(file_blocks: dict, block_level: str = "MEDIUM") -> dict:
             from services import vanguard_scanner as _vg
             _blocks_sev = {"LOW": ("CRITICAL",), "MEDIUM": ("CRITICAL",),
                            "HIGH": ("CRITICAL", "HIGH")}.get(_level, ("CRITICAL",))
-            for f in _vg.scan_file_blocks(file_blocks):
+            _vg_findings = _vg.scan_file_blocks(file_blocks)
+            if base_blocks:
+                # A failure here must never weaken the scan: keep every finding.
+                try:
+                    from services.vanguard_verify_agent import (
+                        changed_lines_map,
+                        filter_findings_to_changed_lines,
+                    )
+                    _lm = changed_lines_map(
+                        base_blocks,
+                        {p: c for p, c in file_blocks.items() if p in base_blocks})
+                    _vg_findings, _ = filter_findings_to_changed_lines(_vg_findings, _lm)
+                except Exception:  # noqa: BLE001, S110
+                    pass
+            for f in _vg_findings:
                 if _level == "LOW" and f["name"] not in _vg.LOW_SECRET_IDS:
                     continue
                 _is_secret = f.get("source") == "vanguard_007_secrets"
