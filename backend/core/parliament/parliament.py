@@ -148,14 +148,17 @@ class Parliament:
             )
 
         # Phase 4 (ORA speed plan) — Maxx call budget (flag LOOP_MAXX_BUDGET,
-        # default OFF). Decided here, from the engine's mode/attempt, by the
-        # same pure gate the tests use: flag ON + maxx + code_fix + attempt 1.
+        # default OFF). The engine hands over the value of
+        # routing.should_use_single_model in the `single_model` slot; it is
+        # MAXX_BUDGET only for flag ON + maxx + code_fix + attempt 1. The flag
+        # is re-checked here so a stray context value alone can never turn
+        # the budget on.
         from . import maxx_budget as _mb_gate
+        from .routing import MAXX_BUDGET
         if (council_name == "A"
-                and _mb_gate.should_use_maxx_budget(
-                    mode=ctx.get("loop_mode"),
-                    task_type=ctx.get("task_type"),
-                    attempt=ctx.get("loop_attempt", 1))):
+                and ctx.get("single_model") == MAXX_BUDGET
+                and _mb_gate.is_enabled()
+                and ctx.get("task_type") == "code_fix"):
             return await self._run_maxx_budget(task, ctx, t0, trace_id)
 
         # GAP 1 — circuit breaker check.  If the upstream LLM is sick,

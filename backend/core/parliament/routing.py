@@ -106,8 +106,15 @@ class TaskRouter:
         return best
 
 
+# Phase 4 (ORA speed plan): value handed to the Parliament in the engine's
+# existing `single_model` context slot when the Maxx call budget applies.
+# Truthy but not `True`, so the swift/pro single-call branch (`is True`) never
+# fires for it. The engine passes this value through untouched.
+MAXX_BUDGET = "maxx_budget"
+
+
 def should_use_single_model(*, mode: str | None, task_type: str | None,
-                            attempt: int = 1) -> bool:
+                            attempt: int = 1) -> bool | str:
     """Findings fix 2026-11-25 — single-model shortcut gate.
 
     Pure decision, no I/O, so LoopEngine and tests can call it
@@ -115,12 +122,17 @@ def should_use_single_model(*, mode: str | None, task_type: str | None,
     the LoopEngine by the router (None = unknown → full Council).
 
       • swift/pro + code_fix + first attempt → True (1 call).
-      • maxx, unknown/None mode, non-code task_type → False.
+      • maxx + code_fix + first attempt + flag LOOP_MAXX_BUDGET → MAXX_BUDGET
+        (1 draft call, review only on fail / high risk, max 4 calls).
+      • maxx without the flag, unknown/None mode, non-code task_type → False.
       • attempt >= 2 (bounded retry) → False: a failed single-model
         attempt escalates to the full Council.
     """
     if attempt != 1:
         return False
+    from .maxx_budget import should_use_maxx_budget
+    if should_use_maxx_budget(mode=mode, task_type=task_type, attempt=attempt):
+        return MAXX_BUDGET
     if (mode or "").lower() not in ("swift", "pro"):
         return False
     return (task_type or "").lower() == "code_fix"

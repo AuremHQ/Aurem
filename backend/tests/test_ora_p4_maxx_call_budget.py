@@ -61,7 +61,7 @@ def _parl(monkeypatch, script, *, flag="1"):
 
 def _run(parl, **ctx):
     base = {"task_type": "code_fix", "file_path": "services/widget.py",
-            "user_id": "u", "loop_mode": "maxx", "loop_attempt": 1}
+            "user_id": "u", "single_model": "maxx_budget"}
     base.update(ctx)
     return asyncio.run(parl.run(task="fix widget", context=base))
 
@@ -138,15 +138,27 @@ def test_flag_off_maxx_still_runs_full_council(monkeypatch):
     assert "llm_calls" not in d
 
 
-@pytest.mark.parametrize("ctx", [
-    {"loop_mode": "swift"}, {"loop_mode": "pro"}, {"loop_mode": None},
-    {"loop_mode": ""}, {"loop_attempt": 2},
-])
-def test_flag_on_but_not_first_attempt_maxx_keeps_council(monkeypatch, ctx):
+def test_routing_hands_the_budget_marker_only_for_first_attempt_maxx_code_fix(monkeypatch):
+    from core.parliament.routing import MAXX_BUDGET, should_use_single_model as gate
+    monkeypatch.setenv("LOOP_MAXX_BUDGET", "1")
+    assert gate(mode="maxx", task_type="code_fix", attempt=1) == MAXX_BUDGET
+    assert gate(mode="MAXX", task_type="code_fix") == MAXX_BUDGET
+    assert gate(mode="maxx", task_type="code_fix", attempt=2) is False
+    assert gate(mode="maxx", task_type="analysis") is False
+    assert gate(mode=None, task_type="code_fix") is False
+    assert gate(mode="", task_type="code_fix") is False
+    assert gate(mode="swift", task_type="code_fix") is True      # unchanged
+    assert gate(mode="pro", task_type="code_fix") is True        # unchanged
+    monkeypatch.delenv("LOOP_MAXX_BUDGET", raising=False)
+    assert gate(mode="maxx", task_type="code_fix") is False      # flag OFF = today
+
+
+@pytest.mark.parametrize("slot", [False, None, True, "other", ""])
+def test_other_single_model_values_never_trigger_the_budget(monkeypatch, slot):
     parl, calls = _parl(monkeypatch, lambda i, k: GOOD)
-    d = _run(parl, **ctx)
-    assert d["status"] == "success" and len(calls) == 3
-    assert "llm_calls" not in d
+    d = _run(parl, single_model=slot)
+    assert d.get("maxx_budget") is not True
+    assert len(calls) in (1, 3)       # True = swift/pro single call; others = Council
 
 
 def test_a_stray_context_value_cannot_switch_the_budget_on(monkeypatch):
@@ -283,7 +295,6 @@ def test_max_tokens_override_reaches_the_draft_call(monkeypatch):
 
 
 # ── engine wiring ───────────────────────────────────────────────────
-def test_engine_hands_mode_and_attempt_to_parliament():
+def test_engine_hands_the_routing_value_to_parliament_unchanged():
     src = (BACKEND / "services" / "loop_engine.py").read_text()
-    assert '"loop_mode":       self.mode' in src
-    assert '"loop_attempt":    attempt' in src
+    assert '"single_model":    _single_model,' in src
