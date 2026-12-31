@@ -261,8 +261,19 @@ async def call_openrouter_model(
 
     # Try the requested model first, then each free fallback in turn.
     candidates = [model] + [m for m in _free_fallback_models() if m != model]
+    # Phase 3 (ORA speed plan) — flag LLM_FALLBACK_DEADLINE, default OFF:
+    # `_dl` is None and everything below behaves exactly as before.
+    from . import fallback_policy as _fbp
+    _dl = _fbp.new_deadline()
+    if _dl is not None:
+        candidates = _fbp.order_candidates(candidates)
     last_exc: Exception | None = None
     for i, candidate in enumerate(candidates):
+        if _dl is not None and i > 0 and _dl.expired():
+            logger.warning(
+                "call_openrouter_model: fallback deadline (%.0fs) reached after "
+                "%d candidate(s) — stopping the chain", _fbp.total_budget_s(), i)
+            break
         payload = {
             "model": candidate,
             "max_tokens": max_tokens,
@@ -307,7 +318,8 @@ async def call_openrouter_model(
             # candidate attempt, closed at the end of every call).
             # The shared client is NEVER closed here.
             _client = get_shared_client(_timeout_s)
-            r = await _client.post(OPENROUTER_URL, headers=headers, json=payload)
+            _post_kw = {} if _dl is None else {"timeout": _dl.call_timeout(_timeout_s)}
+            r = await _client.post(OPENROUTER_URL, headers=headers, json=payload, **_post_kw)
             r.raise_for_status()
             data = r.json()
             _latency_ms = (time.monotonic() - _t0) * 1000
@@ -377,6 +389,8 @@ async def call_openrouter_model(
                     "[silent-catch] call_openrouter_model — "
                     "loop_token_ledger.log_real_usage failed: %r", _e,
                 )
+            if _dl is not None:
+                _fbp.BREAKER.record_ok(candidate)
             if i > 0:
                 logger.warning(
                     "call_openrouter_model: primary %r failed, served by free fallback %r",
@@ -388,6 +402,9 @@ async def call_openrouter_model(
             return content
         except Exception as e:
             last_exc = e
+            if _dl is not None:
+                (_fbp.BREAKER.record_fail if _is_fallback_worthy(e)
+                 else _fbp.BREAKER.release)(candidate)
             if not _is_fallback_worthy(e):
                 # Prompt-level bug (422 / other non-fallback 4xx).
                 # Don't burn extra free quota — surface the failure.
