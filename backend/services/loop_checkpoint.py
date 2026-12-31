@@ -74,28 +74,45 @@ async def save_file(db, loop_id: str, user_id: str, fp: str, result: Any) -> Non
         logger.warning("[loop %s] checkpoint save failed: %s", loop_id, type(exc).__name__)
 
 
+def _row_to_result(row: Any) -> dict | None:
+    if not isinstance(row, dict):
+        return None
+    path, content = row.get("path"), row.get("content")
+    if isinstance(path, str) and isinstance(content, str):
+        return {"path": path, "content": content}
+    return None
+
+
+def _clean_paths(paths: Any) -> list[str]:
+    return [p for p in (paths or []) if isinstance(p, str) and p]
+
+
+async def _query_rows(coll, loop_id: str, user_id: str, fp: str,
+                      wanted: list[str]) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    cursor = coll.find({"loop_id": loop_id, "user_id": user_id, "fp": fp,
+                        "path": {"$in": wanted}},
+                       {"_id": 0, "path": 1, "content": 1})
+    async for row in cursor:
+        res = _row_to_result(row)
+        if res:
+            out[res["path"]] = res
+    return out
+
+
 async def load_files(db, loop_id: str, user_id: str, fp: str,
                      paths: list[str]) -> dict[str, dict]:
+    wanted = _clean_paths(paths)
+    coll = _coll(db)
     if not is_enabled() or not _ids_ok(loop_id, user_id, fp):
         return {}
-    coll = _coll(db)
-    if coll is None:
+    if coll is None or not wanted:
         return {}
-    wanted = [p for p in paths if isinstance(p, str) and p]
-    if not wanted:
-        return {}
-    out: dict[str, dict] = {}
     try:
-        cursor = coll.find({"loop_id": loop_id, "user_id": user_id, "fp": fp,
-                            "path": {"$in": wanted}},
-                           {"_id": 0, "path": 1, "content": 1})
-        async for row in cursor:
-            if isinstance(row.get("path"), str) and isinstance(row.get("content"), str):
-                out[row["path"]] = {"path": row["path"], "content": row["content"]}
+        return await _query_rows(coll, loop_id, user_id, fp, wanted)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[loop %s] checkpoint load failed: %s", loop_id, type(exc).__name__)
         return {}
-    return out
 
 
 async def clear(db, loop_id: str, user_id: str) -> None:
