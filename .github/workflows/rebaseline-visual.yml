@@ -126,6 +126,7 @@ jobs:
           set -euo pipefail
           # Only the spec the CI visual-regression job gates on. Running the
           # whole suite also rewrote unrelated a11y/state snapshots.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npx playwright test tests/visual/public_routes.spec.js --update-snapshots
           echo "--- new / changed baseline files ---"
           git status --short frontend/tests/visual || true
@@ -146,6 +147,8 @@ jobs:
       - name: Commit updated baselines
         run: |
           set -euo pipefail
+          # Playwright container runs as a different uid than the checkout.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config user.name  "aurem-visual-bot[bot]"
           git config user.email "aurem-visual-bot@users.noreply.github.com"
           # Only stage the snapshot dirs — never anything else.
