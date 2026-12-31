@@ -45,11 +45,32 @@ jobs:
     name: Regenerate AMD64 Linux baselines
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # PINNED image — same chromium build the CI `visual-regression`
-    # job uses. Bump both together when you upgrade Playwright.
-    container:
-      image: mcr.microsoft.com/playwright:v1.61.1-jammy
-      options: --user root
+    # Runs on the bare ubuntu-latest runner, exactly like the CI
+    # "Visual regression (Playwright chromium)" job in quality-gate.yml,
+    # so the PNGs are rendered by the same chromium + fonts CI compares
+    # against. (The old Playwright container had no backend, so the app
+    # rendered its "Brief Hiccup - Reconnecting" fallback page and that
+    # page was committed as the baseline.)
+    defaults:
+      run:
+        shell: bash
+    services:
+      mongodb:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand({ping:1})'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      MONGO_URL:  mongodb://localhost:27017
+      DB_NAME:    aurem_visual_ci
+      JWT_SECRET: ci-test-secret-32-chars-minimum!!
+      FOUNDER_EMAILS: test@aurem.dev
+      ADMIN_EMAIL: test@aurem.dev
+      LOGIN_RATE_PER_MIN: "1000"
+      RATE_LIMIT_DISABLED: "1"
     steps:
       - name: Reject rebaselining protected branches
         run: |
@@ -74,6 +95,48 @@ jobs:
           # pushes; leave default for now, CI will error clearly
           # if permission is denied.
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install backend deps
+        working-directory: backend
+        run: |
+          for attempt in 1 2 3; do
+            pip install --no-cache-dir -r requirements.txt && break
+            echo "::warning::pip install attempt $attempt failed - retrying in $((attempt * 5))s"
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep $((attempt * 5))
+          done
+
+      - name: Boot backend (must be healthy, or fail the run)
+        working-directory: backend
+        run: |
+          uvicorn main:app --host 0.0.0.0 --port 8001 > /tmp/backend.log 2>&1 &
+          echo $! > /tmp/backend.pid
+          ok=0
+          for i in $(seq 1 90); do
+            if curl -sf http://127.0.0.1:8001/health > /dev/null; then ok=1; echo "backend up after ${i}s"; break; fi
+            sleep 1
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::backend never became healthy - refusing to capture fallback pages as baselines"
+            tail -60 /tmp/backend.log
+            exit 1
+          fi
+          if ! curl -sS -o /dev/null -w "seed signup -> %{http_code}\n" \
+            -X POST http://127.0.0.1:8001/api/aurem-dev/auth/signup \
+            -H "Content-Type: application/json" \
+            -d '{"email":"test@aurem.dev","password":"AuremTest2026!","name":"CI Founder"}'; then
+            echo "::warning::seed signup request failed (public pages do not need it)"
+          fi
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Install frontend deps
         working-directory: frontend
@@ -104,15 +167,27 @@ jobs:
           tail -40 /tmp/frontend.log
           exit 1
 
+      - name: Install the Chromium that THIS lockfile's Playwright expects
+        working-directory: frontend
+        run: |
+          # The image ships chromium-1228 but yarn.lock resolves a newer
+          # @playwright/test that wants chromium-1243 ("Executable doesn't
+          # exist"). The CI visual-regression job does the same install,
+          # so this also makes the baseline match what CI renders with.
+          npx playwright install --with-deps chromium
+
       - name: Rebaseline snapshots
         working-directory: frontend
         env:
           PLAYWRIGHT_BASE_URL: http://localhost:3000
         run: |
           set -euo pipefail
-          npx playwright test --update-snapshots
+          # Only the spec the CI visual-regression job gates on. Running the
+          # whole suite also rewrote unrelated a11y/state snapshots.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          npx playwright test tests/visual/public_routes.spec.js --update-snapshots
           echo "--- new / changed baseline files ---"
-          git status --short frontend/tests/visual || true
+          git status --short frontend/tests/visual
 
       - name: Emit environment fingerprint (audit trail)
         id: fingerprint
@@ -127,13 +202,30 @@ jobs:
           echo "os_info=$OS_INFO"         >> "$GITHUB_OUTPUT"
           echo "captured on: $OS_INFO — $CHR_VER"
 
+      - name: Guard - refuse fallback / duplicate baselines
+        run: |
+          set -euo pipefail
+          D=frontend/tests/visual/public_routes.spec.js-snapshots
+          dup=$(sha256sum "$D"/*.png | awk '{print $1}' | sort | uniq -d | head -1)
+          if [ -n "$dup" ]; then
+            echo "::error::two or more baseline PNGs are byte-identical ($dup) - the app rendered one page (fallback/error) for several routes. Not committing."
+            sha256sum "$D"/*.png
+            exit 1
+          fi
+          if grep -q "Brief Hiccup" /tmp/frontend.log 2>/dev/null; then
+            echo "::warning::frontend log mentions the fallback page"
+          fi
+          echo "OK - baseline PNGs are distinct"
+
       - name: Commit updated baselines
         run: |
           set -euo pipefail
+          # Playwright container runs as a different uid than the checkout.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config user.name  "aurem-visual-bot[bot]"
           git config user.email "aurem-visual-bot@users.noreply.github.com"
           # Only stage the snapshot dirs — never anything else.
-          git add 'frontend/tests/visual/*-snapshots/*.png' || true
+          git ls-files --modified --others --exclude-standard -- 'frontend/tests/visual/*-snapshots/*.png' | xargs -r git add --
           if git diff --cached --quiet; then
             echo "No baseline changes — nothing to commit. Exiting green."
             exit 0
@@ -157,8 +249,15 @@ jobs:
       - name: Stop frontend
         if: always()
         run: |
-          if [ -f /tmp/frontend.pid ]; then
-            kill "$(cat /tmp/frontend.pid)" 2>/dev/null || true
+          if [ -f /tmp/frontend.pid ] && kill -0 "$(cat /tmp/frontend.pid)" 2>/dev/null; then
+            kill "$(cat /tmp/frontend.pid)"
+          fi
+
+      - name: Stop backend
+        if: always()
+        run: |
+          if [ -f /tmp/backend.pid ] && kill -0 "$(cat /tmp/backend.pid)" 2>/dev/null; then
+            kill "$(cat /tmp/backend.pid)"
           fi
 
       - name: Upload HTML report on any diff

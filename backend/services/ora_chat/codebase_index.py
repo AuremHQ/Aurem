@@ -160,9 +160,11 @@ def _walk_scan_dirs() -> list[Path]:
             continue
         for dirpath, dirnames, filenames in os.walk(root):
             # Prune skipped dirs in-place (os.walk honors this).
-            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIR_NAMES
-                            and not d.startswith(".")]
-            for name in filenames:
+            # sorted() so the _MAX_INDEXED_FILES cap keeps the same files on
+            # every machine (raw os.walk order is filesystem-dependent).
+            dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIR_NAMES
+                                 and not d.startswith("."))
+            for name in sorted(filenames):
                 p = Path(dirpath) / name
                 if _should_index(p):
                     out.append(p)
