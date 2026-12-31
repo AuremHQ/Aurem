@@ -109,13 +109,24 @@ jobs:
           tail -40 /tmp/frontend.log
           exit 1
 
+      - name: Install the Chromium that THIS lockfile's Playwright expects
+        working-directory: frontend
+        run: |
+          # The image ships chromium-1228 but yarn.lock resolves a newer
+          # @playwright/test that wants chromium-1243 ("Executable doesn't
+          # exist"). The CI visual-regression job does the same install,
+          # so this also makes the baseline match what CI renders with.
+          npx playwright install --with-deps chromium
+
       - name: Rebaseline snapshots
         working-directory: frontend
         env:
           PLAYWRIGHT_BASE_URL: http://localhost:3000
         run: |
           set -euo pipefail
-          npx playwright test --update-snapshots
+          # Only the spec the CI visual-regression job gates on. Running the
+          # whole suite also rewrote unrelated a11y/state snapshots.
+          npx playwright test tests/visual/public_routes.spec.js --update-snapshots
           echo "--- new / changed baseline files ---"
           git status --short frontend/tests/visual || true
 
