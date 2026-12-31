@@ -126,10 +126,12 @@ jobs:
             tail -60 /tmp/backend.log
             exit 1
           fi
-          curl -sS -o /dev/null -w "seed signup -> %{http_code}\n" \
+          if ! curl -sS -o /dev/null -w "seed signup -> %{http_code}\n" \
             -X POST http://127.0.0.1:8001/api/aurem-dev/auth/signup \
             -H "Content-Type: application/json" \
-            -d '{"email":"test@aurem.dev","password":"AuremTest2026!","name":"CI Founder"}' || true
+            -d '{"email":"test@aurem.dev","password":"AuremTest2026!","name":"CI Founder"}'; then
+            echo "::warning::seed signup request failed (public pages do not need it)"
+          fi
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -185,7 +187,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npx playwright test tests/visual/public_routes.spec.js --update-snapshots
           echo "--- new / changed baseline files ---"
-          git status --short frontend/tests/visual || true
+          git status --short frontend/tests/visual
 
       - name: Emit environment fingerprint (audit trail)
         id: fingerprint
@@ -223,7 +225,7 @@ jobs:
           git config user.name  "aurem-visual-bot[bot]"
           git config user.email "aurem-visual-bot@users.noreply.github.com"
           # Only stage the snapshot dirs — never anything else.
-          git add 'frontend/tests/visual/*-snapshots/*.png' || true
+          git ls-files --modified --others --exclude-standard -- 'frontend/tests/visual/*-snapshots/*.png' | xargs -r git add --
           if git diff --cached --quiet; then
             echo "No baseline changes — nothing to commit. Exiting green."
             exit 0
@@ -247,15 +249,15 @@ jobs:
       - name: Stop frontend
         if: always()
         run: |
-          if [ -f /tmp/frontend.pid ]; then
-            kill "$(cat /tmp/frontend.pid)" 2>/dev/null || true
+          if [ -f /tmp/frontend.pid ] && kill -0 "$(cat /tmp/frontend.pid)" 2>/dev/null; then
+            kill "$(cat /tmp/frontend.pid)"
           fi
 
       - name: Stop backend
         if: always()
         run: |
-          if [ -f /tmp/backend.pid ]; then
-            kill "$(cat /tmp/backend.pid)" 2>/dev/null || true
+          if [ -f /tmp/backend.pid ] && kill -0 "$(cat /tmp/backend.pid)" 2>/dev/null; then
+            kill "$(cat /tmp/backend.pid)"
           fi
 
       - name: Upload HTML report on any diff
