@@ -48,28 +48,37 @@ def _exec(tmp_path, pytest_exit: int):
                           cwd=work, env=env, capture_output=True, text=True, timeout=60, check=False)
 
 
+def _artifact(tmp_path, name: str) -> str:
+    """What the step left behind (the files the later guard steps consume)."""
+    return (tmp_path / name).read_text().strip()
+
+
 def test_step_succeeds_when_pytest_has_failures_and_records_the_real_exit_code(tmp_path):
     r = _exec(tmp_path, pytest_exit=1)
     assert r.returncode == 0, r.stdout[-400:] + r.stderr[-400:]
-    assert (tmp_path / "pytest_exit_code.txt").read_text().strip() == "1"
-    assert "3 failed, 10 passed" in (tmp_path / "pytest_output.txt").read_text()
+    assert _artifact(tmp_path, "pytest_exit_code.txt") == "1"
+    assert "3 failed, 10 passed" in _artifact(tmp_path, "pytest_output.txt")
 
 
 def test_step_records_zero_when_pytest_is_clean(tmp_path):
     r = _exec(tmp_path, pytest_exit=0)
     assert r.returncode == 0
-    assert (tmp_path / "pytest_exit_code.txt").read_text().strip() == "0"
+    assert _artifact(tmp_path, "pytest_exit_code.txt") == "0"
 
 
 def test_a_pytest_crash_exit_code_is_still_recorded_not_swallowed(tmp_path):
     r = _exec(tmp_path, pytest_exit=2)
     assert r.returncode == 0
-    assert (tmp_path / "pytest_exit_code.txt").read_text().strip() == "2"
+    assert _artifact(tmp_path, "pytest_exit_code.txt") == "2"
+
+
+def _backend_steps() -> list:
+    doc = yaml.safe_load(CI.read_text())
+    return next(j for j in doc["jobs"].values() if j.get("name") == "Backend — pytest")["steps"]
 
 
 def test_the_baseline_lock_step_is_still_the_job_exit_gate():
-    doc = yaml.safe_load(CI.read_text())
-    steps = next(j for j in doc["jobs"].values() if j.get("name") == "Backend — pytest")["steps"]
+    steps = _backend_steps()
     lock = [s for s in steps if "Regression baseline lock" in (s.get("name") or "")]
     assert lock and str(lock[0].get("if", "")).strip() == "always()"
     assert "ci_check_regression_baseline.py /tmp/pytest_output.txt" in lock[0]["run"]
