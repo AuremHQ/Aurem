@@ -1103,7 +1103,8 @@ export default function MessageBubble({
                 display: "inline-block",
                 width: 7, marginLeft: 1,
                 color: "var(--accent-2, #e8a020)",
-                animation: "ora-cursor-blink 1.05s steps(1) infinite",
+                /* Steady, no blink: hard on/off flicker read as a line
+                   appearing/disappearing (user video 2026-12-30). */
               }}
             >▎</span>
           )}
@@ -1450,14 +1451,9 @@ export default function MessageBubble({
               )}
             </div>
           )}
-          {m.streaming && m.content && (
-            <span data-testid="chat-cursor" style={{
-              display: "inline-block", width: 7, height: 14,
-              marginLeft: 2, background: "var(--accent-2)",
-              verticalAlign: "middle",
-              animation: "blink 0.9s steps(1) infinite",
-            }} />
-          )}
+          {/* Duplicate chat-cursor removed 2026-12-30: it blinked at
+              0.9s against streaming-cursor at 1.05s, so one/two orange
+              bars flickered in and out of phase for every user. */}
           {m.provider && m.provider !== "system" && !m.streaming && m.maxxMode && (
             <div style={{
               marginTop: 8, fontSize: 10,

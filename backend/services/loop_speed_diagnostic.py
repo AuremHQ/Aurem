@@ -475,3 +475,112 @@ async def compute_speed_report(
              + ", ".join(_EXCLUDE_USER_PREFIXES)),
         ],
     }
+
+
+# ── Phase 0 (ORA speed plan, Dec 30) — what the completed-only report hides ──
+#
+# compute_speed_report() samples COMPLETED loops only, so every loop that
+# timed out, failed or hit "file too large" is invisible to it
+# (survivorship bias). This report looks at ALL real loops in the window and
+# answers, from data: how many finish, how many fail and why, how many used
+# a self-heal restart, and how often/how big the "too large" files are.
+# Read-only, no flag needed; it changes no behaviour.
+
+_BLOCKER_SESSION_CAP = 500
+
+
+def _percentile(sorted_vals: list[float], q: float) -> float | None:
+    if not sorted_vals:
+        return None
+    idx = max(0, min(len(sorted_vals) - 1,
+                     int(round(q * (len(sorted_vals) - 1)))))
+    return sorted_vals[idx]
+
+
+async def compute_blocker_report(db, window_days: int = 30) -> dict[str, Any]:
+    """All real loops in the window, by outcome, plus why they failed.
+
+    Fields are counts unless the name says otherwise. `unknown` fields are
+    reported as None, never guessed. Zero writes."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=window_days)
+    sessions: list[dict] = []
+    cursor = db.loop_sessions.find(
+        {"updated_at": {"$gte": cutoff}},
+        {"_id": 0, "loop_id": 1, "state": 1, "user_id": 1,
+         "resume_reason": 1, "updated_at": 1},
+    ).sort([("updated_at", -1)]).limit(_BLOCKER_SESSION_CAP * 2)
+    async for doc in cursor:
+        if _is_real_user(doc.get("user_id")):
+            sessions.append(doc)
+        if len(sessions) >= _BLOCKER_SESSION_CAP:
+            break
+
+    n = len(sessions)
+    by_state: dict[str, int] = {}
+    fail_reasons: dict[str, int] = {}
+    for doc in sessions:
+        st = str(doc.get("state") or "unknown")
+        by_state[st] = by_state.get(st, 0) + 1
+        if st == "failed":
+            why = str(doc.get("resume_reason") or "no_reason_recorded")
+            fail_reasons[why] = fail_reasons.get(why, 0) + 1
+
+    loop_ids = [d["loop_id"] for d in sessions if d.get("loop_id")]
+    healed: set[str] = set()
+    if loop_ids:
+        async for ev in db.loop_events.find(
+                {"loop_id": {"$in": loop_ids}, "state": "self_healing"},
+                {"_id": 0, "loop_id": 1}):
+            healed.add(ev.get("loop_id"))
+
+    big_bytes: list[float] = []
+    big_loops: set[str] = set()
+    big_paths: dict[str, int] = {}
+    ceiling: int | None = None
+    if loop_ids:
+        async for row in db.loop_run_log.find(
+                {"loop_id": {"$in": loop_ids},
+                 "kind": "executor_file_too_large"},
+                {"_id": 0, "loop_id": 1, "path": 1, "bytes": 1,
+                 "ceiling": 1}):
+            if isinstance(row.get("bytes"), (int, float)):
+                big_bytes.append(float(row["bytes"]))
+            big_loops.add(row.get("loop_id"))
+            pth = str(row.get("path") or "unknown")
+            big_paths[pth] = big_paths.get(pth, 0) + 1
+            if isinstance(row.get("ceiling"), int):
+                ceiling = row["ceiling"]
+    big_bytes.sort()
+    top_paths = sorted(big_paths.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+
+    return {
+        "ok": True,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "window_days": window_days,
+        "sample_size": n,
+        "sample_too_small": n < 15,
+        "loops_by_state": by_state,
+        "completion_pct": _pct(by_state.get("completed", 0), n),
+        "failed_by_reason": fail_reasons,
+        "loops_with_self_heal_restart": len(healed),
+        "self_heal_restart_pct": _pct(len(healed), n),
+        "file_too_large": {
+            "loops_affected": len(big_loops),
+            "loops_affected_pct": _pct(len(big_loops), n),
+            "events": len(big_bytes),
+            "bytes_p50": _percentile(big_bytes, 0.5),
+            "bytes_p90": _percentile(big_bytes, 0.9),
+            "bytes_max": max(big_bytes) if big_bytes else None,
+            "ceiling_bytes": ceiling,
+            "top_paths": [{"path": p, "events": c} for p, c in top_paths],
+        },
+        "notes": [
+            "Covers ALL real loops in the window, not only completed ones.",
+            "Per-phase auto-restart counts are NOT recorded in loop_events "
+            "(the state_transition row has no kind); "
+            "loops_with_self_heal_restart is the closest recorded signal.",
+            "Provider fallback attempts and time-in-fallback are NOT "
+            "recorded per loop: NOT MEASURED until Phase 3 adds them.",
+        ],
+    }
+
