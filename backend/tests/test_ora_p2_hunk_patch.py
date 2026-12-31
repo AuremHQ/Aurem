@@ -183,10 +183,11 @@ def test_patch_large_file_retries_once_with_fresh_slice_then_succeeds():
     assert "previous attempt" in llm.prompts[1].lower()
 
 
-def test_patch_large_file_gives_up_after_one_retry():
-    llm = _LLM("junk", "more junk")
+def test_patch_large_file_gives_up_after_bounded_retries():
+    # No-hunks replies retry smaller (half, then quarter slice), bounded.
+    llm = _LLM("junk", "more junk", "still junk")
     assert run(h.patch_large_file(SRC, "fix alpha", "m.py", llm)) is None
-    assert len(llm.prompts) == 2
+    assert len(llm.prompts) == 3
 
 
 def test_patch_large_file_rejects_python_syntax_break():
