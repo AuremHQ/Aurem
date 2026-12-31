@@ -204,7 +204,7 @@ def filter_findings_to_changed_lines(
     kept:    list[dict] = []
     dropped: list[dict] = []
     for f in findings or []:
-        path = f.get("file") or f.get("path") or ""
+        path = f.get("file") or f.get("path") or f.get("filepath") or ""
         line = f.get("line")
         if not path or path not in line_map:
             kept.append(f)

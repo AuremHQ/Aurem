@@ -13,6 +13,7 @@ Also: real "Files" lists derived from content / unified-diff headers.
 from __future__ import annotations
 
 import ast
+import difflib
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -24,6 +25,13 @@ _ELISION = re.compile(
     r"(\.\.\.\s*unchanged|\[rest of|<!--\s*snip|rest of (the )?(file|existing))", re.IGNORECASE)
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 DEFAULT_MAX_CHARS = 24_000
+
+# 2026-12-31 SPG live: a small patch on a 1191-line file became a whole-file
+# rewrite (1798 changed lines) and nothing shipped. Above BIG_FILE_LINES a
+# result may change at most MAX_DIFF_LINES lines (added + removed); anything
+# bigger is refused and ORA retries with a smaller patch on its own.
+BIG_FILE_LINES = 400
+MAX_DIFF_LINES = 200
 
 
 def is_enabled() -> bool:
@@ -80,6 +88,24 @@ def reply_truncated(text: str | None) -> bool:
     return text.count("<<<<<<< SEARCH") > text.count(">>>>>>> REPLACE")
 
 
+def diff_stats(old: str | None, new: str | None) -> int:
+    """Changed lines between two texts, added + removed (GitHub style)."""
+    a = (old or "").splitlines()
+    b = (new or "").splitlines()
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    return sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in ops if tag != "equal")
+
+
+def exceeds_diff_limit(old: str | None, new: str | None) -> bool:
+    """True when a BIG file's new content changes more than MAX_DIFF_LINES.
+    New files and small files have no cap; nothing to compare means False."""
+    if not old or not isinstance(old, str) or not isinstance(new, str):
+        return False
+    if old.count("\n") + 1 <= BIG_FILE_LINES:
+        return False
+    return diff_stats(old, new) > MAX_DIFF_LINES
+
+
 def needs_patch_fallback(current: str, output: str | None) -> bool:
     """True when a whole-file rewrite came back truncated/elided.
 
@@ -101,7 +127,11 @@ def needs_patch_fallback(current: str, output: str | None) -> bool:
     # ~50%-truncated rewrite the 0.30 shrink rule alone let through.
     if _delimiters_balanced(current) and not _delimiters_balanced(output):
         return True
-    return bool(_ELISION.search(output)) and not _ELISION.search(current)
+    if _ELISION.search(output) and not _ELISION.search(current):
+        return True
+    # A rewrite of a big file that touches far more than a patch should is
+    # refused here, before ship; the caller falls back to hunk patching.
+    return exceeds_diff_limit(current, output)
 
 
 def parse_hunks(text: str | None) -> list[tuple[str, str]]:
@@ -260,6 +290,9 @@ def _acceptable(path: str, original: str, result: HunkResult) -> str | None:
     """Reason to reject, or None."""
     if result.errors:
         return result.errors[0]
+    if exceeds_diff_limit(original, result.content):
+        return (f"diff too large ({diff_stats(original, result.content)} changed "
+                f"lines, limit {MAX_DIFF_LINES} for big files)")
     if _ELISION.search(result.content) and not _ELISION.search(original):
         return "output contains an elision placeholder"
     if path.endswith(".py") and not _py_ok(result.content):
@@ -293,36 +326,33 @@ async def _attempt(current: str, task: str, path: str, llm: LLMCall,
     return (None, why, False) if why else (result.content, "", False)
 
 
+# Slice ladder: context lines and char-cap fraction. Each rung is SMALLER
+# than the one before; a retry is never bigger than the attempt it follows.
+_RUNGS = ((20, 1.0), (8, 0.5), (3, 0.25))
+
+
+def _retry_note(why: str) -> str:
+    return (f"Your previous attempt was rejected: {why}. "
+            "Reply with the single smallest SEARCH/REPLACE hunk that makes "
+            "progress, copying SEARCH text exactly from the slice, nothing else.\n")
+
+
 async def patch_large_file(current: str, task: str, path: str, llm: LLMCall,
                            max_chars: int = DEFAULT_MAX_CHARS) -> str | None:
     """New full file content, or None if it could not be patched safely.
 
-    Attempt 1: tight slice. Then, by failure kind:
-    - truncated / no hunks: retry SMALLER (half, then quarter slice) and
-      ask for the single smallest hunk — a wider slice only truncates
-      again (2026-12-31 SPG live).
-    - SEARCH not found / ambiguous: one wider fresh slice, as before.
-    Bounded at 3 attempts; a truncated or unbalanced result is never
-    returned, so ship stays blocked on bad generation."""
-    out, why, truncated = await _attempt(
-        current, task, path, llm, select_window(current, task, 20, max_chars), "")
-    if out is not None:
-        return out
-    if truncated or "no SEARCH/REPLACE hunks" in why:
-        for ctx, cap in ((8, max(2_000, max_chars // 2)),
-                         (3, max(1_000, max_chars // 4))):
-            note = (f"Your previous attempt was rejected: {why}. "
-                    "Reply with the single smallest SEARCH/REPLACE hunk "
-                    "that makes progress, nothing else.\n")
-            out, why, truncated = await _attempt(
-                current, task, path, llm,
-                select_window(current, task, ctx, cap), note)
-            if out is not None:
-                return out
-            if not truncated and "no SEARCH/REPLACE hunks" not in why:
-                break
-        return None
-    note = f"Your previous attempt was rejected: {why}. Try again.\n"
-    out, _, _ = await _attempt(current, task, path, llm,
-                               select_window(current, task, 60, max_chars), note)
-    return out
+    At most 3 attempts. Whatever the failure (truncated reply, no hunks,
+    SEARCH miss, diff over the limit, provider error) the next attempt gets
+    a SMALLER slice (full, then half, then quarter) and a single-smallest-
+    hunk ask; it is never widened. After the third failure the honest
+    answer is None, so ship stays blocked on bad generation."""
+    note = ""
+    for ctx, frac in _RUNGS:
+        cap = max_chars if frac == 1.0 else max(1_000 if frac < 0.5 else 2_000,
+                                               int(max_chars * frac))
+        out, why, _truncated = await _attempt(
+            current, task, path, llm, select_window(current, task, ctx, cap), note)
+        if out is not None:
+            return out
+        note = _retry_note(why)
+    return None
