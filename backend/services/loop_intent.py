@@ -32,9 +32,9 @@ _ACTION_VERBS = re.compile(
     r"change|modify|remove|delete|write|rename|install|uninstall|migrate|"
     r"merge|push|commit|upgrade|downgrade|patch|revert|rollback|configure|"
     r"setup|set up|enable|disable|optimize|optimise|improve|integrate|"
-    r"replace|generate|scaffold|bump|release|publish|apply|edit|"
+    r"replace|generate|scaffold|bump|release|publish|apply|edit|wire|connect|hook|"
     r"banao|bana do|hatao|hata do|badlo|badal do|jodo|jod do|likho|likh do|"
-    r"lagao|laga do|daal|theek kar|thik kar|sahi kar"
+    r"lagao|laga do|daal|theek kar|thik kar|sahi kar|kro|karo|krdo|bnao"
     r")\b",
     re.IGNORECASE,
 )
