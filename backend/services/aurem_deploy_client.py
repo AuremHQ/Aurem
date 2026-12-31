@@ -7,8 +7,13 @@ this module only moves HTTP and keeps three promises:
 
   * The key comes from AUREM_DEPLOY_API_KEY at call time and is never put in a
     log line, an exception message or a return value. Error text is built from
-    fixed strings and the HTTP status, never from the response body or the
-    underlying exception (either could echo the Authorization header).
+    fixed strings and the HTTP status, never from the underlying exception
+    (it could echo the Authorization header). The one exception is a 403:
+    its detail is the only place the real root lives (org mismatch, GitHub
+    App access, plan limit), so it reaches the user through an allowlist —
+    known reasons map to fixed wording, anything else must pass a strict
+    sanitize check (no secret words, URLs, emails or token-like strings),
+    and the raw body is never logged.
   * Only idempotent reads are retried (5xx / network, max 2, backoff).
     create_project and trigger_deploy are sent once: a timeout after the server
     acted would otherwise create a duplicate project or a second deploy.
@@ -149,6 +154,90 @@ def _clamp_limit(limit: Any) -> int:
     return max(1, min(_MAX_LIST, n))
 
 
+# ── 403 detail: allowlist first, strict sanitize second, else generic ─
+_FORBIDDEN_GENERIC = "Aurem Deploy refused this request (HTTP 403)."
+# (category, needles in the lowercased detail, fixed user wording)
+_FORBIDDEN_REASONS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("org_mismatch",
+     ("another org", "x-org-id", "org mismatch", "does not match the key",
+      "does not belong to", "not in your org"),
+     "the deploy key belongs to a different organisation than this project"),
+    ("admin_only",
+     ("admin token required", "api keys cannot use this endpoint",
+      "admin-only", "admin only"),
+     "this action needs an admin token on Aurem Deploy; the deploy key cannot do it"),
+    ("github_access",
+     ("github app", "not installed", "installation",
+      "no access to the repository", "no access to repository",
+      "repository access"),
+     ("Aurem Deploy does not have GitHub access to this repository — "
+      "check the GitHub App is installed on it")),
+    ("plan_limit",
+     ("plan limit", "seat limit", "project limit", "quota",
+      "limit reached", "upgrade your plan"),
+     "a plan limit on Aurem Deploy was reached"),
+    ("billing",
+     ("billing", "payment", "subscription", "past due"),
+     "there is a billing problem on Aurem Deploy"),
+    ("suspended",
+     ("suspended", "account disabled", "project is paused", "account is paused"),
+     "this project or account is paused or suspended on Aurem Deploy"),
+)
+_FORBIDDEN_GENERIC_DETAILS = {
+    "", "forbidden", "nope", "error", "access denied",
+    "permission denied", "not allowed", "unauthorized",
+}
+_SECRET_WORDS_RE = re.compile(
+    r"bearer|token|secret|password|passwd|api[ _-]?key|authorization|"
+    r"credential|private[ _-]?key|session|cookie|\bjwt\b", re.IGNORECASE)
+_SAFE_DETAIL_RE = re.compile(r"[A-Za-z0-9 ,.:;()'/_+&%#-]+")
+_LONG_TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{24,}|\d{12,}")
+
+
+def _forbidden_message(resp: httpx.Response) -> tuple[str, str]:
+    """(user message, reason category) for a deployer 403.
+
+    The category is safe to log; the raw detail never is. A detail that is
+    not a known reason and does not pass every sanitize check stays generic,
+    so a deployer echoing a secret can never reach the user or the log.
+    """
+    try:
+        body = resp.json()
+    except ValueError:
+        return _FORBIDDEN_GENERIC, "unparsed"
+    detail: Any = None
+    if isinstance(body, dict):
+        for field in ("detail", "message", "error"):
+            value = body.get(field)
+            if isinstance(value, dict):
+                value = value.get("message") or value.get("error") or value.get("code")
+            if isinstance(value, str) and value.strip():
+                detail = value
+                break
+    if not isinstance(detail, str):
+        return _FORBIDDEN_GENERIC, "no_detail"
+    text = " ".join(detail.split())
+    lowered = text.lower()
+    if lowered in _FORBIDDEN_GENERIC_DETAILS:
+        return _FORBIDDEN_GENERIC, "generic"
+    for category, needles, wording in _FORBIDDEN_REASONS:
+        if any(needle in lowered for needle in needles):
+            return f"{_FORBIDDEN_GENERIC[:-1]}: {wording}.", category
+    key = _key_or_none(ignore_switch=True)
+    if (
+        not 4 <= len(text) <= 200
+        or not _SAFE_DETAIL_RE.fullmatch(text)
+        or "://" in text or "www." in lowered or "@" in text
+        or _SECRET_WORDS_RE.search(text)
+        or _LONG_TOKEN_RE.search(text)
+        or (key and key in text)
+    ):
+        return _FORBIDDEN_GENERIC, "unsafe_detail"
+    if not text.endswith("."):
+        text += "."
+    return f"{_FORBIDDEN_GENERIC[:-1]}: {text}", "sanitized_detail"
+
+
 # ── transport ────────────────────────────────────────────────────────
 def _result_or_error(resp: httpx.Response, method: str, path: str, attempt: int) -> tuple[Any, AuremDeployError | None]:
     """(parsed JSON, None) on success; (None, retryable error) on a 5xx; raises for any other failure."""
@@ -157,7 +246,10 @@ def _result_or_error(resp: httpx.Response, method: str, path: str, attempt: int)
         logger.warning("aurem-deploy %s %s: HTTP %d (attempt %d)", method, path, code, attempt + 1)
         return None, AuremDeployError(f"Aurem Deploy had an internal error (HTTP {code}).", code)
     if code == 403:
-        raise AuremDeployForbidden()
+        message, reason = _forbidden_message(resp)
+        # Category only: the raw detail could echo a secret.
+        logger.warning("aurem-deploy %s %s: HTTP 403 reason=%s", method, path, reason)
+        raise AuremDeployForbidden(message)
     if 300 <= code < 400:
         raise AuremDeployError(f"Aurem Deploy sent an unexpected redirect (HTTP {code}).", code)
     if code >= 400:
