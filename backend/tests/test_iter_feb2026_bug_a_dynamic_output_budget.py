@@ -175,25 +175,17 @@ def test_loop_engine_threads_max_tokens_override_into_parliament_context():
 # 3. Contract — huge files short-circuit with a clear message
 # ──────────────────────────────────────────────────────────────────
 def test_loop_engine_graceful_degrades_for_huge_files():
-    """Static source contract: files exceeding the single-pass
-    rewrite ceiling (>96 KB) must skip the LLM call and emit a
-    clear 'file_too_large' sub_step + audit row, INSTEAD of failing
-    opaquely with 'LLM produced no usable file content'."""
+    """2026-12-30: huge files (>96 KB) use targeted SEARCH/REPLACE
+    patch mode instead of being skipped, so wiring edits in large
+    files can land for every user."""
     src = (Path("/app/backend/services/loop_engine.py")
            .read_text(encoding="utf-8"))
-    # The ceiling constant must exist and be an integer between
-    # 60 KB and 200 KB (below the upstream 32 K output-token cap).
-    assert "_HUGE_FILE_BYTES" in src, (
-        "graceful-degradation ceiling _HUGE_FILE_BYTES must be defined."
+    assert "_HUGE_FILE_BYTES" in src
+    assert '"large_file_patch"' in src, (
+        "huge files must surface a large_file_patch sub_step."
     )
-    assert '"executor_file_too_large"' in src, (
-        "huge-file skip must emit an executor_file_too_large audit row."
-    )
-    assert '"file_too_large"' in src, (
-        "huge-file skip must surface a `file_too_large` sub_step so "
-        "the frontend can render a targeted message (not the generic "
-        "'no usable file content' failure)."
-    )
+    assert "apply_patch_blocks" in src
+    assert "too large for single-pass edit" not in src
 
 
 # ──────────────────────────────────────────────────────────────────

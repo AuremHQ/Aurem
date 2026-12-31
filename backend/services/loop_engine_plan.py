@@ -295,8 +295,10 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
             "with a shorter request."
         )
     plan.setdefault("title", "Plan")
-    if not isinstance(plan.get("files_to_change"), list):
-        plan["files_to_change"] = []
+    # 2026-12-30: planner may name files as objects / under "files";
+    # normalize so execute + approve card never see "Files unknown".
+    from services.large_file_patch import normalize_plan_files
+    plan["files_to_change"] = normalize_plan_files(plan)
     if not isinstance(plan.get("bullets"), list):
         plan["bullets"] = [str(plan["bullets"])] if plan.get("bullets") else []
     plan.setdefault("estimated_time", "?")

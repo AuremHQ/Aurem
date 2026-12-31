@@ -1942,51 +1942,33 @@ class LoopEngine:
                         # guaranteed to truncate. The user gets an
                         # explicit message; the per_file_diag row
                         # captures the reason for audit.
-                        _HUGE_FILE_BYTES = 96_000  # ~30K output tokens
-                        if _cur_bytes > _HUGE_FILE_BYTES:
-                            logger.warning(
-                                "[parliament] file %s is %d bytes — "
-                                "exceeds single-pass rewrite ceiling "
-                                "(%d B). Skipping with graceful message.",
-                                path, _cur_bytes, _HUGE_FILE_BYTES,
-                            )
-                            try:
-                                await self.db.loop_run_log.insert_one({
-                                    "loop_id":     self.loop_id,
-                                    "user_id":     self.user_id,
-                                    "project_id":  self.project_id,
-                                    "kind":        "executor_file_too_large",
-                                    "path":        path,
-                                    "bytes":       _cur_bytes,
-                                    "ceiling":     _HUGE_FILE_BYTES,
-                                    "ts":          _iso(),
-                                    "created_at":  _now(),
-                                })
-                            except Exception:
-                                pass
+                        # 2026-12-30 root-fix (all users): a large file
+                        # is no longer skipped. Targeted SEARCH/REPLACE
+                        # patch mode — model output stays small, server
+                        # applies blocks to the real content below.
+                        from services.large_file_patch import (
+                            HUGE_FILE_BYTES as _HUGE_FILE_BYTES,
+                            build_patch_task as _build_patch_task,
+                        )
+                        _patch_mode = _cur_bytes > _HUGE_FILE_BYTES
+                        if _patch_mode:
+                            _out_budget = 8_000
                             await self._emit(
                                 LoopState.EXECUTING, "execute",
                                 step=2, total_steps=5,
                                 message=(
                                     f"{path} is {_cur_bytes // 1024} KB — "
-                                    f"too large for single-pass edit "
-                                    f"(cap {_HUGE_FILE_BYTES // 1024} KB). "
-                                    f"Narrow the plan to touch smaller "
-                                    f"files or split this one."
-                                ),
+                                    "using targeted patch mode."),
                                 data={"file": path,
-                                      "sub_step": "file_too_large",
-                                      "bytes": _cur_bytes,
-                                      "ceiling_bytes": _HUGE_FILE_BYTES},
+                                      "sub_step": "large_file_patch",
+                                      "bytes": _cur_bytes},
                             )
-                            await self._narrate(
-                                step="execute", tone="danger",
-                                text=(f"{path} too large ({_cur_bytes // 1024}KB"
-                                      f">{_HUGE_FILE_BYTES // 1024}KB) — split it"),
-                                correlation_id=f"execute:{path}",
-                            )
-                            return None
-                        task_text = (
+                        task_text = _build_patch_task(
+                            path=path, current=current,
+                            user_message=self.user_message,
+                            plan_title=plan_title,
+                            plan_bullets=plan_bullets,
+                        ) if _patch_mode else (
                             f"USER REQUEST:\n{self.user_message}\n\n"
                             f"APPROVED PLAN:\n{plan_title}\n{plan_bullets}\n\n"
                             # Iter 333 Phase 1 + Iter 367 Phase 2:
@@ -2120,6 +2102,25 @@ class LoopEngine:
                                 correlation_id=f"execute:{path}",
                             )
                             return None
+                        if _patch_mode and result.get("status") == "success" and result.get("output"):
+                            try:
+                                from services.large_file_patch import (
+                                    apply_patch_blocks as _apply_patch,
+                                )
+                                result = {**result, "output": _apply_patch(
+                                    current, result["output"])}
+                            except ValueError as _pe:
+                                logger.warning(
+                                    "[parliament] large-file patch rejected "
+                                    "for %s: %s", path, _pe)
+                                await self._emit(
+                                    LoopState.EXECUTING, "execute",
+                                    step=2, total_steps=5,
+                                    message=f"Patch for {path} did not apply cleanly — retrying.",
+                                    data={"file": path,
+                                          "sub_step": "large_file_patch_rejected"},
+                                )
+                                return None
                         if result.get("status") == "success" and result.get("output"):
                             # ── Iter 318 · Bug 1a — post-emission ban ──
                             # Even after the strict prompt, an LLM may

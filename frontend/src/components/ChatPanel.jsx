@@ -4392,7 +4392,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
         if (typeof f === "string") {
           out += `- \`${f}\`\n`;
         } else if (f && typeof f === "object") {
-          const path = f.path || f.file || "";
+          const path = f.path || f.file || f.filepath || "";
           const action = f.action ? ` _(${f.action})_` : "";
           const reason = f.reason ? ` — ${f.reason}` : "";
           out += `- \`${path}\`${action}${reason}\n`;
@@ -6231,6 +6231,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       {showPlanCard && (
         <div className="chat-inline-card">
           <PlanApprovalCard
+            plan={loopPlan}
             onApprove={handleApprovePlan}
             onCancel={handleCancelPlan}
             expiresAt={loopExpiresAt}

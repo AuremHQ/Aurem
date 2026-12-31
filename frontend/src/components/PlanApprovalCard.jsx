@@ -14,7 +14,7 @@ import React from "react";
 import { Check, X, Sparkles, Clock } from "lucide-react";
 import { useExpiryCountdown, formatCountdown } from "../hooks/useExpiryCountdown";
 
-export default function PlanApprovalCard({ onApprove, onCancel, disabled, expiresAt }) {
+export default function PlanApprovalCard({ plan, onApprove, onCancel, disabled, expiresAt }) {
   const secondsLeft = useExpiryCountdown(expiresAt);
   // Round-2 PR (P0-3) — same ~65s race-window guard as ShipPendingCard.
   const expired = secondsLeft != null && secondsLeft <= 0;
@@ -61,6 +61,19 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
         Review the plan above. ORA will only start writing files once you
         approve. You can cancel any time before Step 2 begins.
       </div>
+      {(() => {
+        const raw = [...(plan?.files_to_change || []), ...(plan?.files || [])];
+        const files = [...new Set(raw.map((f) =>
+          typeof f === "string" ? f : (f?.path || f?.file || f?.filepath || "")
+        ).filter(Boolean))];
+        return (
+          <div data-testid="plan-approval-files" style={{ fontSize: 11.5, color: "var(--text-dim, #c2c9d6)", lineHeight: 1.55 }}>
+            {files.length
+              ? <>Files ({files.length}): {files.join(", ")}</>
+              : "Files: decided during execution from the plan steps."}
+          </div>
+        );
+      })()}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button
           type="button"
