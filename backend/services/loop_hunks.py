@@ -25,6 +25,17 @@ _ELISION = re.compile(
     r"(\.\.\.\s*unchanged|\[rest of|<!--\s*snip|rest of (the )?(file|existing))", re.IGNORECASE)
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 DEFAULT_MAX_CHARS = 24_000
+# 2026-12-31 SPG live: hunk patching only ran above 96KB, so a 1191-line
+# file (~40KB) was whole-file rewritten — 1798 lines changed for a small
+# wiring edit, then ship blocked. An existing file this large is edited
+# by SEARCH/REPLACE hunk, never rewritten whole.
+LARGE_FILE_BYTES = 16_000
+
+
+def should_hunk_patch(current: str | None) -> bool:
+    """True when an existing file is large enough that a whole-file
+    rewrite is the wrong tool — targeted hunks only."""
+    return bool(current) and len(current) > LARGE_FILE_BYTES
 
 # 2026-12-31 SPG live: a small patch on a 1191-line file became a whole-file
 # rewrite (1798 changed lines) and nothing shipped. Above BIG_FILE_LINES a

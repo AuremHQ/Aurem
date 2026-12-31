@@ -274,6 +274,27 @@ def _is_key_name_value(value: str) -> bool:
             return False  # long letter+digit mix looks random, not a word
     return True
 
+_STORAGE_KEY_SEGMENTS: frozenset[str] = frozenset({
+    "token", "key", "secret", "password", "auth", "session",
+    "access", "refresh", "user", "id", "name", "storage",
+})
+
+
+def _is_storage_key_name(value: str) -> bool:
+    """True for a storage/preference KEY NAME like 'spg_refresh_token'.
+
+    2026-12-31 SPG live: _keyRefreshToken = 'spg_refresh_token' was
+    blocked as a hardcoded secret — the value is the name of the slot
+    the token is stored in, not a token. A snake/kebab identifier made
+    of plain words, one of them a key-ish word, is a name; a real
+    secret value is high-entropy and does not read as words."""
+    v = (value or "").strip()
+    if not re.fullmatch(r"[a-z][a-z0-9]*(?:[_-][a-z0-9]+)+", v):
+        return False
+    segments = re.split(r"[_-]", v)
+    return any(seg in _STORAGE_KEY_SEGMENTS for seg in segments) and all(
+        seg.isalpha() or seg.isdigit() for seg in segments)
+
 
 def _is_placeholder_value(value: str) -> bool:
     v = (value or "").strip().lower()
@@ -452,6 +473,10 @@ def scan_text(
             ):
                 continue
             m = pattern.search(line)
+            if m and name in _GENERIC_SECRET_RULES:
+                _val = _quoted_value(m.group(0))
+                if _val is not None and _is_storage_key_name(_val):
+                    continue
             if m:
                 sev = severity
                 extra: dict = {}
