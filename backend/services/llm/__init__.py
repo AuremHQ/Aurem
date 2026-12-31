@@ -46,6 +46,7 @@ from .openrouter_client import (
     _DEFAULT_FREE_MODELS,
     _free_fallback_models,
     _is_fallback_worthy,
+    _parse_openrouter_account_block,
     _retryable,
     _retry_delay,
     call_openrouter_model,
@@ -65,6 +66,8 @@ from .openrouter_client import (
 # `_load_groq_house_rules()` reading the real path.
 from .groq_client import (
     _GROQ_MODEL,
+    _GROQ_AVAILABLE_MODELS,
+    _groq_model_candidates,
     _GROQ_HOUSE_RULES_PATH,
     _load_groq_house_rules,
     _groq_key,
@@ -112,6 +115,9 @@ from ._state import (
     _set_last_provider,
     get_last_provider,
     reset_last_provider,
+    _set_last_llm_failure,
+    get_last_llm_failure,
+    clear_last_llm_failure,
     _LONGCAT_LAST_PROBE,
 )
 from contextvars import ContextVar  # noqa: F401 — kept for existing `llm.ContextVar` external access

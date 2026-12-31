@@ -120,6 +120,44 @@ def reset_last_provider() -> None:
     shared, only the ContextVar copy semantics break parent-child
     propagation of `ContextVar.set` calls)."""
     _last_provider_ctx.set(_new_provenance_slot())
+    _last_llm_failure_ctx.set(None)
+
+
+# ═══ Last chain-failure reason (2026-12-31) ═══════════════════════
+# When the whole provider chain dies (e.g. OpenRouter workspace daily
+# budget exhausted -> 403 on every model, then direct providers also
+# fail), the transports return "" / raise and the user used to see
+# only a generic "unavailable / empty response". The transport now
+# records the REAL, secret-free reason here (budget + reset time) so
+# the layer that builds the user-facing error (plan generation via
+# _meta) can say what actually happened. ContextVar-scoped like the
+# provenance slot: concurrent requests never see each other's reason.
+_last_llm_failure_ctx: ContextVar[dict | None] = ContextVar(
+    "aurem_last_llm_failure",
+    default=None,
+)
+
+
+def _set_last_llm_failure(message: str, *, kind: str = "",
+                          reset_at: str = "", status: int | None = None) -> None:
+    msg = " ".join(str(message or "").split())[:300]
+    if not msg:
+        return
+    _last_llm_failure_ctx.set({
+        "message": msg,
+        "kind": str(kind or "")[:40],
+        "reset_at": str(reset_at or "")[:64],
+        "status": status,
+    })
+
+
+def get_last_llm_failure() -> dict | None:
+    slot = _last_llm_failure_ctx.get()
+    return dict(slot) if slot else None
+
+
+def clear_last_llm_failure() -> None:
+    _last_llm_failure_ctx.set(None)
 
 
 # ═══ LongCat probe snapshot ═════════════════════════════════════

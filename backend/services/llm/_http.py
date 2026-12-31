@@ -111,9 +111,16 @@ def get_shared_groq_client(api_key: str, timeout: float = 30.0):
     from groq import AsyncGroq
 
     timeout = float(timeout)
+    # 2026-12-31 — Groq sits behind Cloudflare: requests without a
+    # User-Agent get 1010 (browser_signature_banned); with one, 200.
+    # The SDK default UA is not guaranteed on every transport, so pin
+    # ours explicitly.
     return _get_or_create(
         ("groq", api_key, timeout),
-        lambda: AsyncGroq(api_key=api_key, timeout=timeout),
+        lambda: AsyncGroq(
+            api_key=api_key, timeout=timeout,
+            default_headers={"User-Agent": "Aurem/1.0 (+https://auremcto.com)"},
+        ),
     )
 
 

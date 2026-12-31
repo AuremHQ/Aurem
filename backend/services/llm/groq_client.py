@@ -4,7 +4,9 @@ Session D · D-2b (LLM Split Phase 4, 2026-02) — extracted from
 `services/llm/__init__.py`. Owns:
 
   • `_GROQ_MODEL` — env-configurable model slug
-    (default `llama-3.3-70b-versatile`)
+    (default `openai/gpt-oss-120b`; the old
+    `llama-3.3-70b-versatile` default 404s model_not_found on the
+    live account — proven 2026-12-31)
   • `_GROQ_HOUSE_RULES_PATH` — filesystem path to
     `backend/prompts/groq_house_rules.md`
   • `_load_groq_house_rules()` — cached read of the identity prompt
@@ -48,7 +50,39 @@ logger = logging.getLogger(__name__)
 # OpenRouter — so a credit-stuffing attack on OpenRouter, an
 # OpenRouter outage, or a "global free-tier 429 storm" still gets the
 # user a response. Active only when GROQ_API_KEY is set.
-_GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+# 2026-12-31 — live account check: llama-3.3-70b-versatile is NOT on
+# this Groq account (404 model_not_found), so the emergency net died
+# exactly when OpenRouter's daily budget ran out. Available text
+# models on the account: openai/gpt-oss-120b, qwen/qwen3.8-27b,
+# openai/gpt-oss-20b. Default = strongest available; env override
+# (GROQ_MODEL) still wins as FIRST try, and a model_not_found rotates
+# to the next available model instead of killing the chain — so even
+# a stale env pin cannot break the net again.
+_GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+_GROQ_AVAILABLE_MODELS = [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+]
+
+
+def _groq_model_candidates() -> list[str]:
+    raw = os.getenv("GROQ_FALLBACK_MODELS", "").strip()
+    extra = ([m.strip() for m in raw.split(",") if m.strip()]
+             if raw else list(_GROQ_AVAILABLE_MODELS))
+    out: list[str] = []
+    for m in [_GROQ_MODEL] + extra:
+        if m and m not in out:
+            out.append(m)
+    return out
+
+
+def _is_groq_model_not_found(exc: Exception) -> bool:
+    status = getattr(exc, "status_code", None)
+    code = str(getattr(exc, "code", "") or "")
+    text = str(exc).lower()
+    return (code == "model_not_found" or "model_not_found" in text
+            or (status == 404 and "model" in text))
 
 
 _GROQ_HOUSE_RULES_PATH = os.path.join(
@@ -128,16 +162,37 @@ async def _call_groq(
     msgs = ([{"role": "system", "content": effective_system}]
             + messages) if effective_system else messages
     _t0 = time.monotonic()
-    completion = await client.chat.completions.create(
-        model=_GROQ_MODEL,
-        messages=msgs,
-        max_tokens=max_tokens,
-        temperature=temperature,
-        # 2026-09-08 — see call_openrouter_model's matching comment
-        # (QA regression Result 3 — degeneration-loop fix).
-        frequency_penalty=float(os.getenv("LLM_FREQUENCY_PENALTY", "0.4")),
-    )
+    # 2026-12-31 — model_not_found rotates to the next account-
+    # available Groq model; any other error still raises loud.
+    completion = None
+    served_model = _GROQ_MODEL
+    candidates = _groq_model_candidates()
+    for idx, cand in enumerate(candidates):
+        try:
+            completion = await client.chat.completions.create(
+                model=cand,
+                messages=msgs,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                # 2026-09-08 — see call_openrouter_model's matching comment
+                # (QA regression Result 3 — degeneration-loop fix).
+                frequency_penalty=float(os.getenv("LLM_FREQUENCY_PENALTY", "0.4")),
+            )
+            served_model = cand
+            break
+        except Exception as e:
+            if _is_groq_model_not_found(e) and idx + 1 < len(candidates):
+                logger.warning(
+                    "Groq model %r not found on this account — trying %r",
+                    cand, candidates[idx + 1],
+                )
+                continue
+            raise
     _latency_ms = (time.monotonic() - _t0) * 1000
+    # Provenance = the model that ACTUALLY served (rotation-aware);
+    # callers must not overwrite this with the configured default.
+    from ._state import _set_last_provider
+    _set_last_provider("groq", served_model)
     content = (completion.choices[0].message.content or "").strip()
     # Iter 427 — record whether Groq cut the reply off at the output cap.
     from ._state import _set_finish_reason
@@ -157,7 +212,7 @@ async def _call_groq(
         } if usage else {}
         from services.loop_token_ledger import log_real_usage
         await log_real_usage(
-            _GROQ_MODEL, usage_dict, provider="groq", feature=feature,
+            served_model, usage_dict, provider="groq", feature=feature,
             latency_ms=_latency_ms, status="ok",
         )
     except Exception as _e:                                    # noqa: BLE001
