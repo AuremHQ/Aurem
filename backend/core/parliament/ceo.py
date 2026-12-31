@@ -239,6 +239,8 @@ class CEO:
             "digit, 0/1/2).  No explanation, no JSON, no commentary."
         )
         usr = f"TASK:\n{task[:1500]}\n\nCANDIDATES:\n{choices_text}"
+        # Counted so the Maxx call budget (Phase 4) reports real LLM calls.
+        context["_ceo_llm_calls"] = int(context.get("_ceo_llm_calls") or 0) + 1
         content, _ms, err = await _ceo_judge_call_with_rescue(
             system=sys, user=usr, max_tokens=8,
             user_id=context.get("user_id"),
@@ -249,6 +251,7 @@ class CEO:
                 "n_candidates": len(candidates),
                 "task_type":  context.get("task_type"),
             },
+            allow_rescue=not context.get("no_ceo_rescue"),
         )
         if err:
             logger.warning("CEO judge LLM error: %s", err)
@@ -267,6 +270,7 @@ async def _ceo_judge_call_with_rescue(
     *, system: str, user: str, max_tokens: int,
     user_id: Optional[str], temperature: float,
     trace_metadata: dict,
+    allow_rescue: bool = True,
 ) -> tuple[str, float, Optional[str]]:
     """CEO judge LLM call with optional DeepSeek rescue.
 
@@ -300,7 +304,9 @@ async def _ceo_judge_call_with_rescue(
         session_id=trace_metadata.get("trace_id"), cache_system=True,
     )
 
-    if not CEO_RESCUE_ENABLED:
+    # Phase 4 (ORA speed plan): inside the Maxx call budget the rescue would
+    # be a 5th call, so the caller turns it off (allow_rescue=False).
+    if not CEO_RESCUE_ENABLED or not allow_rescue:
         async with agent_call_context("ceo"), _cache_ctx:
             return await _llm_call_mod._llm_call_protected(
                 system=system, user=user, max_tokens=max_tokens,
