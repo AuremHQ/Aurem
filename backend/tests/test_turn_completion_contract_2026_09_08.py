@@ -140,7 +140,7 @@ class TestTurnEndsOnlyInThreeStates:
              patch("services.orchestrator.list_tools",
                    new=AsyncMock(side_effect=empty_upstream_list)), \
              patch("services.orchestrator.extract_tool_calls",
-                   side_effect=lambda c: []):
+                   side_effect=lambda c, **_kw: []):
             result = await chat_with_tools(
                 prompt="scan the whole repo and list every file",
                 jwt_token="fake", user_id="u1", project_id="p1",
@@ -355,7 +355,7 @@ class TestFalseSuccessImpossible:
              patch("services.orchestrator.invoke_local_tool",
                    new=AsyncMock(side_effect=fake_tool)), \
              patch("services.orchestrator.extract_tool_calls",
-                   side_effect=lambda c: (
+                   side_effect=lambda c, **_kw: (
                        [{"tool": "list_repo_files", "args": {"path": "."}}]
                        if "tool_call" in c else []
                    )):
