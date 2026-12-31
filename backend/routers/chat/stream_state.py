@@ -32,7 +32,7 @@ class StreamState:
     pid_stream: str
     # P0 audit fix (2026-11-25, D1/D2) — validated X-Client-TZ value
     # read by chat_stream(); threaded to resolve_pre_llm() (casual
-    # clock), _advisor_panel (advisor clock) and chat_with_tools()
+    # clock), _advisor_panel (advisor clock) and chat_with_tools
     # (base-system clock). None → env / Toronto fallback in
     # build_runtime_context.
     user_tz: Optional[str] = None
