@@ -3,8 +3,10 @@
 Old behaviour: a file above the single-pass output ceiling is skipped
 ("file_too_large"). New (flag LOOP_HUNK_PATCH, default OFF): send the model
 only the relevant slice, take back SEARCH/REPLACE hunks, apply them on an
-exact unique match, retry once with a wider fresh slice, and never accept a
-result that breaks Python syntax or contains elision placeholders.
+exact unique match, and never accept a result that breaks Python syntax,
+unbalances delimiters, or contains elision placeholders. A truncated
+reply retries with a smaller slice and a single-smallest-hunk ask; a
+SEARCH miss retries once wider.
 
 Also: real "Files" lists derived from content / unified-diff headers.
 """
@@ -28,6 +30,56 @@ def is_enabled() -> bool:
     return os.environ.get("LOOP_HUNK_PATCH", "").strip().lower() in ("1", "true")
 
 
+_BRACE_EXTS = (".dart", ".ts", ".tsx", ".js", ".jsx", ".java", ".kt",
+               ".swift", ".go", ".rs", ".c", ".h", ".cpp", ".cs", ".php")
+
+
+def _delimiters_balanced(src: str) -> bool:
+    """{} () [] balance, ignoring strings and // /* */ comments.
+    A rewrite cut off mid-structure fails this; a complete file passes."""
+    stack: list[str] = []
+    pairs = {"}": "{", ")": "(", "]": "["}
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            if j < 0:
+                return False
+            i = j + 2
+            continue
+        if c in "\"'`":
+            j = i + 1
+            while j < n and src[j] != c:
+                j += 2 if src[j] == "\\" else 1
+            if j >= n:
+                return False
+            i = j + 1
+            continue
+        if c in "{([":
+            stack.append(c)
+        elif c in pairs:
+            if not stack or stack[-1] != pairs[c]:
+                return False
+            stack.pop()
+        i += 1
+    return not stack
+
+
+def reply_truncated(text: str | None) -> bool:
+    """True when a hunk reply was cut off mid-block (SEARCH opened but
+    its REPLACE never closed). 2026-12-31 SPG live: generation truncated
+    even small helpers; the old retry widened the slice, making the next
+    truncation more likely, not less."""
+    if not isinstance(text, str) or not text:
+        return False
+    return text.count("<<<<<<< SEARCH") > text.count(">>>>>>> REPLACE")
+
+
 def needs_patch_fallback(current: str, output: str | None) -> bool:
     """True when a whole-file rewrite came back truncated/elided.
 
@@ -42,6 +94,12 @@ def needs_patch_fallback(current: str, output: str | None) -> bool:
     if not output:
         return True
     if len(output) < 0.30 * len(current):
+        return True
+    if reply_truncated(output):
+        return True
+    # Cut off mid-structure: original balanced, rewrite not. Catches the
+    # ~50%-truncated rewrite the 0.30 shrink rule alone let through.
+    if _delimiters_balanced(current) and not _delimiters_balanced(output):
         return True
     return bool(_ELISION.search(output)) and not _ELISION.search(current)
 
@@ -206,6 +264,9 @@ def _acceptable(path: str, original: str, result: HunkResult) -> str | None:
         return "output contains an elision placeholder"
     if path.endswith(".py") and not _py_ok(result.content):
         return "result is not valid Python"
+    if (path.endswith(_BRACE_EXTS) and _delimiters_balanced(original)
+            and not _delimiters_balanced(result.content)):
+        return "result has unbalanced delimiters (truncated?)"
     return None
 
 
@@ -218,26 +279,50 @@ def _py_ok(src: str) -> bool:
 
 
 async def _attempt(current: str, task: str, path: str, llm: LLMCall,
-                   window: tuple[int, int, str], note: str) -> tuple[str | None, str]:
+                   window: tuple[int, int, str],
+                   note: str) -> tuple[str | None, str, bool]:
+    """(content, reject reason, reply was truncated)."""
     try:
         reply = await llm(_prompt(path, task, window, note))
     except Exception:  # noqa: BLE001 - a provider failure is "no patch", not a crash
-        return None, "model call failed"
+        return None, "model call failed", False
+    if reply_truncated(reply):
+        return None, "reply truncated mid-hunk", True
     result = apply_hunks(current, parse_hunks(reply))
     why = _acceptable(path, current, result)
-    return (None, why) if why else (result.content, "")
+    return (None, why, False) if why else (result.content, "", False)
 
 
 async def patch_large_file(current: str, task: str, path: str, llm: LLMCall,
                            max_chars: int = DEFAULT_MAX_CHARS) -> str | None:
     """New full file content, or None if it could not be patched safely.
-    Attempt 1: tight slice. Attempt 2 (once): wider fresh slice + the reason
-    the first attempt failed."""
-    out, why = await _attempt(current, task, path, llm,
-                              select_window(current, task, 20, max_chars), "")
+
+    Attempt 1: tight slice. Then, by failure kind:
+    - truncated / no hunks: retry SMALLER (half, then quarter slice) and
+      ask for the single smallest hunk — a wider slice only truncates
+      again (2026-12-31 SPG live).
+    - SEARCH not found / ambiguous: one wider fresh slice, as before.
+    Bounded at 3 attempts; a truncated or unbalanced result is never
+    returned, so ship stays blocked on bad generation."""
+    out, why, truncated = await _attempt(
+        current, task, path, llm, select_window(current, task, 20, max_chars), "")
     if out is not None:
         return out
+    if truncated or "no SEARCH/REPLACE hunks" in why:
+        for ctx, cap in ((8, max(2_000, max_chars // 2)),
+                         (3, max(1_000, max_chars // 4))):
+            note = (f"Your previous attempt was rejected: {why}. "
+                    "Reply with the single smallest SEARCH/REPLACE hunk "
+                    "that makes progress, nothing else.\n")
+            out, why, truncated = await _attempt(
+                current, task, path, llm,
+                select_window(current, task, ctx, cap), note)
+            if out is not None:
+                return out
+            if not truncated and "no SEARCH/REPLACE hunks" not in why:
+                break
+        return None
     note = f"Your previous attempt was rejected: {why}. Try again.\n"
-    out, _ = await _attempt(current, task, path, llm,
-                            select_window(current, task, 60, max_chars), note)
+    out, _, _ = await _attempt(current, task, path, llm,
+                               select_window(current, task, 60, max_chars), note)
     return out
