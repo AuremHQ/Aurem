@@ -77,6 +77,15 @@ async def _release_link_claim(db, pid: str, uid: str, token: str) -> None:
         {"$unset": {"aurem_deploy_link_claim": "", "aurem_deploy_link_claim_at": ""}})
 
 
+async def _require_linked(db, project: dict) -> str:
+    """ensure_linked(create=True) as a plain str: never None, so no caller can
+    hand an unlinked project's missing id to the deployer client."""
+    dpid = await ensure_linked(db, project)
+    if not dpid:
+        raise AuremDeployError("This project is not linked to Aurem Deploy yet.", 409)
+    return dpid
+
+
 async def ensure_linked(db, project: dict, create: bool = True) -> str | None:
     """Deployer project id for this Ora project, creating it at most once.
 
@@ -259,6 +268,8 @@ async def _link_as_owner(db, pid: str, uid: str, token: str, fresh: dict,
         if org_id:
             await client.register_seat(org_id, uid, await _seat_plan(db, uid))
             seat = uid
+        if name is None:  # unreachable: create=True re-raises above; keeps the type honest
+            raise AuremDeployError("This project's repository can't be deployed with Aurem Deploy.", 422)
         match = await client.create_project(name, repo_url, branch, seat=seat)
     dpid = _valid_deployer_id(match.get("id"))
     if not dpid:
@@ -349,10 +360,12 @@ async def start_deploy(db, project: dict) -> tuple[dict, bool]:
     the project row, so two clicks (or two tabs) cannot trigger two deploys.
     """
     pid, uid = project.get("project_id"), project.get("user_id")
+    if not isinstance(pid, str) or not isinstance(uid, str):
+        raise AuremDeployError("Project not found.", 404)
     active = await _find_active(db, pid, uid)
     if active:
         return active, False
-    dpid = await ensure_linked(db, project)
+    dpid = await _require_linked(db, project)
     proj_filter = {"project_id": pid, "user_id": uid}
     deadline = time.monotonic() + DEPLOY_WAIT_S
     token = uuid.uuid4().hex
@@ -563,6 +576,8 @@ async def list_deploy_history(db, project: dict, limit: int = 20) -> list[dict]:
     Any deployer failure is best-effort - Ora's rows still return.
     """
     pid, uid = project.get("project_id"), project.get("user_id")
+    if not isinstance(pid, str) or not isinstance(uid, str):
+        raise AuremDeployError("Project not found.", 404)
     ora_rows = await db.aurem_deploys.find(
         {"project_id": pid, "user_id": uid}, {"_id": 0}
     ).sort("created_at", -1).limit(limit).to_list(limit)
@@ -583,9 +598,9 @@ async def list_deploy_history(db, project: dict, limit: int = 20) -> list[dict]:
     for row in deployer_rows:
         if not isinstance(row, dict):
             continue
-        view = _deployer_deploy_view(row, pid)
-        if view and view["deploy_id"] not in views:
-            views[view["deploy_id"]] = view
+        dview = _deployer_deploy_view(row, pid)
+        if dview and dview["deploy_id"] not in views:
+            views[dview["deploy_id"]] = dview
     merged = list(views.values()) + anonymous
     merged.sort(key=lambda v: (_parse_ts(v.get("created_at")) or 0.0,
                                str(v.get("deploy_id") or "")), reverse=True)
@@ -635,7 +650,7 @@ async def list_domains(db, project: dict, create: bool = False) -> list[dict]:
 
 
 async def add_domain(db, project: dict, domain: str) -> dict:
-    dpid = await ensure_linked(db, project)
+    dpid = await _require_linked(db, project)
     row = await client.add_project_domain(dpid, domain)
     view = public_domain_view(row)
     if view is None:
@@ -644,7 +659,7 @@ async def add_domain(db, project: dict, domain: str) -> dict:
 
 
 async def verify_domain(db, project: dict, domain_id: str) -> dict:
-    dpid = await ensure_linked(db, project)
+    dpid = await _require_linked(db, project)
     out = await client.verify_project_domain(dpid, domain_id)
     return {"verified": bool(out.get("verified")),
             "reason": clean_text(out.get("reason"), 64) if isinstance(out.get("reason"), str) else None,
@@ -670,12 +685,12 @@ async def list_secret_keys(db, project: dict, create: bool = False) -> list[str]
 
 
 async def set_secret(db, project: dict, key: str, value: str) -> list[str]:
-    dpid = await ensure_linked(db, project)
+    dpid = await _require_linked(db, project)
     await client.set_project_env(dpid, key, value)
     return await list_secret_keys(db, project)
 
 
 async def delete_secret(db, project: dict, key: str) -> list[str]:
-    dpid = await ensure_linked(db, project)
+    dpid = await _require_linked(db, project)
     await client.delete_project_env(dpid, key)
     return await list_secret_keys(db, project)
