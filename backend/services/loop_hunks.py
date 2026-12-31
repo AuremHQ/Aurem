@@ -28,6 +28,24 @@ def is_enabled() -> bool:
     return os.environ.get("LOOP_HUNK_PATCH", "").strip().lower() in ("1", "true")
 
 
+def needs_patch_fallback(current: str, output: str | None) -> bool:
+    """True when a whole-file rewrite came back truncated/elided.
+
+    2026-12-30 live: a medium file's rewrite shrank implausibly, passed
+    EXECUTE, then VERIFY integrity_guard byte_count rejected it and
+    self-heal repeated the same whole rewrite. Catch it in EXECUTE and
+    switch to targeted SEARCH/REPLACE instead. New files (no current
+    content) never need patch fallback — there is nothing to patch.
+    """
+    if not current:
+        return False
+    if not output:
+        return True
+    if len(output) < 0.30 * len(current):
+        return True
+    return bool(_ELISION.search(output)) and not _ELISION.search(current)
+
+
 def parse_hunks(text: str | None) -> list[tuple[str, str]]:
     if not isinstance(text, str):
         return []

@@ -2088,6 +2088,10 @@ class LoopEngine:
                                 timeout=PER_FILE_TIMEOUT_S,
                             )
                         except asyncio.TimeoutError:
+                            if current:
+                                _hp = await self._try_hunk_patch(path, current, force=True)
+                                if _hp is not None:
+                                    return _hp
                             logger.warning(
                                 "[parliament] file %s timed out (>%ds) — skipping",
                                 path, PER_FILE_TIMEOUT_S,
@@ -2129,6 +2133,15 @@ class LoopEngine:
                             )
                             return None
                         if result.get("status") == "success" and result.get("output"):
+                            # 2026-12-30 live: truncated rewrite passed
+                            # EXECUTE, died in VERIFY byte_count, self-heal
+                            # repeated the same rewrite. Switch to patch.
+                            from services.loop_hunks import needs_patch_fallback
+                            if needs_patch_fallback(current, result.get("output")):
+                                _hp = await self._try_hunk_patch(path, current, force=True)
+                                if _hp is not None:
+                                    return _hp
+                                return None
                             # ── Iter 318 · Bug 1a — post-emission ban ──
                             # Even after the strict prompt, an LLM may
                             # still emit placeholders. Grep the content
@@ -2255,6 +2268,12 @@ class LoopEngine:
                                 result.get("reasoning")
                                 or "Monthly task budget reached."
                             )
+                        # manual_review / no usable content on an existing
+                        # file → targeted patch fallback before giving up.
+                        if current:
+                            _hp = await self._try_hunk_patch(path, current, force=True)
+                            if _hp is not None:
+                                return _hp
                         # manual_review or fail → skip this file; verify
                         # phase will surface anything else that breaks.
                         logger.warning(
@@ -2473,11 +2492,15 @@ class LoopEngine:
         logger.info("[loop %s] EXECUTE DONE — %d files in submitted_files",
                     self.loop_id, len(generated))
 
-    async def _try_hunk_patch(self, path: str, current: str) -> dict | None:
+    async def _try_hunk_patch(self, path: str, current: str,
+                              force: bool = False) -> dict | None:
         """Phase 2 — hunk-patch a file above the single-pass ceiling.
-        Returns {"path", "content"} or None (flag off / could not patch)."""
+        Returns {"path", "content"} or None (flag off / could not patch).
+        force=True is the failure fallback (2026-12-30 live): a whole-file
+        rewrite already truncated/timed out, so targeted patching is the
+        recovery path for every user, not a flag-gated experiment."""
         from services import loop_hunks as _hunks
-        if not _hunks.is_enabled():
+        if not force and not _hunks.is_enabled():
             return None
         from core.parliament import Parliament
         from services.loop_execute import PER_FILE_TIMEOUT_S
@@ -2498,7 +2521,7 @@ class LoopEngine:
             return None
         await self._narrate(
             step="execute", tone="pending",
-            text=f"Patched {path} with targeted edits (file too large to rewrite)",
+            text=f"Patched {path} with targeted edits",
             correlation_id=f"execute:{path}")
         return {"path": path, "content": new}
 

@@ -244,65 +244,79 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
     # Iter 349 — hard 30s cap on the LLM call itself so a hung provider
     # fails fast with a clear message instead of eating the 120s phase
     # budget while the user watches "Generating plan…" (PROD P0).
-    try:
-        meta = await asyncio.wait_for(
-            call_llm_with_meta(sys_msg, user_message,
-                               review_mode="pro",
-                               mode="loop_plan",
-                               feature="Loop Planning"),
-            timeout=PLAN_LLM_TIMEOUT_S,
+    # 2026-12-30 live: planner non-JSON / empty / zero-file plans for a
+    # code-fix task failed (or were labelled read-only) with NO retry.
+    # One repair retry: tell the model exactly what was wrong and ask
+    # again for strict JSON with the real files. Cost-cap never retries.
+    from services.loop_intent import detect_read_only_intent
+    _is_read_only, _ = detect_read_only_intent(user_message)
+    plan = None
+    _repair = ""
+    for _attempt in range(2):
+        try:
+            meta = await asyncio.wait_for(
+                call_llm_with_meta(sys_msg, user_message + _repair,
+                                   review_mode="pro",
+                                   mode="loop_plan",
+                                   feature="Loop Planning"),
+                timeout=PLAN_LLM_TIMEOUT_S,
+            )
+        except asyncio.TimeoutError:
+            raise RuntimeError(
+                f"Plan LLM call timed out after {PLAN_LLM_TIMEOUT_S}s — the "
+                "model didn't respond in time. Try again, or rephrase with a "
+                "shorter request."
+            )
+        if isinstance(meta, dict) and meta.get("error_code") == "COST_CAP_REACHED":
+            raise _CostCapPaused(meta.get("error") or "Monthly task budget reached.")
+        _profile["llm_call_s"] = round(
+            _time.monotonic() - _t0 - _profile["graph_refresh_s"]
+            - _profile["repo_map_read_s"], 3,
         )
-    except asyncio.TimeoutError:
-        raise RuntimeError(
-            f"Plan LLM call timed out after {PLAN_LLM_TIMEOUT_S}s — the "
-            "model didn't respond in time. Try again, or rephrase with a "
-            "shorter request."
-        )
-    # 2026-08 hardening (F2) — additive: cost-cap breach comes back as a
-    # normal ok:False dict (see _meta.py), not an exception. Raise the
-    # distinguishable _CostCapPaused so start()'s except clause PAUSES
-    # (not fails) the loop.
-    if isinstance(meta, dict) and meta.get("error_code") == "COST_CAP_REACHED":
-        raise _CostCapPaused(meta.get("error") or "Monthly task budget reached.")
-    _profile["llm_call_s"] = round(
-        _time.monotonic() - _t0 - _profile["graph_refresh_s"]
-        - _profile["repo_map_read_s"], 3,
-    )
-    # 2026-12-30 live P0: a provider failure (ok=False, empty content)
-    # or a non-JSON reply used to fall through to a fabricated
-    # 1-bullet / 0-file "Unable to parse plan." card; Approve then
-    # executed nothing and the user was told no files changed.
-    # Surface the real error instead — a failed plan must fail loudly,
-    # never become an approvable empty plan.
-    if isinstance(meta, dict) and meta.get("ok") is False:
-        raise RuntimeError(
-            "Plan generation failed: "
-            + str(meta.get("error") or "the model provider returned an error")
-            + " Try again shortly."
-        )
-    content = (meta or {}).get("content", "").strip()
-    if not content:
-        raise RuntimeError(
-            "Plan generation failed: the model returned an empty "
-            "response. Try again shortly."
-        )
-    _t_jp0 = _time.monotonic()
-    plan = _parse_plan_content(content)
+        _problem = None
+        if isinstance(meta, dict) and meta.get("ok") is False:
+            _problem = ("Plan generation failed: "
+                        + str(meta.get("error") or "the model provider returned an error")
+                        + " Try again shortly.")
+        else:
+            content = ((meta or {}).get("content") or "").strip()
+            if not content:
+                _problem = ("Plan generation failed: the model returned an empty "
+                            "response. Try again shortly.")
+            else:
+                _t_jp0 = _time.monotonic()
+                plan = _parse_plan_content(content)
+                _profile["json_parse_s"] = round(_time.monotonic() - _t_jp0, 3)
+                if plan is None:
+                    _problem = ("Plan generation failed: the model returned a non-JSON "
+                                "plan that could not be parsed. Try again, or rephrase "
+                                "with a shorter request.")
+                elif (not _is_read_only and _attempt == 0
+                      and not (plan.get("files_to_change") or [])):
+                    # A code-fix task with zero files is not a read-only
+                    # report — the planner missed the files. Repair once;
+                    # a second zero-file plan is accepted as-is below.
+                    _problem = "zero_files_for_action_task"
+                    plan = None
+        if _problem is None:
+            break
+        if _attempt == 1:
+            if _problem == "zero_files_for_action_task":
+                plan = _parse_plan_content(content) or {}
+                break
+            raise RuntimeError(_problem)
+        _repair = ("\n\nREPAIR: your previous reply was not a usable plan "
+                   "(not strict JSON, empty, or no files_to_change for a "
+                   "code-fix task). Reply with ONLY the strict JSON object "
+                   "described above, including the exact files_to_change.")
     if plan is None:
-        raise RuntimeError(
-            "Plan generation failed: the model returned a non-JSON "
-            "plan that could not be parsed. Try again, or rephrase "
-            "with a shorter request."
-        )
+        raise RuntimeError("Plan generation failed: no usable plan. Try again shortly.")
     plan.setdefault("title", "Plan")
     if not isinstance(plan.get("files_to_change"), list):
         plan["files_to_change"] = []
     if not isinstance(plan.get("bullets"), list):
         plan["bullets"] = [str(plan["bullets"])] if plan.get("bullets") else []
     plan.setdefault("estimated_time", "?")
-    _profile["json_parse_s"] = round(
-        _time.monotonic() - _t_jp0, 3,
-    )
     _profile["total_s"] = round(_time.monotonic() - _t0, 3)
     # Attach the profile so the caller (`_do_plan`) can persist it.
     if isinstance(plan, dict):

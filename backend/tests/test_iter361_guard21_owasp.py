@@ -152,26 +152,62 @@ class TestAstDangerousCallGate:
         assert d["finding_count"] == 0, d["findings"]
 
 
-# ══════════════════════ B. LIVE INJECTION FUZZ ══════════════════════
+# ══════════════════════ B. INJECTION FUZZ (hermetic) ═══════════════
+# Default target is an IN-PROCESS app (real auth + notify-interest routers,
+# in-memory Mongo stand-in): CI never sends fuzz signups to a deployed
+# environment and never reads frontend/.env. A deployed target is opt-in
+# only, via ORA_OWASP_LIVE_URL (e.g. a throwaway staging host).
+_LIVE = os.environ.get("ORA_OWASP_LIVE_URL", "").strip().rstrip("/")
+
+
 def _api():
-    env = (BACKEND.parent / "frontend" / ".env").read_text()
-    for line in env.splitlines():
-        if line.startswith("REACT_APP_BACKEND_URL="):
-            return line.split("=", 1)[1].strip() + "/api/aurem-dev"
-    raise RuntimeError("no backend url")
+    """Base URL of an explicitly opted-in live target, or '' (= in-process)."""
+    return f"{_LIVE}/api/aurem-dev" if _LIVE else ""
 
 
-def _post(path, body):
+@pytest.fixture
+def _inproc_client():  # function scope: fresh db per test, so the per-IP signup limit never hides the handler
+    from fastapi import FastAPI
+    from starlette.testclient import TestClient
+
+    os.environ.setdefault("JWT_SECRET", "owasp-test-import-placeholder-xxxxxxxx")
+    from cto_services import auth as auth_mod
+    from cto_services import db as db_mod
+    from routers import auth as auth_router
+    from routers import notify_interest
+    from services import rate_limiter
+    from tests._aio_mongomock import AsyncMongoDB
+
+    mp = pytest.MonkeyPatch()
+    db = AsyncMongoDB("owasp")
+    mp.setattr(db_mod, "_db", db)
+    mp.setattr(auth_mod, "JWT_SECRET", "owasp-test-secret-xxxxxxxxxxxxxxxx")
+    # Rate limiting off so every hostile payload reaches the handler
+    # (otherwise 429 would hide the code path under test).
+    mp.setattr(rate_limiter, "_ENABLED", False)
+    app = FastAPI()
+    app.include_router(auth_router.router, prefix="/api/aurem-dev")
+    app.include_router(notify_interest.router, prefix="/api/aurem-dev")
+    client = TestClient(app, raise_server_exceptions=False)
+    client.db = db
+    yield client
+    mp.undo()
+
+
+def _post(path, body, client=None):
     """Returns (status, ctype, text). Never raises on HTTP error status."""
-    data = json.dumps(body).encode()
-    req = urllib.request.Request(
-        _api() + path, data=data, method="POST",
-        headers={"User-Agent": _UA, "Content-Type": "application/json"})
-    try:
-        r = urllib.request.urlopen(req, timeout=20)
-        return r.status, r.headers.get("Content-Type", ""), r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        return e.code, e.headers.get("Content-Type", ""), e.read().decode("utf-8", "replace")
+    if _LIVE:
+        data = json.dumps(body).encode()
+        req = urllib.request.Request(
+            _api() + path, data=data, method="POST",
+            headers={"User-Agent": _UA, "Content-Type": "application/json"})
+        try:
+            r = urllib.request.urlopen(req, timeout=20)
+            return r.status, r.headers.get("Content-Type", ""), r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get("Content-Type", ""), e.read().decode("utf-8", "replace")
+    r = client.post("/api/aurem-dev" + path, json=body)
+    return r.status_code, r.headers.get("content-type", ""), r.text
 
 
 def _assert_safe(status, ctype, text, payload):
@@ -186,34 +222,74 @@ def _assert_safe(status, ctype, text, payload):
 
 
 @pytest.mark.parametrize("payload", SQLI + XSS)
-def test_signup_fields_handle_injection(payload):
+def test_signup_fields_handle_injection(payload, _inproc_client):
     status, ctype, text = _post("/auth/signup",
                          {"email": f"fuzz+{abs(hash(payload)) % 9999}@x.io",
-                          "password": payload, "name": payload})
+                          "password": payload, "name": payload}, _inproc_client)
+    if not _LIVE:  # a 429 would mean the rate limit hid the handler: the test would prove nothing
+        assert status != 429, f"handler not reached for {payload!r}: {text[:120]}"
     _assert_safe(status, ctype, text, payload)
     assert "application/json" in ctype.lower(), \
         f"signup must respond JSON (inert), got {ctype!r}"
 
 
 @pytest.mark.parametrize("payload", XSS + CMDI)
-def test_notify_interest_handles_injection(payload):
+def test_notify_interest_handles_injection(payload, _inproc_client):
     status, ctype, text = _post("/notify-interest",
-                         {"tool": "bug-hunt", "email": payload, "repo": payload})
+                         {"tool": "bug-hunt", "email": payload, "repo": payload}, _inproc_client)
     _assert_safe(status, ctype, text, payload)
 
 
-def test_nosql_operator_injection_rejected_on_login():
+def test_nosql_operator_injection_rejected_on_login(_inproc_client):
     """A Mongo query-operator object in email must NOT be honoured as a
     query operator (auth bypass). Expect a rejection, never a token."""
     status, ctype, text = _post("/auth/login",
-                         {"email": {"$ne": None}, "password": {"$ne": None}})
+                         {"email": {"$ne": None}, "password": {"$ne": None}}, _inproc_client)
     assert status in (400, 401, 403, 422, 429)
     assert "token" not in json.loads(text) if status == 200 else True
     _assert_safe(status, ctype, text, "$ne operator")
 
 
-def test_deeply_nested_json_rejected_not_500():
+def test_deeply_nested_json_rejected_not_500(_inproc_client):
     """Malformed / hostile payload shape → graceful 4xx, never a 500."""
     nested = {"email": "a@b.io", "password": "x", "extra": {"a": {"b": {"c": [1] * 50}}}}
-    status, ctype, text = _post("/auth/login", nested)
+    status, ctype, text = _post("/auth/login", nested, _inproc_client)
     _assert_safe(status, ctype, text, "nested")
+
+
+# ── hermetic-mode guards (added with the production-fuzz shutdown) ──
+def test_default_target_is_in_process_never_a_deployed_url():
+    assert _LIVE == "" and _api() == ""  # no ORA_OWASP_LIVE_URL in CI
+
+
+def test_default_mode_makes_no_outbound_http_call(monkeypatch, _inproc_client):
+    def _boom(*a, **k):
+        raise AssertionError("fuzz test attempted a real outbound HTTP call")
+    monkeypatch.setattr(urllib.request, "urlopen", _boom)
+    status, ctype, _ = _post("/auth/signup",
+                             {"email": "wired@x.io", "password": "Str0ng!Passw0rd#1", "name": "Wired"},
+                             _inproc_client)
+    assert status != 500 and "json" in ctype.lower()
+
+
+def test_in_process_signup_reaches_the_real_handler_and_stores_the_user(_inproc_client):
+    """Non-vacuity: the fuzz target is the real auth router + a real (stub) db."""
+    import asyncio
+    status, _, text = _post("/auth/signup",
+                            {"email": "reach@x.io", "password": "Str0ng!Passw0rd#1", "name": "Reach"},
+                            _inproc_client)
+    assert status in (200, 201), (status, text[:200])
+    row = asyncio.run(_inproc_client.db.dev_users.find_one({"email": "reach@x.io"}))
+    assert row is not None
+
+
+def test_hostile_name_is_stored_inert_not_executed(_inproc_client):
+    import asyncio
+    payload = "<script>alert(1)</script>"
+    status, _, text = _post("/auth/signup",
+                            {"email": "inert@x.io", "password": "Str0ng!Passw0rd#1", "name": payload},
+                            _inproc_client)
+    assert status in (200, 201, 400, 422), (status, text[:200])
+    row = asyncio.run(_inproc_client.db.dev_users.find_one({"email": "inert@x.io"}))
+    if row is not None:
+        assert isinstance(row.get("name"), str)  # a plain string, never an operator/dict
