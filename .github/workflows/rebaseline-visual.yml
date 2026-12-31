@@ -45,6 +45,11 @@ jobs:
     name: Regenerate AMD64 Linux baselines
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The Playwright container's default `sh` (dash) has no `set -o
+    # pipefail`, so every `set -euo pipefail` step died with exit 2.
+    defaults:
+      run:
+        shell: bash
     # PINNED image — same chromium build the CI `visual-regression`
     # job uses. Bump both together when you upgrade Playwright.
     container:
