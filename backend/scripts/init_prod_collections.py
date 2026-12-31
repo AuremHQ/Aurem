@@ -424,6 +424,12 @@ _BOOTSTRAP_SPEC: list[tuple[str, list[tuple[list, dict]]]] = [
         ([("user_id", 1), ("created_at", -1)], {}),
         ([("created_at", 1)], {"expireAfterSeconds": 90 * 24 * 3600}),
     ]),
+    # Phase 1 (ORA speed plan): per-file EXECUTE checkpoints, flag
+    # LOOP_CHECKPOINT_RESUME. Runtime-only, so 7 d like loop_events.
+    ("loop_checkpoints", [
+        ([("loop_id", 1), ("user_id", 1), ("path", 1)], {"unique": True}),
+        ([("created_at", 1)], {"expireAfterSeconds": 7 * 24 * 3600}),
+    ]),
     ("loop_errors", [
         ([("timestamp", 1)], {"expireAfterSeconds": 90 * 24 * 3600}),
     ]),

@@ -2286,7 +2286,26 @@ class LoopEngine:
                             )
                     return None
 
-                _tasks = [_gen_with_bounded_retry(p) for p in paths]
+                # Phase 1 (ORA speed plan) — checkpoint resume. Flag
+                # LOOP_CHECKPOINT_RESUME, default OFF: with it off these
+                # calls read and write nothing and behave exactly as before.
+                from services import loop_checkpoint as _ckpt
+                _fp = _ckpt.fingerprint(plan, self.user_message)
+                _pre = await _ckpt.load_files(
+                    self.db, self.loop_id, self.user_id, _fp, list(paths))
+                if _pre:
+                    await self._narrate(
+                        step="execute", tone="pending",
+                        text=(f"Resuming: {len(_pre)}/{len(paths)} file(s) "
+                              f"already generated, skipping them"),
+                        correlation_id="execute:checkpoint",
+                    )
+                _tasks = [
+                    _ckpt.generate_with_checkpoint(
+                        self.db, self.loop_id, self.user_id, _fp, p,
+                        _gen_with_bounded_retry, _pre)
+                    for p in paths
+                ]
                 _results = await asyncio.gather(*_tasks, return_exceptions=False)
                 generated = [r for r in _results if r]
                 failed_paths = [p for p, r in zip(paths, _results) if not r]
@@ -2437,6 +2456,8 @@ class LoopEngine:
 
         self.context["submitted_files"] = generated
         await _persist_session(self.db, self._doc())
+        from services import loop_checkpoint as _ckpt_done
+        await _ckpt_done.clear(self.db, self.loop_id, self.user_id)
         logger.info("[loop %s] EXECUTE DONE — %d files in submitted_files",
                     self.loop_id, len(generated))
 
