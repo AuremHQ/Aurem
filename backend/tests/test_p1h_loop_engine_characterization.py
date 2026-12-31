@@ -867,15 +867,19 @@ class TestGeneratePlan(StubWorld):
         plan = await le._generate_plan("u1", None, "x")
         self.assertEqual(plan["title"], "Fenced")
 
-    async def test_non_json_falls_back_to_raw_plan(self):
+    async def test_non_json_raises_instead_of_fabricating_a_plan(self):
+        # Contract since 2026-12-30 (#470, live P0): a non-JSON reply used to
+        # become an approvable 1-bullet / 0-file "raw" plan, Approve then ran
+        # nothing and the user was told no files changed. It must now fail
+        # loudly - no plan dict is returned, and the model's prose is not
+        # echoed back into the error (it could carry untrusted text).
         async def _prose(sys_msg, user_message, **kw):
             return {"content": "Just do it in plain words"}
         self._set_llm(_prose)
-        plan = await le._generate_plan("u1", None, "x")
-        self.assertEqual(plan["title"], "Plan")
-        self.assertEqual(plan["files_to_change"], [])
-        self.assertEqual(plan["bullets"], ["Just do it in plain words"])
-        self.assertEqual(plan["raw"], "Just do it in plain words")
+        with self.assertRaises(RuntimeError) as ctx:
+            await le._generate_plan("u1", None, "x")
+        self.assertIn("non-JSON", str(ctx.exception))
+        self.assertNotIn("Just do it in plain words", str(ctx.exception))
 
     async def test_cost_cap_raises_distinguishable_pause(self):
         async def _capped(sys_msg, user_message, **kw):
