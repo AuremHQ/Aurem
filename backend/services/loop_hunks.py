@@ -43,18 +43,6 @@ def should_hunk_patch(current: str | None) -> bool:
 # bigger is refused and ORA retries with a smaller patch on its own.
 BIG_FILE_LINES = 400
 MAX_DIFF_LINES = 200
-# 2026-12-31 SPG live: hunk patching only ran above 96KB, so a 1191-line
-# file (~40KB) was whole-file rewritten. An existing file this large is
-# edited by SEARCH/REPLACE hunk, never rewritten whole.
-LARGE_FILE_BYTES = 16_000
-
-
-def should_hunk_patch(current: str | None) -> bool:
-    """True when an existing file is large enough that a whole-file
-    rewrite is the wrong tool — targeted hunks only."""
-    return bool(current) and len(current) > LARGE_FILE_BYTES
-
-
 def is_enabled() -> bool:
     return os.environ.get("LOOP_HUNK_PATCH", "").strip().lower() in ("1", "true")
 
