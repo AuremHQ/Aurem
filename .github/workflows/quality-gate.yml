@@ -857,6 +857,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+      - name: Map workspace to /app (legacy hardcoded test paths)
+        # 2026-12-31 — the scenario suites (tests/test_iter332_ship_gate_skip.py,
+        # tests/test_iter331_readonly_loop.py) read Path("/app/backend/...") at
+        # import. Without this link pytest dies at collection ("2 errors in
+        # 0.25s") on any PR that touches loop_engine.py. Same fix as the
+        # `invariants` job (Iter 349).
+        run: sudo ln -sfn "$GITHUB_WORKSPACE" /app
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
