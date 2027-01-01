@@ -20,7 +20,7 @@
  *     and stops on unmount / project switch.
  */
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Rocket, Globe, Eye, EyeOff } from "lucide-react";
+import { Rocket, Globe, Eye, EyeOff, ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../lib/api";
 
 export const POLL_MS = 3000;
@@ -35,6 +35,53 @@ const LABELS = {
   failed: "Failed",
 };
 const isActive = (s) => s === "queued" || s === "building";
+
+// Status colours only — the panel's base colours stay untouched.
+// Live/pass green, Failed red, unknown/skipped gray, in-progress amber.
+export const DEPLOY_STATUS_COLORS = {
+  live: "#16a34a",
+  failed: "#dc2626",
+  queued: "#d97706",
+  building: "#d97706",
+  unknown: "#6b7280",
+};
+export function deployStatusColor(status) {
+  return DEPLOY_STATUS_COLORS[String(status || "unknown").toLowerCase()]
+    || DEPLOY_STATUS_COLORS.unknown;
+}
+export function deployStepColor(status) {
+  const s = String(status || "").toLowerCase();
+  if (["pass", "passed", "ok", "success", "succeeded", "live", "done"].includes(s)) return "#16a34a";
+  if (["fail", "failed", "error"].includes(s)) return "#dc2626";
+  if (["running", "building", "queued", "pending"].includes(s)) return "#d97706";
+  return "#6b7280"; // skipped / unknown / anything else
+}
+
+// One aligned three-column line for every deploy, any status/sha/time:
+// left = status (coloured dot + name), middle = number (short sha),
+// right = when it deployed. Same grid for the header, so all line up.
+const HISTORY_GRID = {
+  display: "grid",
+  gridTemplateColumns: "minmax(72px, auto) minmax(56px, 1fr) minmax(0, auto)",
+  alignItems: "center", gap: 8,
+};
+
+function DeployStepRow({ step, testId }) {
+  const name = String(step?.name ?? "");
+  const status = String(step?.status ?? "");
+  return (
+    <li data-testid={testId} style={{
+      display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto",
+      alignItems: "center", gap: 8, padding: "3px 0",
+      borderBottom: "1px solid var(--border)",
+    }}>
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
+      <span data-testid="aurem-deploy-step-status" style={{
+        color: deployStepColor(status), fontWeight: 600, textAlign: "right",
+      }}>{status}</span>
+    </li>
+  );
+}
 
 export function isSafeLiveUrl(value) {
   // eslint-disable-next-line no-control-regex
@@ -128,6 +175,12 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const [startFailed, setStartFailed] = useState(false);
   const handledRequestRef = useRef(null);
   const [history, setHistory] = useState([]);
+  // Which previous deploy's details are open (one at a time, click toggles).
+  const [openHistoryId, setOpenHistoryId] = useState(null);
+  // Rollback gate: first click only asks, confirm click starts it.
+  const [confirmRollback, setConfirmRollback] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [rollbackMsg, setRollbackMsg] = useState("");
   const [secretKeys, setSecretKeys] = useState([]);
   const [secretKeyInput, setSecretKeyInput] = useState("");
   const [secretValueInput, setSecretValueInput] = useState("");
@@ -192,6 +245,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     setRequestedDeployId(null);
     setStartFailed(false);
     setBusy(false);
+    setConfirmRollback(false);
+    setRollbackBusy(false);
+    setRollbackMsg("");
     inFlightRef.current = false;
     if (!projectId) return undefined;
     (async () => {
@@ -284,6 +340,35 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     // info is read once history has loaded (loadedFor gate above).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoDeployRequest, projectId, loadedFor, unavailable]);
+
+
+  // Rollback = asal pipeline: server purane Live number par fresh deploy
+  // chalata hai. Yahan se sirf confirmation ke baad request jati hai;
+  // server history se from/to dobara prove karta hai.
+  async function rollbackLatest(fromSha, toSha) {
+    if (rollbackBusy || unavailable || !projectId || !fromSha || !toSha) return;
+    setRollbackBusy(true);
+    setRollbackMsg("");
+    setError("");
+    try {
+      const r = await api.post(`/projects/${projectId}/rollback`,
+        { confirm: true, from_sha: fromSha, to_sha: toSha });
+      setConfirmRollback(false);
+      setInfo(r.data);
+      setRequestedDeployId(r.data?.deploy_id || null);
+      setRollbackMsg(`Rollback started — going back to ${String(toSha).slice(0, 7)}.`);
+      if (isActive(r.data?.status) || r.data?.status === "unknown") {
+        startPolling(r.data.deploy_id, runRef.current);
+      }
+    } catch (e) {
+      setConfirmRollback(false);
+      setRollbackMsg(e?.response?.status === 409
+        ? "Rollback failed — deploy history changed. Refresh and try again."
+        : "Rollback failed. Try again?");
+    } finally {
+      setRollbackBusy(false);
+    }
+  }
 
   // One write path for add + edit: saving an existing name replaces its
   // value server-side, so Edit is the same POST with the name locked.
@@ -424,6 +509,11 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const status = info?.status;
   const running = isActive(status);
   const steps = Array.isArray(info?.steps) ? info.steps : [];
+  // Latest deploy ka rollback target: uske baad wala pehla alag Live number.
+  const latestDeploy = history[0] || null;
+  const rollbackTarget = latestDeploy?.status === "live" && latestDeploy?.sha
+    ? history.slice(1).find((d) => d.status === "live" && d.sha && d.sha !== latestDeploy.sha)
+    : null;
 
   return (
     <div className="card" data-testid="aurem-deploy-panel" style={{ padding: 16, marginTop: 16 }}>
@@ -483,7 +573,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
       {info && (
         <div style={{ marginTop: 12 }}>
           <div data-testid="aurem-deploy-status" style={{ fontSize: 13 }}>
-            Status: <strong>{LABELS[status] || "Checking status…"}</strong>
+            Status: <strong style={{ color: deployStatusColor(status) }}>
+              {LABELS[status] || "Checking status…"}
+            </strong>
           </div>
           {info.degraded && (
             <div data-testid="aurem-deploy-degraded" style={{ fontSize: 11, color: "var(--text-faint)" }}>
@@ -491,11 +583,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
             </div>
           )}
           {steps.length > 0 && (
-            <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12 }}>
+            <ul style={{ margin: "8px 0 0", padding: 0, listStyle: "none", fontSize: 12 }}>
               {steps.map((s, i) => (
-                <li key={i} data-testid="aurem-deploy-step">
-                  {String(s?.name ?? "")} — {String(s?.status ?? "")}
-                </li>
+                <DeployStepRow key={i} step={s} testId="aurem-deploy-step" />
               ))}
             </ul>
           )}
@@ -514,33 +604,129 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
       )}
 
 
+      {rollbackMsg && (
+        <p data-testid="aurem-deploy-rollback-result" role="status"
+          style={{ fontSize: 13, marginTop: 10 }}>{rollbackMsg}</p>
+      )}
+
       <div data-testid="aurem-deploy-history" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
         <div style={{ fontWeight: 600, fontSize: 13 }}>Previous deploys</div>
+        {history.length > 0 && (
+          <div aria-hidden="true" style={{
+            ...HISTORY_GRID, fontSize: 11, color: "var(--text-faint)",
+            gridTemplateColumns: "minmax(72px, auto) minmax(56px, 1fr) minmax(0, auto) auto",
+            marginTop: 8, paddingBottom: 4, borderBottom: "1px solid var(--border)",
+          }}>
+            <span>Status</span>
+            <span style={{ textAlign: "center" }}>Number</span>
+            <span style={{ textAlign: "right" }}>Time</span>
+            <span style={{ width: 14 }} />
+          </div>
+        )}
         {history.length === 0 ? (
           <p style={{ fontSize: 12, color: "var(--text-faint)", margin: "4px 0 0" }}>
             No deploys yet — hit Deploy Now above.
           </p>
-        ) : history.map((d, i) => (
-          <details key={d.deploy_id || i} data-testid="aurem-deploy-history-row"
+        ) : history.map((d, i) => {
+          const rowId = d.deploy_id || `row-${i}`;
+          const open = openHistoryId === rowId;
+          return (
+          <div key={rowId} data-testid="aurem-deploy-history-row"
             style={{ fontSize: 12, marginTop: 8 }}>
-            <summary style={{ cursor: "pointer" }}>
-              {LABELS[d.status] || String(d.status || "unknown")}
-              {d.sha ? ` · ${String(d.sha).slice(0, 7)}` : ""}
-              {formatDeployDate(d.created_at) ? ` · ${formatDeployDate(d.created_at)}` : ""}
-            </summary>
-            {Array.isArray(d.steps) && d.steps.length > 0 ? (
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                {d.steps.map((s, j) => (
-                  <li key={j} data-testid="aurem-deploy-history-step">
-                    {String(s?.name ?? "")} — {String(s?.status ?? "")}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p style={{ color: "var(--text-faint)", margin: "4px 0 0" }}>No step log recorded.</p>
+            <button type="button" data-testid="aurem-deploy-history-toggle"
+              aria-expanded={open}
+              aria-label={`${LABELS[d.status] || String(d.status || "unknown")} deploy details`}
+              onClick={() => setOpenHistoryId(open ? null : rowId)}
+              style={{
+                width: "100%", padding: "4px 0", background: "none", border: "none",
+                cursor: "pointer", color: "inherit", font: "inherit", textAlign: "left",
+              }}>
+              <span data-testid="aurem-deploy-history-columns" style={{
+                ...HISTORY_GRID,
+                gridTemplateColumns: "minmax(72px, auto) minmax(56px, 1fr) minmax(0, auto) auto",
+              }}>
+                <span data-testid="aurem-deploy-history-status" style={{
+                  color: deployStatusColor(d.status), fontWeight: 600,
+                  display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap",
+                }}>
+                  <span aria-hidden="true" style={{
+                    width: 8, height: 8, borderRadius: "50%", flex: "0 0 auto",
+                    background: deployStatusColor(d.status),
+                  }} />
+                  {LABELS[d.status] || String(d.status || "unknown")}
+                </span>
+                <code data-testid="aurem-deploy-history-sha" style={{
+                  textAlign: "center", overflow: "hidden",
+                  textOverflow: "ellipsis", whiteSpace: "nowrap",
+                }}>{d.sha ? String(d.sha).slice(0, 7) : "—"}</code>
+                <span data-testid="aurem-deploy-history-time" style={{
+                  textAlign: "right", color: "var(--text-faint)", whiteSpace: "nowrap",
+                }}>{formatDeployDate(d.created_at)}</span>
+                <span aria-hidden="true" style={{
+                  display: "inline-flex", color: "var(--text-faint)",
+                }}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
+              </span>
+            </button>
+            {open && (
+              <div data-testid="aurem-deploy-history-details" style={{
+                margin: "2px 0 6px", padding: "6px 8px",
+                border: "1px solid var(--border)", borderRadius: 6,
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <code style={{ overflowWrap: "anywhere" }}>{d.sha ? String(d.sha) : "—"}</code>
+                  <span style={{ color: "var(--text-faint)" }}>{formatDeployDate(d.created_at)}</span>
+                </div>
+                {Array.isArray(d.steps) && d.steps.length > 0 ? (
+                  <ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none" }}>
+                    {d.steps.map((s, j) => (
+                      <DeployStepRow key={j} step={s} testId="aurem-deploy-history-step" />
+                    ))}
+                  </ul>
+                ) : (
+                  <p style={{ color: "var(--text-faint)", margin: "4px 0 0" }}>No step log recorded.</p>
+                )}
+                {i === 0 && rollbackTarget && (
+                  <div style={{ marginTop: 8, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+                    {!confirmRollback ? (
+                      <button type="button" className="btn-ghost"
+                        data-testid="aurem-deploy-rollback"
+                        style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                        disabled={rollbackBusy || running || unavailable}
+                        onClick={() => setConfirmRollback(true)}>
+                        Rollback to {String(rollbackTarget.sha).slice(0, 7)}
+                      </button>
+                    ) : (
+                      <div data-testid="aurem-deploy-rollback-confirm" role="alertdialog"
+                        aria-label="Confirm rollback" style={{
+                          display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto",
+                          alignItems: "center", gap: 8, fontSize: 12,
+                        }}>
+                        <span>Roll back from <code>{String(d.sha).slice(0, 7)}</code> to
+                          previous live <code>{String(rollbackTarget.sha).slice(0, 7)}</code>?
+                          Your live site will change.</span>
+                        <button type="button" className="btn-ghost"
+                          data-testid="aurem-deploy-rollback-cancel"
+                          style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                          disabled={rollbackBusy}
+                          onClick={() => setConfirmRollback(false)}>
+                          Cancel
+                        </button>
+                        <button type="button" className="btn-ghost"
+                          data-testid="aurem-deploy-rollback-yes"
+                          style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                          disabled={rollbackBusy}
+                          onClick={() => rollbackLatest(d.sha, rollbackTarget.sha)}>
+                          {rollbackBusy ? "Rolling back…" : "Yes, rollback"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
-          </details>
-        ))}
+          </div>
+          );
+        })}
       </div>
 
       <div data-testid="aurem-deploy-secrets" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>

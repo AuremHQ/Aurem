@@ -110,6 +110,7 @@ describe("AuremDeployPanel", () => {
     api.post.mockResolvedValueOnce({ data: { ok: true, keys: ["DATABASE_URL", "API_KEY"] } });
     await mount();
     expect(screen.getByTestId("aurem-deploy-history-row")).toHaveTextContent(/live/i);
+    fireEvent.click(screen.getByTestId("aurem-deploy-history-toggle"));
     expect(screen.getByTestId("aurem-deploy-history-step")).toHaveTextContent(/backend-build/);
     expect(screen.getByTestId("aurem-deploy-secret-row")).toHaveTextContent("DATABASE_URL");
     fireEvent.change(screen.getByTestId("aurem-deploy-secret-key"), { target: { value: "API_KEY" } });
@@ -504,5 +505,118 @@ describe("AuremDeployPanel", () => {
       autoDeployRequest={{ id: 1, projectId: "p_other" }} />);
     await tick(POLL_MS);
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("deploy status: three aligned columns, status colours, step colours", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: "4a9485ec1a43", created_at: "2027-01-01T06:31:55Z",
+              steps: [{ name: "preflight", status: "pass" }, { name: "frontend-build", status: "skipped" }] }),
+        rec({ deploy_id: "d2", status: "failed", sha: "cdfc0cc1234", created_at: "2026-12-25T15:36:37Z" }),
+        rec({ deploy_id: "d3", status: "unknown", sha: "c5850831234", created_at: "2027-01-01T06:14:54Z" }),
+        rec({ deploy_id: "d4", status: "failed", sha: null, created_at: "2026-12-30T23:46:29Z" }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    await mount();
+    const cols = screen.getAllByTestId("aurem-deploy-history-columns");
+    expect(cols).toHaveLength(4);
+    expect(cols[0].style.display).toBe("grid");
+    expect(screen.getAllByTestId("aurem-deploy-history-status").map((e) => e.textContent.trim()))
+      .toEqual(["Live", "Failed", "unknown", "Failed"]);
+    expect(screen.getAllByTestId("aurem-deploy-history-sha").map((e) => e.textContent.trim()))
+      .toEqual(["4a9485e", "cdfc0cc", "c585083", "—"]);
+    expect(screen.getAllByTestId("aurem-deploy-history-time")[0].textContent)
+      .toContain(new Date("2027-01-01T06:31:55Z").toLocaleString());
+    expect(screen.getAllByTestId("aurem-deploy-history-status")[0].style.color).toBe("rgb(22, 163, 74)");
+    expect(screen.getAllByTestId("aurem-deploy-history-status")[1].style.color).toBe("rgb(220, 38, 38)");
+    expect(screen.getAllByTestId("aurem-deploy-history-status")[2].style.color).toBe("rgb(107, 114, 128)");
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-history-toggle")[0]);
+    const steps = screen.getAllByTestId("aurem-deploy-history-step");
+    expect(steps[0].style.display).toBe("grid");
+    expect(screen.getAllByTestId("aurem-deploy-step-status").slice(-2).map((e) => e.style.color))
+      .toEqual(["rgb(22, 163, 74)", "rgb(107, 114, 128)"]);
+  });
+
+  it("previous deploy row click opens its details, click again closes", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: "4a9485ec1a43", created_at: "2027-01-01T06:31:55Z",
+              steps: [{ name: "preflight", status: "pass" }, { name: "health-gate", status: "pass" }] }),
+        rec({ deploy_id: "d2", status: "failed", sha: "cdfc0cc1234", created_at: "2026-12-25T15:36:37Z",
+              steps: [{ name: "pull", status: "failed" }] }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    await mount();
+    const toggles = screen.getAllByTestId("aurem-deploy-history-toggle");
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("aurem-deploy-history-details")).toBeNull();
+    fireEvent.click(toggles[0]);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "true");
+    const details = screen.getByTestId("aurem-deploy-history-details");
+    expect(details).toHaveTextContent(/preflight/);
+    expect(details).toHaveTextContent(/health-gate/);
+    expect(details).toHaveTextContent(/4a9485ec1a43/);
+    // Dusri row kholo to pehli band, dusri ki details.
+    fireEvent.click(toggles[1]);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("aurem-deploy-history-details")).toHaveTextContent(/pull/);
+    fireEvent.click(toggles[1]);
+    expect(toggles[1]).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("aurem-deploy-history-details")).toBeNull();
+  });
+
+  it("latest deploy rollback: confirmation first, only then the real rollback starts", async () => {
+    const fromSha = "4a9485ec1a43cc603c3d035c4496edc5a9cdbef6";
+    const toSha = "c5850831234567890abcdef1234567890abcdef1";
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: fromSha, created_at: "2027-01-01T06:31:55Z",
+              steps: [{ name: "health-gate", status: "pass" }] }),
+        rec({ deploy_id: "d2", status: "live", sha: toSha, created_at: "2027-01-01T06:09:37Z",
+              steps: [{ name: "pull", status: "pass" }] }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    api.post.mockResolvedValue({ data: rec({ deploy_id: "dep_rb", status: "queued", sha: toSha }) });
+    await mount();
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-history-toggle")[0]);
+    // Rollback sirf latest deploy par hai.
+    expect(screen.getAllByTestId("aurem-deploy-rollback")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback"));
+    // Confirmation gate: abhi tak koi rollback request nahi gayi.
+    expect(api.post).not.toHaveBeenCalled();
+    const confirmBox = screen.getByTestId("aurem-deploy-rollback-confirm");
+    expect(confirmBox).toHaveTextContent(/4a9485e/);
+    expect(confirmBox).toHaveTextContent(/c585083/);
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback-cancel"));
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("aurem-deploy-rollback-confirm")).toBeNull();
+    // Dobara kholo, confirm karo — tab asal rollback pipeline chalegi.
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback"));
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback-yes"));
+    await tick(0);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith("/projects/p_one/rollback",
+      { confirm: true, from_sha: fromSha, to_sha: toSha });
+    expect(screen.getByTestId("aurem-deploy-rollback-result"))
+      .toHaveTextContent(/rollback started/i);
+  });
+
+  it("no rollback button when there is no previous live deploy to go back to", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: "4a9485ec1a43cc603c3d035c4496edc5a9cdbef6",
+              created_at: "2027-01-01T06:31:55Z" }),
+        rec({ deploy_id: "d2", status: "failed", sha: "cdfc0cc1234567890abcdef1234567890abcdef",
+              created_at: "2026-12-25T15:36:37Z" }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    await mount();
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-history-toggle")[0]);
+    expect(screen.queryByTestId("aurem-deploy-rollback")).toBeNull();
   });
 });

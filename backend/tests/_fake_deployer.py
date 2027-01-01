@@ -67,7 +67,7 @@ class FakeDeployerServer:
                 return httpx.Response(self.trigger_status, text=self.trigger_body or "error")
             self.n += 1
             did = f"dep_{self.n}"
-            self.deploys[did] = {"status": "queued", "sha": SHA, "steps": [], "project": parts[1]}
+            self.deploys[did] = {"status": "queued", "sha": body.get("sha") or SHA, "steps": [], "project": parts[1]}
             return httpx.Response(202, json={"deploy_id": did})
         if parts[0] == "projects" and len(parts) == 3 and parts[2] == "deploys" and method == "GET":
             return httpx.Response(200, json=[{"id": k, **v} for k, v in self.deploys.items() if v["project"] == parts[1]])

@@ -418,7 +418,8 @@ async def _find_active(db, pid: str, uid: str) -> dict | None:
         {"_id": 0}, sort=[("created_at", -1)])
 
 
-async def start_deploy(db, project: dict) -> tuple[dict, bool]:
+async def start_deploy(db, project: dict, sha: str | None = None,
+                       rollback_from: str | None = None) -> tuple[dict, bool]:
     """(record, created). Returns the in-flight deploy instead of starting a second.
 
     The deployer call is made exactly once per attempt and under a short lock on
@@ -452,12 +453,13 @@ async def start_deploy(db, project: dict) -> tuple[dict, bool]:
         active = await _find_active(db, pid, uid)
         if active:
             return active, False
-        result = await client.trigger_deploy(dpid)
+        result = await client.trigger_deploy(dpid, sha)
         now = time.time()
         rec = {
             "deploy_id": result["deploy_id"], "project_id": pid, "user_id": uid,
             "aurem_deploy_project_id": dpid, "status": "queued", "raw_status": "queued",
-            "sha": None, "steps": [], "live_url": None, "duration_ms": None,
+            "sha": sha, "rollback_from": rollback_from, "steps": [],
+            "live_url": None, "duration_ms": None,
             "created_at": now, "updated_at": now, "finished_at": None,
         }
         await db.aurem_deploys.insert_one(dict(rec))
@@ -670,6 +672,34 @@ async def list_deploy_history(db, project: dict, limit: int = 20) -> list[dict]:
     merged.sort(key=lambda v: (_parse_ts(v.get("created_at")) or 0.0,
                                str(v.get("deploy_id") or "")), reverse=True)
     return merged[:limit]
+
+
+
+async def rollback_deploy(db, project: dict, *, from_sha: str, to_sha: str) -> tuple[dict, bool]:
+    """Roll the latest Live deploy back to the previous Live commit.
+
+    Real pipeline, not a button trick: the previous Live sha is sent to
+    the deployer as a fresh deploy of that exact commit, through the
+    same locked start_deploy path (one at a time, Ora record, polling).
+    The target is never trusted from the client - history must prove
+    from_sha is the newest Live sha and to_sha the next distinct Live
+    sha, otherwise the request is stale/invented and nothing triggers.
+    """
+    if not (isinstance(from_sha, str) and _SHA_RE.fullmatch(from_sha)
+            and isinstance(to_sha, str) and _SHA_RE.fullmatch(to_sha)
+            and from_sha != to_sha):
+        raise AuremDeployError("Invalid rollback target.", 422)
+    history = await list_deploy_history(db, project, limit=20)
+    live_shas: list[str] = []
+    for row in history:
+        sha = row.get("sha")
+        if row.get("status") == "live" and isinstance(sha, str) and _SHA_RE.fullmatch(sha):
+            if sha not in live_shas:
+                live_shas.append(sha)
+    if len(live_shas) < 2 or live_shas[0] != from_sha or live_shas[1] != to_sha:
+        raise AuremDeployError(
+            "Rollback target is no longer the previous live deploy. Refresh and try again.", 409)
+    return await start_deploy(db, project, sha=to_sha, rollback_from=from_sha)
 
 
 # ── custom domains (same enterprise connect, every user, own project) ──

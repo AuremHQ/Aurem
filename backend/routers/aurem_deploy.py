@@ -2,6 +2,7 @@
 routers/aurem_deploy.py - deploy an Ora project through Aurem Deploy.
 
   POST /projects/{project_id}/deploy                 start (or return the in-flight) deploy
+  POST /projects/{project_id}/rollback               confirmed rollback to previous Live sha
   GET  /projects/{project_id}/deploy-status          hosted/linked/available for the Preview panel
   GET  /projects/{project_id}/domains                custom domains on the hosting platform
   POST /projects/{project_id}/domains                add a custom domain (TXT verify next)
@@ -144,6 +145,37 @@ async def start_deploy(project_id: str, response: Response,
         raise HTTPException(500, "Couldn't start the deploy.") from None
     response.status_code = 202 if created else 200
     return {"ok": True, "created": created, **svc.public_view(rec)}
+
+
+
+@router.post("/{project_id}/rollback")
+async def rollback_deploy(project_id: str, response: Response, body: dict = Body(...),
+                          authorization: str | None = Header(None)) -> dict:
+    """Confirmed rollback of the latest Live deploy to the previous Live sha.
+
+    Confirmation is a server gate, not just a UI dialog: without
+    confirm=true nothing triggers. from/to shas are re-proven against
+    deploy history in the service, so a stale or invented target
+    cannot deploy an arbitrary commit.
+    """
+    db, project, _ = await _authorize(authorization, "write", project_id, kind="deploy")
+    if not isinstance(body, dict) or body.get("confirm") is not True:
+        raise HTTPException(422, "Rollback needs confirmation.")
+    from_sha, to_sha = body.get("from_sha"), body.get("to_sha")
+    if not (isinstance(from_sha, str) and isinstance(to_sha, str)):
+        raise HTTPException(422, "Invalid rollback target.")
+    try:
+        rec, created = await svc.rollback_deploy(db, project, from_sha=from_sha, to_sha=to_sha)
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - log the type only
+        logger.error("aurem-deploy: rollback failed project=%s error=%s", project_id, type(exc).__name__)
+        raise HTTPException(500, "Couldn't start the rollback.") from None
+    response.status_code = 202 if created else 200
+    return {"ok": True, "created": created, "rollback_from": from_sha,
+            "rollback_to": to_sha, **svc.public_view(rec)}
 
 
 @router.get("/{project_id}/deploy-status")
