@@ -10,8 +10,8 @@
  *     avg confidence, LLM fallback rate
  *   • Tool Router — keyword-group call distribution
  *   • Syntax Gate — block counts by language (populated by future iter)
- *   • Quality Monitor — avg score, low-score count, unacked drift
- *     alerts
+ *   • Quality Monitor — three separate parts (Reliability, Adoption,
+ *     Trust), low-score count, unacked drift alerts. No blended average.
  *
  * Refreshes every 60s.  Window selector: 1h / 24h / 7d / 30d.
  * Admin-only — uses /admin/* JWT path.
@@ -87,6 +87,12 @@ export default function SystemStatsPage() {
   const tools   = stats?.tool_router    || {};
   const sgate   = stats?.syntax_gate    || {};
   const quality = stats?.quality        || {};
+  const qParts  = quality.parts         || {};
+  const qRel    = qParts.reliability    || {};
+  const qAdopt  = qParts.adoption       || {};
+  const qTrust  = qParts.trust          || {};
+  const partAccent = (p) => (p === null || p === undefined ? ACCENT :
+                             p >= 90 ? POSITIVE : p >= 70 ? WARN : BAD);
 
   const cbState     = parl.circuit_breaker_opens_24h ?? 0;
   const cbColor     = cbState > 0 ? BAD : POSITIVE;
@@ -214,11 +220,22 @@ export default function SystemStatsPage() {
           accent={ACCENT}
         />
         <Kpi
-          testid="kpi-quality-score"
-          label="Quality avg · 24h"
-          value={fmt(quality.avg_score_24h ?? 0)}
-          accent={quality.avg_score_24h >= 0.7 ? POSITIVE :
-                  quality.avg_score_24h >= 0.45 ? WARN : BAD}
+          testid="kpi-reliability"
+          label="Reliability · turns ok"
+          value={pct(qRel.ok_pct)}
+          accent={partAccent(qRel.ok_pct)}
+        />
+        <Kpi
+          testid="kpi-adoption"
+          label="Adoption · sessions"
+          value={fmt(qAdopt.sessions ?? 0)}
+          accent={ACCENT}
+        />
+        <Kpi
+          testid="kpi-trust"
+          label="Trust · turns clean"
+          value={pct(qTrust.clean_pct)}
+          accent={partAccent(qTrust.clean_pct)}
         />
         <Kpi
           testid="kpi-drift-alerts"
@@ -296,7 +313,14 @@ export default function SystemStatsPage() {
         }}
       >
         <Section title="Quality monitor">
-          <KvRow k="Avg score (24h)" v={fmt(quality.avg_score_24h ?? 0)} />
+          <KvRow k="Reliability · failed / turns"
+                 v={`${fmt(qRel.failed ?? 0)} / ${fmt(qRel.turns ?? 0)}`}
+                 accent={qRel.failed > 0 ? WARN : "var(--ink)"} />
+          <KvRow k="Adoption · sessions / tenants"
+                 v={`${fmt(qAdopt.sessions ?? 0)} / ${fmt(qAdopt.tenants ?? 0)}`} />
+          <KvRow k="Trust · flagged / turns"
+                 v={`${fmt(qTrust.flagged ?? 0)} / ${fmt(qTrust.turns ?? 0)}`}
+                 accent={qTrust.flagged > 0 ? WARN : "var(--ink)"} />
           <KvRow k="Low-score count" v={fmt(quality.low_score_count ?? 0)}
                  accent={quality.low_score_count > 0 ? WARN : "var(--ink)"} />
           <KvRow k="Drift alerts unacked"

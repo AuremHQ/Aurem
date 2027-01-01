@@ -32,6 +32,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Depends
 from pydantic import BaseModel
 
 from cto_services.auth import require_admin_dep
+from core.quality_parts import summarize
 from cto_services.db import get_db, require_db
 # Iter 212m-71 — 60 s TTL cache for the heavy admin aggregations
 # (activation funnel, dev_users buckets, etc.). Founders click around
@@ -50,6 +51,8 @@ router = APIRouter(
     prefix="/admin", tags=["Admin-analytics"],
     dependencies=[Depends(require_admin_dep)],
 )
+
+_QUALITY_ROWS_CAP = 5000  # rows read per /system-stats call; `sampled` flags a hit
 
 from routers._admin_common import _require_admin  # noqa: E402
 # 2026-02-11 · Phase 2 split fix — helpers still live in the pre-split
@@ -328,15 +331,18 @@ async def admin_system_stats(
     q_count = await db.quality_scores.count_documents(
         {"timestamp_ts": {"$gte": cutoff}}
     ) if "quality_scores" in (await db.list_collection_names()) else 0
-    q_avg = 0.0
+    q_parts = summarize([])
+    q_sampled = False
     q_low = 0
     q_alerts_unacked = 0
     if q_count > 0:
-        q_avg_rows = await db.quality_scores.aggregate([
-            {"$match": {"timestamp_ts": {"$gte": cutoff}}},
-            {"$group": {"_id": None, "avg": {"$avg": "$score"}}},
-        ]).to_list(1)
-        q_avg = round(q_avg_rows[0].get("avg") or 0.0, 3) if q_avg_rows else 0.0
+        q_rows = await db.quality_scores.find(
+            {"timestamp_ts": {"$gte": cutoff}},
+            {"_id": 0, "flags": 1, "session_id": 1, "tenant_id": 1},
+            limit=_QUALITY_ROWS_CAP,
+        ).to_list(_QUALITY_ROWS_CAP)
+        q_sampled = len(q_rows) >= _QUALITY_ROWS_CAP
+        q_parts = summarize(q_rows)
         q_low = await db.quality_scores.count_documents(
             {"timestamp_ts": {"$gte": cutoff}, "score": {"$lt": 0.45}}
         )
@@ -377,7 +383,8 @@ async def admin_system_stats(
             "by_language":      {"py": 0, "ts": 0, "js": 0},
         },
         "quality": {
-            "avg_score_24h":         q_avg,
+            "parts":                 q_parts,
+            "sampled":               q_sampled,
             "low_score_count":       q_low,
             "drift_alerts_unacked":  q_alerts_unacked,
             "top_flags":             [],
