@@ -1499,7 +1499,7 @@ async def run_worker(state: StreamState) -> None:
             return
 
         state.sys_for_advisor = state.extra_sys
-        note = MODE_NOTES.get(state.body.simple_mode)
+        note = MODE_NOTES.get(state.body.simple_mode or "")
         if note:
             state.sys_for_advisor = f"{state.sys_for_advisor}\n\n{note}".strip()
         if pre.get("forced_read_context"):
