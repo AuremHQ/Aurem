@@ -161,13 +161,13 @@ export default function ModeLoopPill({ mode, onModeChange, execMode, onExecModeC
               background: execActive === EXEC_MODES.PROMPT ? "var(--accent, #FF6608)" : "transparent",
               color: execActive === EXEC_MODES.PROMPT ? "#0A0A0A" : "rgba(255,255,255,0.6)",
             }}>
-            Prompt
+            Quick
           </button>
           <button type="button"
             onClick={() => pickExec(EXEC_MODES.LOOP)}
             data-testid="ds2-exec-loop"
             data-locked={loopUnlocked ? "0" : "1"}
-            title={loopUnlocked ? "" : "Loop unlocks on Pro/Team plans"}
+            title={loopUnlocked ? "" : "Step by step unlocks on Pro/Team plans"}
             style={{
               display: "inline-flex", alignItems: "center", gap: 6,
               borderRadius: 999, padding: "5px 12px",
@@ -182,7 +182,7 @@ export default function ModeLoopPill({ mode, onModeChange, execMode, onExecModeC
                 : execActive === EXEC_MODES.LOOP ? "#0A0A0A" : "rgba(255,255,255,0.6)",
             }}>
             {loopUnlocked ? <RefreshCw size={11} strokeWidth={2.5} /> : <Lock size={10} strokeWidth={2.5} />}
-            Loop
+            Step by step
           </button>
         </>
       )}

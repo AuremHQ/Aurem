@@ -782,12 +782,12 @@ class LoopEngine:
                 # 2026-08 hardening (F2) — additive: budget PAUSE, not FAILED.
                 await self._pause_for_cost_cap("plan", e.message)
             except Exception as e:                          # noqa: BLE001
-                # Iter 349 — RuntimeError carries a user-facing message
-                # (e.g. the 30s plan-LLM timeout); show it clean, not repr.
-                _msg = str(e) if isinstance(e, RuntimeError) else f"{e!r}"
-                if "timed out" in _msg:
+                # The raw error goes to the log; the user gets plain words.
+                if "timed out" in str(e):
                     await self._record_timeout_stat()
-                await self._fail("plan", f"Plan generation failed: {_msg}")
+                from services.loop_engine_plan import plan_failure_message
+                logger.warning("[loop %s] plan failed: %r", self.loop_id, e)
+                await self._fail("plan", plan_failure_message(e))
         finally:
             # Plan work is done (awaiting confirmation, failed, or
             # paused) — or start() itself blew up. Either way the
@@ -1522,7 +1522,9 @@ class LoopEngine:
         self.state = LoopState.EXECUTING
         self.phase = "execute"
         plan = self.context.get("plan") or {}
-        files = plan.get("files_to_change") or []
+        from services.interaction_contract import forbids_writes
+        # Checked again here: a stored or revived plan may still list files.
+        files = [] if forbids_writes(self.user_message) else (plan.get("files_to_change") or [])
         total = max(len(files), 1)
         logger.info("[loop %s] EXECUTE START — %d file(s) planned", self.loop_id, len(files))
         await self._emit(LoopState.EXECUTING, "execute",
@@ -3945,6 +3947,7 @@ class LoopEngine:
             from services import loop_independent_verifier as _liv
             verifier_result = await _liv.verify(
                 self.db, loop_id=self.loop_id, files=gate_files,
+                originals=self._orig_content_cache,
             )
         except Exception as e:                                # noqa: BLE001
             logger.warning("[loop %s] independent verifier crash: %r",
@@ -3972,7 +3975,8 @@ class LoopEngine:
             pass
 
         # Decide the gate outcome.
-        requires_human_review = classified["test_touched"]
+        partial_view = verifier_result.get("verdict") == "skipped_partial_view"
+        requires_human_review = classified["test_touched"] or partial_view
         verifier_rejected     = verifier_result.get("verdict") == "no"
 
         if verifier_rejected:
@@ -4018,6 +4022,15 @@ class LoopEngine:
             # exists to prevent from silent-shipping.
             self.state = LoopState.PAUSED_FOR_USER
             self.context["requires_human_review"] = True
+            if classified["test_touched"]:
+                hold_reason = "test_files_modified"
+                hold_message = ("Test/fixture files were modified — "
+                                "human review required regardless of trust level. "
+                                "Approve manually to ship.")
+            else:
+                hold_reason = "verifier_partial_view"
+                hold_message = ("This change is too large to be checked in full. "
+                                "Review it and approve manually to ship.")
             self.context["ship_pending"] = {
                 "owner": owner, "repo": repo, "branch": branch,
                 "token": token, "files": files_dict,
@@ -4029,7 +4042,7 @@ class LoopEngine:
                     self.db, loop_id=self.loop_id, phase="ship",
                     kind=_lal.KIND_HUMAN_REVIEW_HOLD,
                     verdict=_lal.VERDICT_FAIL,
-                    detail={"reason":         "test_files_modified",
+                    detail={"reason":         hold_reason,
                              "tests_touched":  classified["tests"],
                              "trust_level":    self.context.get(
                                                    "trust_level")},
@@ -4040,12 +4053,10 @@ class LoopEngine:
             await self._emit(
                 LoopState.PAUSED_FOR_USER, "ship",
                 step=5, total_steps=5,
-                message=("Test/fixture files were modified — "
-                         "human review required regardless of trust level. "
-                         "Approve manually to ship."),
+                message=hold_message,
                 data={
                     "kind":            "human_review_required",
-                    "reason":          "test_files_modified",
+                    "reason":          hold_reason,
                     "tests_touched":   classified["tests"],
                     "test_lines":      classified["test_lines"],
                     "owner":           owner,

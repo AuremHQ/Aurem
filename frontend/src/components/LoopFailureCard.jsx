@@ -39,6 +39,18 @@ function shortenErr(s) {
   return t.length > 240 ? t.slice(0, 237) + "…" : t;
 }
 
+// A failed run that carries no detail (e.g. restored after a reload). It
+// can't know what was written, so it points at the history that does.
+export function LoopStoppedNotice({ onDismiss }) {
+  return (
+    <section className="ora-ui-card" data-testid="loop-stopped-notice" role="alert">
+      <h2 className="ora-ui-title">This run did not finish</h2>
+      <p className="ora-ui-text">Open Change history to see what was changed.</p>
+      <button type="button" className="ora-ui-btn" onClick={onDismiss}>OK</button>
+    </section>
+  );
+}
+
 export default function LoopFailureCard({
   phase,
   reason,

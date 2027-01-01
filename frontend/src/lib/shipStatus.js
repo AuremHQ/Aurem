@@ -23,8 +23,8 @@ export const SHIP_STATUS = {
 
 const _LABEL = {
   [SHIP_STATUS.PENDING]:      "Pending approval",
-  [SHIP_STATUS.SHIPPING]:     "Shipping…",
-  [SHIP_STATUS.LIVE]:         "Shipped",
+  [SHIP_STATUS.SHIPPING]:     "Saving…",
+  [SHIP_STATUS.LIVE]:         "Saved",
   [SHIP_STATUS.ROLLING_BACK]: "Rolling back…",
   [SHIP_STATUS.ROLLED_BACK]:  "Rolled back",
   [SHIP_STATUS.FAILED]:       "Failed",

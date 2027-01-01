@@ -14,7 +14,46 @@ from fastapi import HTTPException
 
 _NO_WRITE = re.compile(
     r"\b(?:do not|don't|don’t|never)\s+(?:touch|change|modify|edit|write|update|delete)"
-    r"\s+(?:anything|(?:(?:any|the)\s+)?(?:files?|code)|this repo)\b", re.I)
+    r"\s+(?:anything|(?:(?:any|the)\s+)?(?:files?|code)|this repo)\b(?!\s+(?:else|other)\b)", re.IGNORECASE)
+
+# Platform test 2027-01-01 — the phrases above plus the other ways users
+# say "look, don't write" (English + Hinglish).
+_NO_WRITE_MORE = re.compile(
+    r"\bwithout\s+(?:changing|modifying|editing|touching|writing)\s+"
+    r"(?:anything|(?:(?:any|the)\s+)?(?:files?|code))\b(?!\s+(?:else|other)\b)"
+    r"|\bmake no changes\b"
+    r"|^\s*read[- ]?only\b"
+    r"|\bread[- ]only\s+(?:task|mode|review|audit|check)\b"
+    r"|\bkuch\s+(?:bhi\s+)?(?:(?:change|edit|delete|update)\s+)?(?:mat|nahi|na)\s+"
+    r"(?:karo|kro|karna|badlo|badalna|likho|chhedo|chedo)\b", re.IGNORECASE)
+# "check karo" asks to look, not to change.
+_LOOK_PHRASES = re.compile(
+    r"\b(?:check|audit|review|scan|test|analy[sz]e)\s+(?:karo|kro|krdo|kar\s+do)\b", re.IGNORECASE)
+
+
+def forbids_writes(prompt: str | None) -> bool:
+    """True only when the user said not to write AND asked for no other change.
+
+    "Fix login, don't change anything else" still writes: once the no-write
+    phrases are removed, an action verb is left over.
+    """
+    from services.loop_intent import _ACTION_VERBS
+    text = _instructions(prompt or "")
+    rest, hits = _NO_WRITE.subn(" ", text)
+    rest, more = _NO_WRITE_MORE.subn(" ", rest)
+    if not (hits or more):
+        return False
+    return not _ACTION_VERBS.search(_LOOK_PHRASES.sub(" ", rest))
+
+
+_HANDOFF_BLOCK = re.compile(r"```aurem-handoff\b[\s\S]*?(?:```|$)")
+
+
+def strip_write_offer(prompt: str | None, content: str, *, force: bool = False) -> str:
+    """Drop the "Approve the fix" block from a reply to a no-write request."""
+    if not (force or forbids_writes(prompt)) or "```aurem-handoff" not in (content or ""):
+        return content
+    return _HANDOFF_BLOCK.sub("", content).rstrip()
 
 
 def enabled() -> bool:

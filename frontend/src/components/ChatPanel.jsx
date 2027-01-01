@@ -45,6 +45,7 @@ import {
 } from "./LoopModeToggle";
 import IntentTierIndicator from "./IntentTierIndicator";
 import ModeLoopPill from "./ModeLoopPill";
+import { loadSimpleMode, saveSimpleMode } from "./SimpleModePicker";
 import { isDismissedForSession, dismissForSession } from "../utils/sessionDismiss";
 import LoopStepBar from "./LoopStepBar";
 // 2026-08-31 (R2) — mirrors services/bail_reason.py's message family
@@ -69,7 +70,7 @@ import VisualDiffWorkbench from "./VisualDiffWorkbench";      // 2026-09-12 — 
 import { SelfHealIndicator, UserActionCard, LoopExpiredCard } from "./LoopActionCards";
 import ShipPendingCard from "./ShipPendingCard";
 import ShipSuccessCard from "./ShipSuccessCard";
-import LoopFailureCard from "./LoopFailureCard";
+import LoopFailureCard, { LoopStoppedNotice } from "./LoopFailureCard";
 // Iter 328 hotfix v3 — pure mappers for the two ship-pending ingress
 // paths. Extracted here (and unit-tested at src/lib/__tests__) after
 // the founder's fiber-trace found one path had silently reverted its
@@ -78,7 +79,7 @@ import {
   mapShipPendingFromActive,
   mapShipPendingFromAwaitingShipEvent,
 } from "../lib/shipPendingMappers.js";
-import { CancelledState, ConfirmationDialog, EmptyState, FileTransferList, LoadingSkeleton, NoResultsState, ProgressState, QueueState, RateLimitState, ReconnectingBanner, TimeoutState } from "./ui-states/UiStates.jsx";
+import { CancelledState, ConfirmationDialog, EmptyState, FileTransferList, LoadingSkeleton, NoResultsState, ProgressState, QueueState, RateLimitState, ReconnectingBanner } from "./ui-states/UiStates.jsx";
 import {
   startLoop, confirmLoop, pauseResponse, cancelLoop, streamLoopEvents,
   confirmShip, getLoopStatus,
@@ -829,6 +830,9 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       || u.tier === "pro" || u.tier === "team"
     ));
   }, []);
+  const [simpleMode, setSimpleMode] = useState(() => (
+    loadExecMode() === EXEC_MODES.LOOP ? "change" : loadSimpleMode()
+  ));
   const [execMode, setExecMode] = useState(() => {
     const m = loadExecMode();
     if (m === EXEC_MODES.LOOP && !isLoopUnlockedSync()) {
@@ -1433,7 +1437,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       const d = e?.detail || {};
       try {
         toast({
-          message: d.message || "Token limit reached — upgrade to continue.",
+          message: d.message || "Usage limit reached — upgrade to continue.",
           kind:    "error",
           action:  {
             label: "Upgrade",
@@ -2633,14 +2637,14 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       if (isLoopUnlockedSync()) {
         handleExecModeChange(EXEC_MODES.LOOP);
         toast({
-          message: "Detected \u201crun as a loop\u201d \u2014 switching to Loop mode",
+          message: "Detected \u201crun as a loop\u201d \u2014 switching to Step by step",
           kind: "info", id: "loop-opt-in-auto-switch",
         });
         await runLoopPlan(text, readyAttachments, opts);
         return;
       }
       toast({
-        message: "Loop mode needs Pro or Maxx \u2014 switch above to run this as a guided pipeline. Continuing as a normal chat message for now.",
+        message: "Step by step needs Pro or Maxx \u2014 switch above to use it. Continuing as a normal chat message for now.",
         kind: "warn", id: "loop-opt-in-not-entitled", duration: 6000,
       });
       // not entitled — fall through to the normal chat path below
@@ -2963,6 +2967,8 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       agent,                       // iter 38: selector value
       mode: chatMode,              // Iter 153: swift / pro / maxx review
       execution_mode: isScopeResume ? "prompt" : execMode,
+      // A scope resume is the user approving a change, so it stays "change".
+      simple_mode: isScopeResume ? "change" : simpleMode,
       f12_payload: f12Payload,                  // iter 42: console/network/stack errors
       // INTERACTION_CONTRACT_V1 P1 — set on every call INCLUDING the
       // first: null on a genuinely fresh turn (lastRequestIdRef is
@@ -5152,6 +5158,15 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       setBusy(false);
     }
   }
+  // A no-write plan has nothing to run: close the gate and answer the
+  // question in chat, where the write tools are blocked for this prompt.
+  // The brief is lost after a reload — then finish the loop as before.
+  async function handleShowAnswer() {
+    const brief = lastLoopBriefRef.current;
+    if (!brief) { await handleApprovePlan(); return; }
+    await handleCancelPlan();
+    await send(null, { promptOverride: brief, forceChat: true, skipUserBubble: true });
+  }
   async function handleCancelPlan() {
     if (loopId) {
       try { await confirmLoop(loopId, false, "User cancelled before execute"); }
@@ -5248,7 +5263,15 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
   }
   // Toggle handler — switch exec mode and, when entering loop, force
   // chatMode away from "swift" (loop disables swift per spec).
+  // Answer/Check never run the step-by-step writer; the server enforces it too.
+  function handleSimpleModeChange(v) {
+    saveSimpleMode(v);
+    setSimpleMode(v);
+    if (v !== "change" && execMode === EXEC_MODES.LOOP) handleExecModeChange(EXEC_MODES.PROMPT);
+  }
+
   function handleExecModeChange(m) {
+    if (m === EXEC_MODES.LOOP) { saveSimpleMode("change"); setSimpleMode("change"); }
     if (m === EXEC_MODES.LOOP && chatMode === "swift") {
       lastPromptChatModeRef.current = chatMode;
       setChatMode("pro");
@@ -5273,11 +5296,11 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       if (isLoopUnlockedSync()) {
         handleExecModeChange(EXEC_MODES.LOOP);
         toast({
-          message: "Switched to Loop mode — send your request again to ship it.",
+          message: "Switched to Step by step — send your request again.",
           kind: "info", id: "route-to-loop-from-blocked",
         });
       } else {
-        toast({ message: "Loop mode isn't available on your plan yet.", kind: "error" });
+        toast({ message: "Step by step isn't available on your plan yet.", kind: "error" });
       }
     }
     window.addEventListener("aurem:route-to-loop", onRouteToLoop);
@@ -5297,7 +5320,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
         try {
           window.dispatchEvent(new CustomEvent("aurem:toast", {
             detail: {
-              message: "Connect a GitHub repo to run Vanguard scan",
+              message: "Connect a GitHub repo to run the security check",
               kind: "warn",
             },
           }));
@@ -5375,6 +5398,8 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
     chatMode,
     dragOver,
     execMode,
+    simpleMode,
+    onSimpleModeChange: handleSimpleModeChange,
     exhausted,
     fileInputRef,
     ghDisplay,
@@ -6174,12 +6199,12 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
             )}
             {loopPhase === "cancelled" && (
               <div className="chat-inline-card">
-                <CancelledState title="Loop cancelled" message="The fix loop was stopped. Work completed so far is kept." onRestart={() => setLoopPhase("idle")} />
+                <CancelledState title="Run cancelled" message="The run was stopped. Work completed so far is kept." onRestart={() => setLoopPhase("idle")} />
               </div>
             )}
-            {loopPhase === "failed" && (
+            {loopPhase === "failed" && !loopFailure && (
               <div className="chat-inline-card">
-                <TimeoutState referenceId={loopId} onCheckStatus={() => setLoopPhase("idle")} />
+                <LoopStoppedNotice onDismiss={() => setLoopPhase("idle")} />
               </div>
             )}
 
@@ -6189,7 +6214,9 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       {showPlanCard && (
         <div className="chat-inline-card">
           <PlanApprovalCard
-            onApprove={handleApprovePlan}
+            onApprove={loopPlan.read_only ? handleShowAnswer : handleApprovePlan}
+            readOnly={!!loopPlan.read_only
+              || (Array.isArray(loopPlan.files_to_change) && loopPlan.files_to_change.length === 0)}
             onCancel={handleCancelPlan}
             expiresAt={loopExpiresAt}
           />

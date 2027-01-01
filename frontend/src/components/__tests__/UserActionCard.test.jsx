@@ -32,7 +32,7 @@ describe("UserActionCard — state-sync behavior (iter302)", () => {
     // aria-label is the anchor screen readers announce; must include
     // the "paused" phrasing so the user's tech isn't left guessing.
     expect(card.getAttribute("aria-label"))
-      .toMatch(/loop paused/i);
+      .toMatch(/^paused/i);
     // Phase code is rendered inline.
     expect(card.textContent).toContain("verify");
     expect(card.textContent).toContain("Lint failed on 2 files");

@@ -112,17 +112,17 @@ function VanguardPill({ verdict }) {
           border: "1px solid rgba(250, 204, 21, 0.45)",
           letterSpacing: 0.25, color: "#facc15", fontFamily: "inherit",
         }}
-        title="Vanguard security scan did not report a verdict for this ship (state may have been rehydrated). Review the diff before approving."
+        title="The security check did not report a verdict for this change (state may have been rehydrated). Review the diff before approving."
       >
         <ShieldAlert size={12} />
-        Vanguard: unknown
+        Safety check: unknown
       </div>
     );
   }
   const flagged = critical > 0 || high > 0;
   const label = flagged
-    ? `Vanguard: ${critical} critical, ${high} high`
-    : "Vanguard: clean";
+    ? `Safety check: ${critical} critical, ${high} high`
+    : "Safety check: clean";
   const Icon = flagged ? ShieldAlert : ShieldCheck;
   return (
     <div
@@ -142,8 +142,8 @@ function VanguardPill({ verdict }) {
         fontFamily: "inherit",
       }}
       title={flagged
-        ? `Vanguard security scan flagged ${total} finding(s) on the diff (${critical} critical, ${high} high). Critical findings already blocked shipping earlier — this reflects high/medium findings that don't block but should be reviewed.`
-        : "Vanguard security scan found no findings on this diff."}
+        ? `The security check flagged ${total} finding(s) on the diff (${critical} critical, ${high} high). Critical findings already blocked saving earlier — this reflects high/medium findings that don't block but should be reviewed.`
+        : "The security check found no findings on this change."}
     >
       <Icon size={12} />
       {label}
@@ -241,7 +241,7 @@ export default function ShipPendingCard({ pending, busy, onConfirm, expiresAt })
     <div
       data-testid="ship-pending-card"
       role="region"
-      aria-label="Ready to ship — manual confirmation required"
+      aria-label="Ready to save — manual confirmation required"
       style={{
         margin: "10px 0",
         padding: 16,
@@ -257,7 +257,7 @@ export default function ShipPendingCard({ pending, busy, onConfirm, expiresAt })
         <GitCommit size={16} color="#FF6608" />
         <div style={{ flex: 1, minWidth: 0 }}>
           <strong style={{ fontSize: 12.5, color: "#FF6608", letterSpacing: 0.4 }}>
-            Ready to ship · manual confirmation required
+            Ready to save · manual confirmation required
           </strong>
           <div style={{ fontSize: 10.5, color: "var(--text-faint, #888)", marginTop: 3 }}>
             {totalFiles} file{totalFiles === 1 ? "" : "s"} →{" "}
@@ -395,7 +395,7 @@ export default function ShipPendingCard({ pending, busy, onConfirm, expiresAt })
           }}
         >
           <Upload size={14} />
-          {busy ? "Shipping…" : "Ship to GitHub"}
+          {busy ? "Saving…" : "Save to GitHub"}
         </button>
         <button
           type="button"
@@ -421,7 +421,7 @@ export default function ShipPendingCard({ pending, busy, onConfirm, expiresAt })
 
       <div style={{ fontSize: 9.5, color: "var(--text-faint, #777)", lineHeight: 1.5 }}>
         Manual ship only — nothing is pushed to your repository until
-        you click <strong>Ship to GitHub</strong>.
+        you click <strong>Save to GitHub</strong>.
       </div>
     </div>
   );

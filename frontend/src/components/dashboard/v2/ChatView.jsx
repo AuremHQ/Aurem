@@ -251,7 +251,7 @@ function Composer({ onSend, loopOn, onLoopToggle, onScanTrigger }) {
           </button>
         </div>
       </div>
-      <p className="mt-2 text-[10px] text-muted-foreground/50">ORA · Vanguard reviews every change before it ships.</p>
+      <p className="mt-2 text-[10px] text-muted-foreground/50">ORA checks every change for safety before saving it.</p>
     </form>
   );
 }

@@ -80,7 +80,7 @@ describe("ITEM 8 — TokenMeter and a Settings-shaped consumer show the SAME num
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(screen.getByTestId("token-meter-balance")).toHaveTextContent("820 tokens left"));
+    await waitFor(() => expect(screen.getByTestId("token-meter-balance")).toHaveTextContent("820 usage left"));
     await waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent("820"));
   });
 

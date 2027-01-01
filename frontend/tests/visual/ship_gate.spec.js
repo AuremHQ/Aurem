@@ -29,7 +29,7 @@ test.describe("ship-gate approval card (Iter 332 regression)", () => {
     await expect(page.getByTestId("ship-review-gate-card")).toBeVisible();
     await expect(page.getByTestId("loop-approve-ship-btn")).toBeVisible();
     await expect(page.getByTestId("loop-approve-ship-btn"))
-      .toContainText("Approve & Ship");
+      .toContainText("Approve & Save");
   });
 
   test("Cancel ship button exists", async ({ page }) => {

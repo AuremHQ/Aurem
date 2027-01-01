@@ -8,7 +8,7 @@ import asyncio
 import logging
 import os
 import time
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import Header, Request
 from pydantic import BaseModel, Field, validator
@@ -47,6 +47,27 @@ async def _fire_task_sent_bg(user_id: str, prompt: str) -> None:
         logger.debug("_fire_task_sent_bg failed: %r", e)
 
 
+CHECK_PROJECT_NOTE = (
+    "CHECK MY PROJECT: read the connected project's files before answering, "
+    "report what you find in plain words, and change nothing."
+)
+
+
+ASK_FIRST_NOTE = (
+    "ASK FIRST: do not write files yourself. Offer any change as an "
+    "aurem-handoff block so the user can approve it before it happens."
+)
+MODE_NOTES = {"check": CHECK_PROJECT_NOTE, "change": ASK_FIRST_NOTE}
+
+
+def blocks_direct_writes(body) -> bool:
+    return getattr(body, "simple_mode", None) is not None
+
+
+def answers_only(body) -> bool:
+    return getattr(body, "simple_mode", None) in ("answer", "check")
+
+
 class ChatBody(BaseModel):
     # Iter 44 — bounded length to prevent prompt-bomb DoS + match
     # downstream cap_for() context windows.
@@ -73,6 +94,10 @@ class ChatBody(BaseModel):
     # explicit `[STEP X/5: name]` markers at every phase boundary so
     # the LoopStepBar can light up.
     execution_mode: Optional[str] = Field("prompt", max_length=16)
+    # The plain three-way choice in the composer. Enforced here, not just
+    # worded: no mode lets chat commit on its own, and answer/check never
+    # offer a change either. None = older clients, behaviour unchanged.
+    simple_mode: Literal["answer", "check", "change"] | None = None
     # Iter 159 — true when the request originates from the ASK ORA
     # side panel. Triggers the casual ASK-ORA tone override in the
     # system prompt for this turn only; the main coding chat never
@@ -516,6 +541,8 @@ async def _chat_send_render_and_guard_output(body, content, _prior_fix_signal, e
         _gate_tcr = _pre.required_read_gate.get("tool_call_record")
         if _gate_tcr:
             result["tool_calls"] = (result.get("tool_calls") or []) + [_gate_tcr]
+    from services.interaction_contract import strip_write_offer
+    content = strip_write_offer(body.prompt, content, force=answers_only(body))
     return (content, _leak_stripped, _length_capped, _output_guard_ref_id)
 
 
@@ -721,7 +748,7 @@ async def chat_send(
     # for this conversation; otherwise it falls through to normal chat.
     # Returns the scope-resume SSE stream, exactly as /chat/stream does.
     from services.scope_resume import should_resume_scope
-    if await should_resume_scope(
+    if not answers_only(body) and await should_resume_scope(
         get_db(), user_id=user["user_id"], session_id=body.session_id,
         project_id=body.project_id, prompt=body.prompt,
         proposal_id=body.scope_confirmed_proposal_id,
@@ -856,6 +883,8 @@ async def chat_send(
     req_mode = _pre.mode
     if _pre.forced_read_context:
         extra_sys = (extra_sys + "\n\n" + _pre.forced_read_context).strip()
+    if body.simple_mode in MODE_NOTES:
+        extra_sys = f"{extra_sys}\n\n{MODE_NOTES[body.simple_mode]}".strip()
     if result is None:
         # Iter 424 — server-side profile; the client value is ignored.
         from services.turn_budget import iteration_budget
@@ -894,6 +923,7 @@ async def chat_send(
                     # P0 audit fix (2026-11-25, D2) — client timezone
                     # for the base-system clock block.
                     user_tz=_user_tz,
+                    force_read_only=blocks_direct_writes(body),
                 ),
                 timeout=_hard_timeout_s,
             )

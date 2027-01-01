@@ -25,6 +25,7 @@ import { useVisualViewport } from "../../hooks/useVisualViewport";
 import CharCounter from "../CharCounter";
 import IntentTierIndicator from "../IntentTierIndicator";
 import ModeLoopPill from "../ModeLoopPill";
+import SimpleModePicker from "../SimpleModePicker";
 import ModeSelector from "../ModeSelector";
 import SlashCommandMenu from "../SlashCommandMenu";
 import ThinkingHint from "../ThinkingHint";
@@ -45,6 +46,8 @@ export default function ChatComposer(props) {
     chatMode,
     dragOver,
     execMode,
+    simpleMode,
+    onSimpleModeChange,
     exhausted,
     fileInputRef,
     ghDisplay,
@@ -508,7 +511,7 @@ export default function ChatComposer(props) {
           {activeProject?.project_id && activeProject.project_id !== "home" && (
             <ToolButton
               testid="ops-history-toggle-btn"
-              title="Ship history — what shipped and what was rolled back (click to show/hide)"
+              title="Change history — what was saved and what was undone (click to show/hide)"
               onClick={() => setOpsHistoryOpen((v) => !v)}
               Icon={History}
               active={opsHistoryOpen}
@@ -601,7 +604,7 @@ export default function ChatComposer(props) {
               letterSpacing: "0.04em",
               userSelect: "none",
             }}>
-            ORA · Vanguard reviews every change before it ships.
+            ORA checks every change for safety before saving it.
           </span>
           {/* Iter 212m-97 — REMOVED in-composer <ModeSelector>. Swift/
               Pro/Maxx now lives ONLY in the TopBar (single source of
@@ -645,6 +648,7 @@ export default function ChatComposer(props) {
           {/* 2026-08-21 — founder request: Swift/Pro/Maxx (+ Loop
               sub-choice) moved here from the TopBar — same spot the
               old standalone "LOOP OFF/ON" toggle used to live. */}
+          <SimpleModePicker value={simpleMode} onChange={onSimpleModeChange} />
           <ModeLoopPill
             mode={chatMode}
             onModeChange={setChatMode}
@@ -666,7 +670,7 @@ export default function ChatComposer(props) {
                 <button
                   type="button" data-testid="chat-queue-send"
                   onClick={() => send()}
-                  title="Queue this message — runs when the current loop finishes"
+                  title="Queue this message — runs when the current run finishes"
                   style={{
                     display: "inline-flex", alignItems: "center",
                     justifyContent: "center",
@@ -750,9 +754,9 @@ export default function ChatComposer(props) {
               }}
               title={
                 exhausted
-                  ? "Tokens exhausted — upgrade your plan"
+                  ? "Usage limit reached — upgrade your plan"
                   : execMode === EXEC_MODES.LOOP
-                    ? "Run loop"
+                    ? "Start step by step"
                     : "Send"
               }
               style={{

@@ -14,7 +14,7 @@ import React from "react";
 import { Check, X, Sparkles, Clock } from "lucide-react";
 import { useExpiryCountdown, formatCountdown } from "../hooks/useExpiryCountdown";
 
-export default function PlanApprovalCard({ onApprove, onCancel, disabled, expiresAt }) {
+export default function PlanApprovalCard({ onApprove, onCancel, disabled, expiresAt, readOnly = false }) {
   const secondsLeft = useExpiryCountdown(expiresAt);
   // Round-2 PR (P0-3) — same ~65s race-window guard as ShipPendingCard.
   const expired = secondsLeft != null && secondsLeft <= 0;
@@ -23,7 +23,7 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
     <div
       data-testid="plan-approval-card"
       role="region"
-      aria-label="Loop plan approval"
+      aria-label={readOnly ? "Answer ready" : "Plan approval"}
       style={{
         margin: "10px 12px",
         padding: 14,
@@ -38,7 +38,7 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Sparkles size={14} color="#c4b5fd" />
         <strong style={{ fontSize: 12, color: "#c4b5fd", letterSpacing: 0.4 }}>
-          Plan ready — your approval needed
+          {readOnly ? "Answer only — nothing will be changed" : "Plan ready — your approval needed"}
         </strong>
         {secondsLeft != null && (
           <span
@@ -58,8 +58,9 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
       <div style={{
         fontSize: 11.5, color: "var(--text-dim, #c2c9d6)", lineHeight: 1.55,
       }}>
-        Review the plan above. ORA will only start writing files once you
-        approve. You can cancel any time before Step 2 begins.
+        {readOnly
+          ? "You asked for no changes, so no file is written."
+          : "Review the plan above. ORA will only start writing files once you approve. You can cancel any time before Step 2 begins."}
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button
@@ -85,9 +86,9 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
           onMouseLeave={(e) => { e.currentTarget.style.transform = "translateY(0)"; }}
         >
           <Check size={12} />
-          Approve &amp; Run
+          {readOnly ? "Show the answer" : "Approve & Run"}
         </button>
-        <button
+        {!readOnly && <button
           type="button"
           data-testid="plan-cancel-btn"
           disabled={isDisabled}
@@ -106,8 +107,8 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
           }}
         >
           <X size={12} />
-          Cancel loop
-        </button>
+          Cancel
+        </button>}
       </div>
     </div>
   );

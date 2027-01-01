@@ -14,9 +14,9 @@ import { MonitorPlay, Workflow, ChevronRight, Plus, Sparkles } from "lucide-reac
 // Removing it from this array also naturally shifts Preview/Graph/Kit
 // left into the vacated slot (plain flex row, no fixed offsets).
 const TABS = [
-  { id: "Preview", icon: MonitorPlay },
-  { id: "Graph",   icon: Workflow },
-  { id: "Kit",     icon: Sparkles },
+  { id: "Preview", label: "Preview", icon: MonitorPlay },
+  { id: "Graph",   label: "Map", icon: Workflow },
+  { id: "Kit",     label: "Get found", icon: Sparkles },
 ];
 
 function HealthRing({ score = 87 }) {
@@ -247,13 +247,13 @@ export function TopBar({
       </div>
 
       <div className="flex h-[38px] items-end px-5">
-        {TABS.filter(() => hasRepo).map(({ id, icon: Icon }) => (
+        {TABS.filter(() => hasRepo).map(({ id, label, icon: Icon }) => (
           <button key={id} onClick={() => onTabChange(id)}
             data-testid={`ds2-tab-${id.toLowerCase()}`}
             className={cn("relative flex items-center gap-1.5 px-3 pb-[8px] text-[12px] font-medium transition-colors",
               tab === id ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
             <Icon className={cn("size-[13px] shrink-0", tab === id && "text-primary")} strokeWidth={2} />
-            {id}
+            {label}
             {tab === id && <span className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full bg-primary" />}
           </button>
         ))}

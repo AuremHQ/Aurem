@@ -15,12 +15,12 @@ import { api } from "../../../lib/api";
 
 const TYPE_LABEL = {
   scan_done:      "Scan",
-  ship_done:      "Shipped",
-  ship_failed:    "Ship failed",
+  ship_done:      "Saved",
+  ship_failed:    "Save failed",
   offer_claimed:  "Offer claimed",
   payment_failed: "Payment failed",
   repo_revoked:   "Repo access",
-  kit_live:       "Kit",
+  kit_live:       "Get found",
   upgrade_eligible: "Upgrade",
   admin_message:  "From Aurem",
 };
@@ -31,6 +31,22 @@ function timeAgo(ts) {
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 86400)}d ago`;
+}
+
+// The same notice for the same project is one row with a count. Input is
+// newest first, so each group shows its latest time.
+function groupNotices(items) {
+  const groups = new Map();
+  for (const n of items) {
+    const key = JSON.stringify([n.type, n.project_id || null, n.text]);
+    if (!groups.has(key)) groups.set(key, { ...n, count: 0, unreadIds: [] });
+    const g = groups.get(key);
+    g.count += 1;
+    if (!n.read_at) g.unreadIds.push(n.notif_id);
+  }
+  return [...groups.values()].map((g) => ({
+    ...g, read_at: g.unreadIds.length ? null : g.read_at,
+  }));
 }
 
 export function UserNotificationBell() {
@@ -45,8 +61,11 @@ export function UserNotificationBell() {
   const refresh = useCallback(() => {
     api.get("/notifications")
       .then((r) => {
-        setItems(r.data?.items || []);
-    setUnread(Math.max(r.data?.unread_count || 0, (r.data?.items || []).filter((n) => !n.read_at).length));
+        const groups = groupNotices(r.data?.items || []);
+        setItems(groups);
+        const unreadGroups = groups.filter((g) => !g.read_at).length;
+        // unread rows older than the list page still need a badge
+        setUnread(unreadGroups || r.data?.unread_count || 0);
       })
       .catch(() => { /* keep last-known state on a transient blip */ });
   }, []);
@@ -92,8 +111,9 @@ export function UserNotificationBell() {
     };
   }, [open]);
 
-  const markOne = useCallback((notifId) => {
-    api.post(`/notifications/${notifId}/read`).then(refresh).catch(() => {});
+  const markGroup = useCallback((ids) => {
+    Promise.all(ids.map((id) => api.post(`/notifications/${id}/read`)))
+      .then(refresh).catch(() => {});
   }, [refresh]);
 
   const markAll = useCallback(() => {
@@ -154,7 +174,7 @@ export function UserNotificationBell() {
                 data-testid={`user-notification-item-${n.notif_id}`}
                 data-persistent={n.persistent ? "true" : "false"}
                 data-unread={!n.read_at ? "true" : "false"}
-                onClick={() => !n.read_at && markOne(n.notif_id)}
+                onClick={() => !n.read_at && markGroup(n.unreadIds)}
                 className={
                   "flex items-start gap-2 px-3 py-2.5 border-b border-border/50 cursor-pointer transition-colors " +
                   (!n.read_at ? "bg-white/[0.03] hover:bg-white/[0.05]" : "hover:bg-white/[0.02] opacity-60")
@@ -168,6 +188,12 @@ export function UserNotificationBell() {
                     <span className="text-[10px] font-mono uppercase tracking-wide text-muted-foreground/70">
                       {TYPE_LABEL[n.type] || n.type}
                     </span>
+                    {n.count > 1 && (
+                      <span data-testid={`user-notification-count-${n.notif_id}`}
+                            className="text-[10px] font-mono text-muted-foreground">
+                        {n.count}×
+                      </span>
+                    )}
                     {!n.read_at && (
                       <span className="size-1.5 rounded-full bg-primary shrink-0" />
                     )}

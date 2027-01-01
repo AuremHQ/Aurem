@@ -153,7 +153,7 @@ export function UserActionCard({ phase, message, errors,
   // Iter 332 — dedicated SHIP human-review gate. Test files were
   // modified, so the engine paused for explicit approval. Generic
   // retry/skip buttons here soft-locked the engine; the ONLY valid
-  // actions are Approve & Ship or Cancel.
+  // actions are Approve & Save or Cancel.
     if (gateType === "ship_human_review") {
     return (
       <GateCard
@@ -177,7 +177,7 @@ export function UserActionCard({ phase, message, errors,
           <ActionBtn
             testid="loop-approve-ship-btn"
             Icon={Rocket}
-            label={busy ? "Approving…" : "Approve & Ship"}
+            label={busy ? "Approving…" : "Approve & Save"}
             tone="primary"
             disabled={busy || expired}
             onClick={() => onAction?.("approve_ship")}
@@ -185,7 +185,7 @@ export function UserActionCard({ phase, message, errors,
           <ActionBtn
             testid="loop-cancel-ship-btn"
             Icon={X}
-            label="Cancel ship"
+            label="Cancel save"
             tone="danger"
             disabled={busy || expired}
             onClick={() => onAction?.("cancel_ship")}
@@ -198,10 +198,10 @@ export function UserActionCard({ phase, message, errors,
     <GateCard
       testId="user-action-card"
       phase={phase}
-      ariaLabel="Loop paused — your input needed"
+      ariaLabel="Paused — your input needed"
       cardStyle={{ ...GATE_CARD_BASE, background: "linear-gradient(135deg, rgba(244,63,94,0.10), rgba(244,114,182,0.05))", border: "1px solid rgba(244,63,94,0.40)", boxShadow: "0 0 28px -10px rgba(244,63,94,0.45)" }}
       icon={<AlertTriangle size={14} color="#fda4af" />}
-      title={<strong style={{ fontSize: 12, color: "#fda4af", letterSpacing: 0.4 }}>Loop paused at <code style={{ color: "#fff" }}>{phase}</code> — your input needed</strong>}
+      title={<strong style={{ fontSize: 12, color: "#fda4af", letterSpacing: 0.4 }}>Paused at <code style={{ color: "#fff" }}>{phase}</code> — your input needed</strong>}
       secondsLeft={secondsLeft}
       expired={expired}
       countdownIdleColor="#fb7185"
@@ -241,7 +241,7 @@ export function UserActionCard({ phase, message, errors,
         <ActionBtn
           testid="loop-abort-btn"
           Icon={X}
-          label="Abort loop"
+          label="Stop"
           tone="danger"
           disabled={busy || expired}
           onClick={() => onAction?.("abort", feedback || undefined)}
@@ -272,7 +272,7 @@ export function LoopExpiredCard({ phase, onRestart, onDismiss }) {
       data-phase={phase}
       role="status"
       aria-live="polite"
-      aria-label="Loop session expired — awaiting your decision"
+      aria-label="This run expired — your decision is needed"
       style={{
         margin: "10px 0",
         padding: 14,
@@ -295,7 +295,7 @@ export function LoopExpiredCard({ phase, onRestart, onDismiss }) {
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <ActionBtn
           testid="loop-expired-restart-btn"
-          Icon={RotateCcw} label="Restart loop"
+          Icon={RotateCcw} label="Start again"
           tone="primary"
           onClick={onRestart}
         />

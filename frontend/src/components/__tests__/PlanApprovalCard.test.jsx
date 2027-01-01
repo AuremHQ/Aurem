@@ -98,3 +98,16 @@ describe("PlanApprovalCard — state-sync behavior (iter296)", () => {
     expect(onApprove).not.toHaveBeenCalled();
   });
 });
+
+describe("PlanApprovalCard — read-only plan (platform test 2027-01-01)", () => {
+  it("test_regression_iter2027_01a: offers only 'Show the answer' and promises no writes", () => {
+    const onApprove = vi.fn();
+    render(<PlanApprovalCard onApprove={onApprove} onCancel={vi.fn()} readOnly />);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByTestId("plan-cancel-btn")).toBeNull();
+    expect(screen.getByTestId("plan-approval-card")).toHaveTextContent(/nothing will be changed/i);
+    expect(screen.getByTestId("plan-approval-card")).not.toHaveTextContent(/writing files|approval needed/i);
+    fireEvent.click(screen.getByRole("button", { name: /show the answer/i }));
+    expect(onApprove).toHaveBeenCalledTimes(1);
+  });
+});

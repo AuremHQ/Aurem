@@ -1441,11 +1441,13 @@ async def rollback_loop(
     if not sess:
         raise HTTPException(404, "Loop not found")
 
+    # A commit can be on the branch even when a later step failed, so any
+    # finished run with a commit can be rolled back. Running ones cannot.
     state = sess.get("state")
-    if state != "completed":
+    if state not in ("completed", "failed", "aborted"):
         raise HTTPException(
             400,
-            f"Only completed loops can be rolled back (current: {state})",
+            f"Only finished runs can be rolled back (current: {state})",
         )
     commit = (sess.get("context") or {}).get("commit") or {}
     full_sha = commit.get("full_sha") or commit.get("sha")
@@ -1794,20 +1796,28 @@ async def loop_history(
         ship_url  = commit.get("html_url")
         loop_id   = sess.get("loop_id")
         session_state = sess.get("state")
+        # What happened to the repo decides the outcome: a commit that
+        # landed stays landed even if a later step marked the run failed.
+        if ship_sha:
+            outcome = "completed"
+        else:
+            outcome = {"completed": "no_changes", "aborted": "cancelled"}.get(
+                session_state, "failed")
 
         # (1) Ship item — always emitted for a terminal loop session.
         items.append({
             "loop_id":      loop_id,
             "op_type":      "ship",
-            "state":        session_state,
+            "state":        outcome,
             "started_at":   _iso_or_ts(sess.get("created_at")),
             "finished_at": _iso_or_ts(sess.get("updated_at")),
-            "final_status": session_state,
-            "all_passed":   session_state == "completed",
+            "final_status": outcome,
+            "all_passed":   outcome == "completed",
+            "via_pr":       bool(commit.get("pr_url")),
             "step_count":   0,  # ship step_count not tracked in schema; frontend renders 0 as "—"
             "commit_sha":   ship_sha,
             "html_url":     ship_url,
-            "error":        sess.get("error") if session_state != "completed" else None,
+            "error":        (sess.get("error") or commit.get("error")) if outcome == "failed" else None,
             "steps":        [],
         })
 

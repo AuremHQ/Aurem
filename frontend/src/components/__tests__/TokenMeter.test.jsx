@@ -39,7 +39,7 @@ describe("TokenMeter", () => {
     api.get.mockResolvedValue({ data: { visible: true, balance: 820, base: 1000, pct_remaining: 82, refill_date: null, threshold: "ok" } });
     renderMeter();
     await waitFor(() => expect(screen.getByTestId("token-meter")).toBeInTheDocument());
-    expect(screen.getByTestId("token-meter-balance")).toHaveTextContent("820 tokens left");
+    expect(screen.getByTestId("token-meter-balance")).toHaveTextContent("820 usage left");
     expect(screen.queryByText(/-\d+ tokens?/i)).toBeNull();
     expect(screen.queryByText(/per (fix|chat|task|tool call)/i)).toBeNull();
   });

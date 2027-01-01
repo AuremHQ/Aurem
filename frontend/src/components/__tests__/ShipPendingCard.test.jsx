@@ -169,7 +169,7 @@ describe("ShipPendingCard — Deploy 2 enrichment renders (iter328)", () => {
     expect(integrityPill).toHaveAttribute("data-verdict", "clean");
     const vanguardPill = screen.getByTestId("ship-vanguard-pill");
     expect(vanguardPill).toHaveAttribute("data-verdict", "clean");
-    expect(vanguardPill).toHaveTextContent(/Vanguard: clean/i);
+    expect(vanguardPill).toHaveTextContent(/Safety check: clean/i);
 
     // Ship button must be present, enabled, and visible in the SAME
     // render as the diff + both verdicts — never gated behind them,

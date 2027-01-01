@@ -105,6 +105,24 @@ class _CostCapPaused(Exception):
         self.message = message
 
 
+class PlanModelError(RuntimeError):
+    """The model's reply was not a usable plan. The detail is for logs only."""
+
+
+UNCLEAR_PLAN_MESSAGE = "I couldn't make a clear plan. Nothing was changed. Try again."
+
+
+def plan_failure_message(e: Exception) -> str:
+    """What the user reads when planning fails. Nothing is written in PLAN."""
+    if isinstance(e, PlanModelError) or not isinstance(e, RuntimeError):
+        return UNCLEAR_PLAN_MESSAGE
+    # Timeouts and provider errors carry a useful, already user-facing reason.
+    text = str(e)
+    if not text.startswith("Plan generation failed"):
+        text = f"Plan generation failed: {text}"
+    return f"{text} Nothing was changed."
+
+
 async def _generate_plan(user_id: str, project_id: Optional[str],
                          user_message: str) -> dict:
     """Call the existing LLM to produce a structured plan.  Returns a
@@ -256,8 +274,11 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
     # code-fix task failed (or were labelled read-only) with NO retry.
     # One repair retry: tell the model exactly what was wrong and ask
     # again for strict JSON with the real files. Cost-cap never retries.
+    from services.interaction_contract import forbids_writes
     from services.loop_intent import detect_read_only_intent
-    _is_read_only, _ = detect_read_only_intent(user_message)
+
+    _no_write = forbids_writes(user_message)
+    _is_read_only = _no_write or detect_read_only_intent(user_message)[0]
     plan = None
     _repair = ""
     for _attempt in range(2):
@@ -282,7 +303,9 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
             - _profile["repo_map_read_s"], 3,
         )
         _problem = None
+        _provider_failed = False
         if isinstance(meta, dict) and meta.get("ok") is False:
+            _provider_failed = True
             _problem = ("Plan generation failed: "
                         + str(meta.get("error") or "the model provider returned an error")
                         + " Try again shortly.")
@@ -338,12 +361,12 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                 )
                 _ac = _validate_ac(plan.get("acceptance_criteria"))
                 if not _ac["ok"]:
-                    raise RuntimeError(
+                    raise PlanModelError(
                         "Plan rejected: acceptance criteria are not "
                         "machine-checkable — "
                         + "; ".join(_ac["errors"][:4]))
                 break
-            raise RuntimeError(_problem)
+            raise (RuntimeError if _provider_failed else PlanModelError)(_problem)
         _repair = ("\n\nREPAIR: your previous reply was not a usable plan "
                    "(not strict JSON, empty, no files_to_change for a "
                    "code-fix task, or acceptance_criteria missing/not "
@@ -353,10 +376,12 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                    "above, including the exact files_to_change and typed "
                    "acceptance_criteria.")
     if plan is None:
-        raise RuntimeError("Plan generation failed: no usable plan. Try again shortly.")
+        raise PlanModelError("Plan generation failed: no usable plan. Try again shortly.")
     plan.setdefault("title", "Plan")
-    if not isinstance(plan.get("files_to_change"), list):
+    if not isinstance(plan.get("files_to_change"), list) or _no_write:
         plan["files_to_change"] = []
+    # Server decides this, never the model's own reply.
+    plan["read_only"] = _no_write
     if not isinstance(plan.get("bullets"), list):
         plan["bullets"] = [str(plan["bullets"])] if plan.get("bullets") else []
     plan.setdefault("estimated_time", "?")
