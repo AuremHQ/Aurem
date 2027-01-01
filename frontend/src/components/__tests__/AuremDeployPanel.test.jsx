@@ -122,6 +122,45 @@ describe("AuremDeployPanel", () => {
     expect(document.body.textContent).not.toContain("s3cr3t");
   });
 
+  it("secrets rows aligned, edit+save replaces value, eye toggles typed value only", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [] } });
+      if (url.endsWith("/secrets")) return Promise.resolve({ data: { ok: true, keys: ["A", "JWT_REFRESH_SECRET"] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    api.post.mockResolvedValue({ data: { ok: true, keys: ["A", "JWT_REFRESH_SECRET"] } });
+    await mount();
+    const rows = screen.getAllByTestId("aurem-deploy-secret-row");
+    expect(rows).toHaveLength(2);
+    // Same grid on every row: actions land in the same column whatever the name length.
+    for (const r of rows) {
+      expect(r.style.display).toBe("grid");
+      expect(r.style.gridTemplateColumns).toContain("minmax(0, 1fr)");
+    }
+    expect(screen.getAllByTestId("aurem-deploy-secret-edit")).toHaveLength(2);
+    expect(screen.getAllByTestId("aurem-deploy-secret-delete")).toHaveLength(2);
+    // Eye on the add form toggles the typed value, nothing stored is revealed.
+    const addValue = screen.getByTestId("aurem-deploy-secret-value");
+    expect(addValue.type).toBe("password");
+    fireEvent.click(screen.getByTestId("aurem-deploy-secret-value-eye"));
+    expect(addValue.type).toBe("text");
+    fireEvent.click(screen.getByTestId("aurem-deploy-secret-value-eye"));
+    expect(addValue.type).toBe("password");
+    // Edit opens an inline aligned editor; save replaces that key's value.
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-secret-edit")[1]);
+    const editValue = screen.getByTestId("aurem-deploy-secret-edit-value");
+    expect(editValue.type).toBe("password");
+    fireEvent.change(editValue, { target: { value: "newval" } });
+    fireEvent.click(screen.getByTestId("aurem-deploy-secret-edit-eye"));
+    expect(editValue.type).toBe("text");
+    fireEvent.click(screen.getByTestId("aurem-deploy-secret-edit-save"));
+    await tick(0);
+    expect(api.post).toHaveBeenCalledWith("/projects/p_one/secrets",
+      { key: "JWT_REFRESH_SECRET", value: "newval" });
+    expect(screen.queryByTestId("aurem-deploy-secret-edit-value")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("newval");
+  });
+
   it("explains and disables the button when deploying is not configured (503)", async () => {
     api.get.mockRejectedValueOnce(httpErr(503, "Deploying is not available right now."));
     await mount();

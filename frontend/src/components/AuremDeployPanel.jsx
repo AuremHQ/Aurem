@@ -20,7 +20,7 @@
  *     and stops on unmount / project switch.
  */
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Rocket, Globe } from "lucide-react";
+import { Rocket, Globe, Eye, EyeOff } from "lucide-react";
 import { api } from "../lib/api";
 
 export const POLL_MS = 3000;
@@ -133,6 +133,10 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const [secretValueInput, setSecretValueInput] = useState("");
   const [secretBusy, setSecretBusy] = useState(false);
   const [secretError, setSecretError] = useState("");
+  const [showSecretValue, setShowSecretValue] = useState(false);
+  const [editingSecretKey, setEditingSecretKey] = useState(null);
+  const [editSecretValue, setEditSecretValue] = useState("");
+  const [showEditSecretValue, setShowEditSecretValue] = useState(false);
   const [domains, setDomains] = useState([]);
   const [domainInput, setDomainInput] = useState("");
   const [domainBusy, setDomainBusy] = useState(false);
@@ -273,23 +277,41 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoDeployRequest, projectId, loadedFor, unavailable]);
 
-  async function saveSecret() {
-    const key = secretKeyInput.trim();
-    if (!key || !secretValueInput || secretBusy || unavailable || !projectId) return;
+  // One write path for add + edit: saving an existing name replaces its
+  // value server-side, so Edit is the same POST with the name locked.
+  async function postSecret(key, value) {
     setSecretBusy(true);
     setSecretError("");
     try {
-      const r = await api.post(`/projects/${projectId}/secrets`,
-        { key, value: secretValueInput });
+      const r = await api.post(`/projects/${projectId}/secrets`, { key, value });
       setSecretKeys(Array.isArray(r.data?.keys) ? r.data.keys : []);
-      setSecretKeyInput("");
-      setSecretValueInput("");
+      return true;
     } catch (e) {
       setSecretError(e?.response?.status === 422
         ? "Secret name must start with a letter or _ and use only letters, digits and _."
         : "Couldn't save that secret. Please try again.");
+      return false;
     } finally {
       setSecretBusy(false);
+    }
+  }
+
+  async function saveSecret() {
+    const key = secretKeyInput.trim();
+    if (!key || !secretValueInput || secretBusy || unavailable || !projectId) return;
+    if (await postSecret(key, secretValueInput)) {
+      setSecretKeyInput("");
+      setSecretValueInput("");
+      setShowSecretValue(false);
+    }
+  }
+
+  async function saveEditedSecret() {
+    if (!editingSecretKey || !editSecretValue || secretBusy || unavailable || !projectId) return;
+    if (await postSecret(editingSecretKey, editSecretValue)) {
+      setEditingSecretKey(null);
+      setEditSecretValue("");
+      setShowEditSecretValue(false);
     }
   }
 
@@ -300,6 +322,7 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     try {
       const r = await api.delete(`/projects/${projectId}/secrets/${encodeURIComponent(key)}`);
       setSecretKeys(Array.isArray(r.data?.keys) ? r.data.keys : []);
+      if (editingSecretKey === key) { setEditingSecretKey(null); setEditSecretValue(""); }
     } catch {
       setSecretError("Couldn't remove that secret. Please try again.");
     } finally {
@@ -473,23 +496,98 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
           are never shown back. Saving a name that exists replaces its value.
         </p>
         {secretKeys.map((k) => (
-          <div key={k} data-testid="aurem-deploy-secret-row" style={{ fontSize: 12, marginBottom: 6 }}>
-            <code>{String(k)}</code>{" "}
-            <span style={{ color: "var(--text-faint)" }}>••••••</span>
-            <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-delete"
-              style={{ marginLeft: 8, padding: "2px 8px", fontSize: 11 }}
-              disabled={secretBusy} onClick={() => removeSecret(k)}>
-              Remove
-            </button>
+          <div key={k}>
+            {/* One grid for every row: name truncates in its own column, so
+                dots/Edit/Remove land in the same place for any name length. */}
+            <div data-testid="aurem-deploy-secret-row" style={{
+              display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto auto",
+              alignItems: "center", gap: 8, fontSize: 12, padding: "6px 0",
+              borderBottom: "1px solid var(--border)",
+            }}>
+              <code title={String(k)} style={{
+                overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+              }}>{String(k)}</code>
+              <span aria-hidden="true" style={{ color: "var(--text-faint)", letterSpacing: 2 }}>••••••</span>
+              <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-edit"
+                style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                disabled={secretBusy || unavailable}
+                onClick={() => {
+                  setEditingSecretKey(editingSecretKey === k ? null : k);
+                  setEditSecretValue("");
+                  setShowEditSecretValue(false);
+                }}>
+                Edit
+              </button>
+              <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-delete"
+                style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                disabled={secretBusy} onClick={() => removeSecret(k)}>
+                Remove
+              </button>
+            </div>
+            {editingSecretKey === k && (
+              <div style={{
+                display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto",
+                alignItems: "center", gap: 8, padding: "8px 0",
+              }}>
+                <span style={{ position: "relative", display: "block", minWidth: 0 }}>
+                  <input data-testid="aurem-deploy-secret-edit-value" className="input"
+                    type={showEditSecretValue ? "text" : "password"} autoComplete="off"
+                    value={editSecretValue} onChange={(e) => setEditSecretValue(e.target.value)}
+                    placeholder={`New value for ${String(k)}`}
+                    style={{ width: "100%", boxSizing: "border-box", paddingRight: 36 }} />
+                  <button type="button" data-testid="aurem-deploy-secret-edit-eye"
+                    aria-label={showEditSecretValue ? "Hide value" : "Show value"}
+                    onClick={() => setShowEditSecretValue((v) => !v)}
+                    style={{
+                      position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)",
+                      display: "flex", alignItems: "center", padding: 6,
+                      background: "none", border: "none", cursor: "pointer",
+                      color: "var(--text-faint)",
+                    }}>
+                    {showEditSecretValue ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </span>
+                <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-edit-save"
+                  style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                  disabled={secretBusy || unavailable || !editSecretValue}
+                  onClick={saveEditedSecret}>
+                  Save
+                </button>
+                <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-edit-cancel"
+                  style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                  disabled={secretBusy}
+                  onClick={() => { setEditingSecretKey(null); setEditSecretValue(""); }}>
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         ))}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <div style={{
+          display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) auto",
+          alignItems: "center", gap: 8, marginTop: 10,
+        }}>
           <input data-testid="aurem-deploy-secret-key" className="input" value={secretKeyInput}
             onChange={(e) => setSecretKeyInput(e.target.value)}
-            placeholder="SECRET_NAME" style={{ flex: "1 1 160px" }} />
-          <input data-testid="aurem-deploy-secret-value" className="input" type="password"
-            value={secretValueInput} onChange={(e) => setSecretValueInput(e.target.value)}
-            placeholder="value" style={{ flex: "1 1 160px" }} />
+            placeholder="SECRET_NAME" style={{ minWidth: 0, boxSizing: "border-box" }} />
+          <span style={{ position: "relative", display: "block", minWidth: 0 }}>
+            <input data-testid="aurem-deploy-secret-value" className="input"
+              type={showSecretValue ? "text" : "password"} autoComplete="off"
+              value={secretValueInput} onChange={(e) => setSecretValueInput(e.target.value)}
+              placeholder="value"
+              style={{ width: "100%", boxSizing: "border-box", paddingRight: 36 }} />
+            <button type="button" data-testid="aurem-deploy-secret-value-eye"
+              aria-label={showSecretValue ? "Hide value" : "Show value"}
+              onClick={() => setShowSecretValue((v) => !v)}
+              style={{
+                position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)",
+                display: "flex", alignItems: "center", padding: 6,
+                background: "none", border: "none", cursor: "pointer",
+                color: "var(--text-faint)",
+              }}>
+              {showSecretValue ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </span>
           <button type="button" className="btn-ghost" data-testid="aurem-deploy-secret-save"
             disabled={secretBusy || unavailable || !secretKeyInput.trim() || !secretValueInput}
             onClick={saveSecret}>
