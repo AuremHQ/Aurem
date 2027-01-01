@@ -168,6 +168,25 @@ async def _mirror_to_shared_ledger(
         logger.warning("loop_independent_verifier: shared-ledger mirror failed: %r", e)
 
 
+def _ac_verdict(spec: dict, files: list[dict]) -> Optional[dict]:
+    """AC REGISTRY gate (2026-12-31): frozen typed criteria par asal
+    machine checks chalao. Verifier ke paas sirf diff files hain, is
+    liye file checks (file_exists/file_sha/grep_count/json_schema)
+    run hote hain; command/http/metric checks NOT_RUN rehte hain —
+    jhootha PASS kabhi nahi. Legacy spec (typed AC nahi) par None,
+    purana LLM-only raasta bilkul waisa hi."""
+    typed = (spec or {}).get("acceptance_criteria_typed")
+    if not typed:
+        return None
+    try:
+        from services.ac_registry import evaluate as _ac_evaluate
+        ctx = {"files": {str(f.get("path")): str(f.get("content") or "")
+                         for f in (files or []) if f.get("path")}}
+        return _ac_evaluate(typed, ctx)
+    except Exception as e:                                    # noqa: BLE001
+        logger.warning("ac_registry evaluate failed: %r", e)
+        return None
+
 async def verify(db, *, loop_id: str,
                  files: list[dict],
                  verifier_model: Optional[str] = None,
@@ -209,6 +228,32 @@ async def verify(db, *, loop_id: str,
 
     criteria = spec.get("acceptance_criteria") or []
     original = spec.get("original_task") or ""
+    # AC REGISTRY: machine check FAIL = deterministic "no", LLM ki
+    # raay usey palat nahi sakti (aur LLM call ka kharcha bhi bacha).
+    _ac = _ac_verdict(spec, files)
+    if _ac is not None and _ac["fail"] > 0:
+        _failed = [r for r in _ac["rows"] if r["status"] == "FAIL"]
+        row = {
+            "loop_id":        loop_id,
+            "verifier_model": model,
+            "verdict":        "no",
+            "reason":         ("machine check FAIL: " + "; ".join(
+                f"{r['id']} {r['evidence']}" for r in _failed[:3]))[:400],
+            "latency_s":      round(time.time() - started, 2),
+            "created_at":     datetime.now(timezone.utc),
+            "raw":            "",
+            "origin":         origin,
+            "ac_verdict_table": _ac["rows"],
+            "ac_proven":      False,
+        }
+        await _log_row(db, row)
+        await _mirror_to_shared_ledger(
+            db, loop_id=loop_id, model=model, verdict="no",
+            reason=row["reason"], user_id=spec.get("user_id"),
+            project_id=spec.get("project_id"), original=original,
+            criteria=criteria, origin=origin,
+        )
+        return row
     user_prompt = (
         "ORIGINAL TASK:\n"
         f"{original}\n\n"
@@ -283,6 +328,12 @@ async def verify(db, *, loop_id: str,
         "raw":            (text or "")[:2000],
         "origin":         origin,
     }
+    if _ac is not None:
+        # LLM "yes" bhi task ko PROVEN nahi banata jab tak saare
+        # machine checks PASS aur manual sign-off na ho (NOT_RUN /
+        # UNVERIFIED = proven False, table me sach dikhta hai).
+        row["ac_verdict_table"] = _ac["rows"]
+        row["ac_proven"] = bool(_ac["proven"] and verdict == "yes")
     await _log_row(db, row)
     await _mirror_to_shared_ledger(
         db, loop_id=loop_id, model=model, verdict=verdict, reason=reason,
