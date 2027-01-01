@@ -505,4 +505,34 @@ describe("AuremDeployPanel", () => {
     await tick(POLL_MS);
     expect(api.post).not.toHaveBeenCalled();
   });
+
+  it("deploy status: three aligned columns, status colours, step colours", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: "4a9485ec1a43", created_at: "2027-01-01T06:31:55Z",
+              steps: [{ name: "preflight", status: "pass" }, { name: "frontend-build", status: "skipped" }] }),
+        rec({ deploy_id: "d2", status: "failed", sha: "cdfc0cc1234", created_at: "2026-12-25T15:36:37Z" }),
+        rec({ deploy_id: "d3", status: "unknown", sha: "c5850831234", created_at: "2027-01-01T06:14:54Z" }),
+        rec({ deploy_id: "d4", status: "failed", sha: null, created_at: "2026-12-30T23:46:29Z" }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    await mount();
+    const cols = screen.getAllByTestId("aurem-deploy-history-columns");
+    expect(cols).toHaveLength(4);
+    expect(cols[0].style.display).toBe("grid");
+    expect(screen.getAllByTestId("aurem-deploy-history-status").map((e) => e.textContent.trim()))
+      .toEqual(["Live", "Failed", "unknown", "Failed"]);
+    expect(screen.getAllByTestId("aurem-deploy-history-sha").map((e) => e.textContent.trim()))
+      .toEqual(["4a9485e", "cdfc0cc", "c585083", "—"]);
+    expect(screen.getAllByTestId("aurem-deploy-history-time")[0].textContent)
+      .toContain(new Date("2027-01-01T06:31:55Z").toLocaleString());
+    expect(screen.getAllByTestId("aurem-deploy-history-status")[0].style.color).toBe("rgb(22, 163, 74)");
+    expect(screen.getAllByTestId("aurem-deploy-history-status")[1].style.color).toBe("rgb(220, 38, 38)");
+    expect(screen.getAllByTestId("aurem-deploy-history-status")[2].style.color).toBe("rgb(107, 114, 128)");
+    const steps = screen.getAllByTestId("aurem-deploy-history-step");
+    expect(steps[0].style.display).toBe("grid");
+    expect(screen.getAllByTestId("aurem-deploy-step-status").slice(-2).map((e) => e.style.color))
+      .toEqual(["rgb(22, 163, 74)", "rgb(107, 114, 128)"]);
+  });
 });

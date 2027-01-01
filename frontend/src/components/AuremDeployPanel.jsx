@@ -36,6 +36,53 @@ const LABELS = {
 };
 const isActive = (s) => s === "queued" || s === "building";
 
+// Status colours only — the panel's base colours stay untouched.
+// Live/pass green, Failed red, unknown/skipped gray, in-progress amber.
+export const DEPLOY_STATUS_COLORS = {
+  live: "#16a34a",
+  failed: "#dc2626",
+  queued: "#d97706",
+  building: "#d97706",
+  unknown: "#6b7280",
+};
+export function deployStatusColor(status) {
+  return DEPLOY_STATUS_COLORS[String(status || "unknown").toLowerCase()]
+    || DEPLOY_STATUS_COLORS.unknown;
+}
+export function deployStepColor(status) {
+  const s = String(status || "").toLowerCase();
+  if (["pass", "passed", "ok", "success", "succeeded", "live", "done"].includes(s)) return "#16a34a";
+  if (["fail", "failed", "error"].includes(s)) return "#dc2626";
+  if (["running", "building", "queued", "pending"].includes(s)) return "#d97706";
+  return "#6b7280"; // skipped / unknown / anything else
+}
+
+// One aligned three-column line for every deploy, any status/sha/time:
+// left = status (coloured dot + name), middle = number (short sha),
+// right = when it deployed. Same grid for the header, so all line up.
+const HISTORY_GRID = {
+  display: "grid",
+  gridTemplateColumns: "minmax(72px, auto) minmax(56px, 1fr) minmax(0, auto)",
+  alignItems: "center", gap: 8,
+};
+
+function DeployStepRow({ step, testId }) {
+  const name = String(step?.name ?? "");
+  const status = String(step?.status ?? "");
+  return (
+    <li data-testid={testId} style={{
+      display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto",
+      alignItems: "center", gap: 8, padding: "3px 0",
+      borderBottom: "1px solid var(--border)",
+    }}>
+      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
+      <span data-testid="aurem-deploy-step-status" style={{
+        color: deployStepColor(status), fontWeight: 600, textAlign: "right",
+      }}>{status}</span>
+    </li>
+  );
+}
+
 export function isSafeLiveUrl(value) {
   // eslint-disable-next-line no-control-regex
   if (typeof value !== "string" || !value || value.length > 2048 || /[\s\\\u0000-\u001f]/.test(value)) return false;
@@ -483,7 +530,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
       {info && (
         <div style={{ marginTop: 12 }}>
           <div data-testid="aurem-deploy-status" style={{ fontSize: 13 }}>
-            Status: <strong>{LABELS[status] || "Checking status…"}</strong>
+            Status: <strong style={{ color: deployStatusColor(status) }}>
+              {LABELS[status] || "Checking status…"}
+            </strong>
           </div>
           {info.degraded && (
             <div data-testid="aurem-deploy-degraded" style={{ fontSize: 11, color: "var(--text-faint)" }}>
@@ -491,11 +540,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
             </div>
           )}
           {steps.length > 0 && (
-            <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12 }}>
+            <ul style={{ margin: "8px 0 0", padding: 0, listStyle: "none", fontSize: 12 }}>
               {steps.map((s, i) => (
-                <li key={i} data-testid="aurem-deploy-step">
-                  {String(s?.name ?? "")} — {String(s?.status ?? "")}
-                </li>
+                <DeployStepRow key={i} step={s} testId="aurem-deploy-step" />
               ))}
             </ul>
           )}
@@ -516,6 +563,16 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
 
       <div data-testid="aurem-deploy-history" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
         <div style={{ fontWeight: 600, fontSize: 13 }}>Previous deploys</div>
+        {history.length > 0 && (
+          <div aria-hidden="true" style={{
+            ...HISTORY_GRID, fontSize: 11, color: "var(--text-faint)",
+            marginTop: 8, paddingBottom: 4, borderBottom: "1px solid var(--border)",
+          }}>
+            <span>Status</span>
+            <span style={{ textAlign: "center" }}>Number</span>
+            <span style={{ textAlign: "right" }}>Time</span>
+          </div>
+        )}
         {history.length === 0 ? (
           <p style={{ fontSize: 12, color: "var(--text-faint)", margin: "4px 0 0" }}>
             No deploys yet — hit Deploy Now above.
@@ -523,17 +580,31 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
         ) : history.map((d, i) => (
           <details key={d.deploy_id || i} data-testid="aurem-deploy-history-row"
             style={{ fontSize: 12, marginTop: 8 }}>
-            <summary style={{ cursor: "pointer" }}>
-              {LABELS[d.status] || String(d.status || "unknown")}
-              {d.sha ? ` · ${String(d.sha).slice(0, 7)}` : ""}
-              {formatDeployDate(d.created_at) ? ` · ${formatDeployDate(d.created_at)}` : ""}
+            <summary style={{ cursor: "pointer", listStylePosition: "outside" }}>
+              <span data-testid="aurem-deploy-history-columns" style={HISTORY_GRID}>
+                <span data-testid="aurem-deploy-history-status" style={{
+                  color: deployStatusColor(d.status), fontWeight: 600,
+                  display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap",
+                }}>
+                  <span aria-hidden="true" style={{
+                    width: 8, height: 8, borderRadius: "50%", flex: "0 0 auto",
+                    background: deployStatusColor(d.status),
+                  }} />
+                  {LABELS[d.status] || String(d.status || "unknown")}
+                </span>
+                <code data-testid="aurem-deploy-history-sha" style={{
+                  textAlign: "center", overflow: "hidden",
+                  textOverflow: "ellipsis", whiteSpace: "nowrap",
+                }}>{d.sha ? String(d.sha).slice(0, 7) : "—"}</code>
+                <span data-testid="aurem-deploy-history-time" style={{
+                  textAlign: "right", color: "var(--text-faint)", whiteSpace: "nowrap",
+                }}>{formatDeployDate(d.created_at)}</span>
+              </span>
             </summary>
             {Array.isArray(d.steps) && d.steps.length > 0 ? (
-              <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              <ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none" }}>
                 {d.steps.map((s, j) => (
-                  <li key={j} data-testid="aurem-deploy-history-step">
-                    {String(s?.name ?? "")} — {String(s?.status ?? "")}
-                  </li>
+                  <DeployStepRow key={j} step={s} testId="aurem-deploy-history-step" />
                 ))}
               </ul>
             ) : (
