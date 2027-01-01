@@ -28,7 +28,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException, Request, Depends
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Depends
 from pydantic import BaseModel
 
 from cto_services.auth import require_admin_dep
@@ -53,6 +53,7 @@ router = APIRouter(
 )
 
 _QUALITY_ROWS_CAP = 5000  # rows read per /system-stats call; `sampled` flags a hit
+_PERF_ROWS_CAP = 20000    # rows read per /llm-perf call; `sampled` flags a hit
 
 from routers._admin_common import _require_admin  # noqa: E402
 # 2026-02-11 · Phase 2 split fix — helpers still live in the pre-split
@@ -71,6 +72,27 @@ async def cleanup_e2e_sessions(authorization: Optional[str] = Header(None)):
     res = await db.chat_sessions.delete_many(
         {"session_id": E2E_SESSION_PREFIX_RE})
     return {"ok": True, "deleted": res.deleted_count}
+
+
+@router.get("/llm-perf")
+async def llm_perf(hours: int = Query(24, ge=1, le=168)):
+    """TTFT (p50/p95/slow per model) and throughput (peak concurrent
+    calls/users, tokens per second) from the `real_llm_usage` ledger.
+    Numbers only: no prompt text, no user ids."""
+    from services.llm_perf import summarize_ttft, throughput
+    db = get_db()
+    if db is None:
+        raise HTTPException(503, "Database not connected")
+    cutoff = time.time() - hours * 3600
+    rows = await db.real_llm_usage.find(
+        {"created_at": {"$gte": cutoff}},
+        {"_id": 0, "ts": 1, "latency_ms": 1, "ttft_ms": 1, "model": 1,
+         "user_id": 1, "total_tokens": 1},
+        limit=_PERF_ROWS_CAP,
+    ).to_list(_PERF_ROWS_CAP)
+    return {"window_hours": hours, "rows": len(rows),
+            "sampled": len(rows) >= _PERF_ROWS_CAP,
+            "ttft": summarize_ttft(rows), "throughput": throughput(rows)}
 
 
 @router.get("/audit")
