@@ -207,7 +207,6 @@ def _cost_gate(brief: dict, body: "TaskBody") -> None:
         })
 
 
-@router.post("/tasks/brief")
 async def task_brief_preview(
     body: TaskBody,
     authorization: str = Header(None),
@@ -224,6 +223,9 @@ async def task_brief_preview(
     if not proj:
         raise HTTPException(404, "Project not found")
     return await _prepare_brief(db, me, body)
+
+
+getattr(_pkg, "router").add_api_route("/tasks/brief", task_brief_preview, methods=["POST"])
 
 
 @router.post("/tasks/submit")

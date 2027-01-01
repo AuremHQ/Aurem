@@ -112,19 +112,24 @@ def build_scope(task, files=None) -> dict:
             "files": fl}
 
 
+def _missing_fields(scope: dict) -> list:
+    msgs = (("task", "task is empty"), ("success", "success criteria missing"),
+            ("not_doing", "out-of-scope list missing"))
+    return [m for k, m in msgs if not scope.get(k)]
+
+
 def validate_scope(scope: dict) -> list:
     """Problems that make the scope record unusable ([] = fine)."""
-    probs = []
-    if not (scope or {}).get("task"):
-        probs.append("task is empty")
-    if not (scope or {}).get("success"):
-        probs.append("success criteria missing")
-    if not (scope or {}).get("not_doing"):
-        probs.append("out-of-scope list missing")
-    for r in (scope or {}).get("risks") or []:
+    scope = scope or {}
+    probs = _missing_fields(scope)
+    for r in scope.get("risks") or []:
         if not str(r.get("mitigation") or "").strip():
             probs.append(f"risk {r.get('id')}: mitigation is empty")
     return probs
+
+
+def _is_named(p: str, named: list) -> bool:
+    return any(p == n or p.endswith("/" + n) or n.endswith("/" + p) for n in named)
 
 
 def is_out_of_scope(scope: dict, path: str) -> bool:
@@ -136,9 +141,7 @@ def is_out_of_scope(scope: dict, path: str) -> bool:
     if _is_protected(p) or any(rx.search(p) for rx in PROTECTED_PATH_PATTERNS):
         return True
     named = [_norm(f) for f in (scope or {}).get("files") or []]
-    if not named:
-        return False
-    return not any(p == n or p.endswith("/" + n) or n.endswith("/" + p) for n in named)
+    return bool(named) and not _is_named(p, named)
 
 
 # ------------------------------------------------------------------ cost

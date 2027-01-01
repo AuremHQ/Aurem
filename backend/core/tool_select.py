@@ -122,15 +122,8 @@ def _needs(message: str) -> dict:
     return out
 
 
-def select_tools(message, tier: str, limit: int = MAX_TOOLS) -> list:
-    """The 1..limit tool names this task needs. casual -> []."""
-    if tier == "casual":
-        return []
-    msg = message.lower()[:_MAX_PROMPT] if isinstance(message, str) else ""
-    limit = max(1, min(int(limit), MAX_TOOLS))
-    needs = _needs(msg)
-    destructive_ok = "deploy_destructive" in needs
-    read_only = tier != "agentic"
+def _score_tools(needs: dict, destructive_ok: bool, read_only: bool) -> list:
+    """(-score, name) for every catalog tool that matches a need."""
     scored = []
     for name, caps in CAPABILITY_TAGS.items():
         if "deploy_destructive" in caps and not destructive_ok:
@@ -141,10 +134,38 @@ def select_tools(message, tier: str, limit: int = MAX_TOOLS) -> list:
         s = sum(needs.get(c, 0) for c in caps)
         if s <= 0:
             continue
-        # a tool that only matches a generic verb must not outrank a
-        # tool that matches a specific need: specific caps weigh more
+        # specific caps weigh more than generic verbs; small priority tie-break
         s += 0.01 * (len(_PRIORITY) - _PRIORITY.index(name)) if name in _PRIORITY else 0
         scored.append((-s, name))
+    return scored
+
+
+def _keep_locate_and_read(picked: list, limit: int) -> list:
+    """A model cannot change or explain what it cannot find and open:
+    keep read_repo_file + search_repo in the picked list."""
+    keep = ("read_repo_file", "search_repo")
+    for must in keep:
+        if must in picked:
+            continue
+        if len(picked) < limit:
+            picked.append(must)
+            continue
+        drop = next((i for i in range(len(picked) - 1, -1, -1) if picked[i] not in keep), None)
+        if drop is None:
+            break
+        picked[drop] = must
+    return picked
+
+
+def select_tools(message, tier: str, limit: int = MAX_TOOLS) -> list:
+    """The 1..limit tool names this task needs. casual -> []."""
+    if tier == "casual":
+        return []
+    msg = message.lower()[:_MAX_PROMPT] if isinstance(message, str) else ""
+    limit = max(1, min(int(limit), MAX_TOOLS))
+    needs = _needs(msg)
+    read_only = tier != "agentic"
+    scored = _score_tools(needs, "deploy_destructive" in needs, read_only)
     if not scored:
         base = ["read_repo_file", "search_repo", "get_repo_structure"]
         if not read_only:
@@ -152,16 +173,6 @@ def select_tools(message, tier: str, limit: int = MAX_TOOLS) -> list:
         return base[:limit]
     scored.sort()
     picked = [n for _s, n in scored[:limit]]
-    # reading/editing code always keeps the two locate+read tools;
-    # a model cannot change or explain what it cannot find and open
     if {"edit_code", "read_code"} & needs.keys():
-        for must in ("read_repo_file", "search_repo"):
-            if must not in picked and len(picked) < limit:
-                picked.append(must)
-            elif must not in picked:
-                drop = next((i for i in range(len(picked) - 1, -1, -1)
-                             if picked[i] not in ("read_repo_file", "search_repo")), None)
-                if drop is None:
-                    break
-                picked[drop] = must
+        picked = _keep_locate_and_read(picked, limit)
     return picked[:limit]
