@@ -76,64 +76,81 @@ def _stat(vals: list, slow_ms: float) -> dict:
             "slow": sum(1 for v in s if v > slow_ms)}
 
 
+def _num(v) -> float | None:
+    """A finite real number (not bool) as float, else None."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        return float(v)
+    return None
+
+
+def _slow_bar(slow_ms) -> float:
+    v = _num(slow_ms)
+    return v if v is not None and v > 0 else slow_ttft_ms()
+
+
+def _model_of(r: dict) -> str:
+    m = r.get("model")
+    return m if isinstance(m, str) and m else "unknown"
+
+
 def summarize_ttft(rows, slow_ms: float | None = None) -> dict:
-    slow: float = (float(slow_ms) if isinstance(slow_ms, (int, float))
-                   and not isinstance(slow_ms, bool) and math.isfinite(slow_ms)
-                   and slow_ms > 0 else slow_ttft_ms())
+    slow = _slow_bar(slow_ms)
     by_model: dict[str, list] = {}
     allv: list = []
     for r in (rows or [])[:_MAX_ROWS]:
         if not isinstance(r, dict) or not _good_ms(r.get("ttft_ms")):
             continue
-        raw_m = r.get("model")
-        m: str = raw_m if isinstance(raw_m, str) and raw_m else "unknown"
-        by_model.setdefault(m, []).append(float(r["ttft_ms"]))
-        allv.append(float(r["ttft_ms"]))
+        v = float(r["ttft_ms"])
+        by_model.setdefault(_model_of(r), []).append(v)
+        allv.append(v)
     return {"slow_ms": slow, "overall": _stat(allv, slow),
             "by_model": {m: _stat(v, slow) for m, v in by_model.items()}}
 
 
-# ------------------------------------------------------------ throughput
-def throughput(rows) -> dict:
-    """Peak concurrent calls / users and tokens per second from ledger rows.
-    A row is the interval [ts - latency, ts]; unusable rows are skipped."""
-    iv: list[tuple[float, float, str]] = []
-    tokens = 0
-    for r in (rows or [])[:_MAX_ROWS]:
-        if not isinstance(r, dict) or not _good_ms(r.get("latency_ms")):
-            continue
-        ts = r.get("ts")
-        if not (isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts)):
-            continue
-        uid = r.get("user_id")
-        user: str = uid if isinstance(uid, str) and uid else "_anon"
-        tok = r.get("total_tokens")
-        n_tok = (int(tok) if isinstance(tok, (int, float)) and not isinstance(tok, bool)
-                 and math.isfinite(tok) and tok > 0 else 0)
-        iv.append((float(ts) - float(r["latency_ms"]) / 1000.0, float(ts), user))
-        tokens += n_tok
-    if not iv:
-        return {"calls": 0, "peak_concurrent_calls": 0, "peak_concurrent_users": 0,
-                "tokens_total": 0, "tokens_per_sec_avg": None, "window_s": 0.0}
+# ------------------------------------------------------------- throughput
+def _interval(r) -> tuple[float, float, str, int] | None:
+    """(start_s, end_s, user, tokens) of one usable ledger row, else None."""
+    if not isinstance(r, dict) or not _good_ms(r.get("latency_ms")):
+        return None
+    ts = _num(r.get("ts"))
+    if ts is None:
+        return None
+    uid = r.get("user_id")
+    user = uid if isinstance(uid, str) and uid else "_anon"
+    tok = _num(r.get("total_tokens"))
+    n_tok = int(tok) if tok is not None and tok > 0 else 0
+    return ts - float(r["latency_ms"]) / 1000.0, ts, user, n_tok
+
+
+def _peaks(iv: list) -> tuple[int, int]:
+    """Sweep-line: (peak concurrent calls, peak concurrent distinct users)."""
     events: list[tuple[float, int, str]] = []
-    for s, e, u in iv:
+    for s, e, u, _t in iv:
         events.append((s, 1, u))
         events.append((e, -1, u))
     events.sort(key=lambda x: (x[0], x[1]))     # ends before starts at equal time
     live: dict[str, int] = {}
     n = peak_calls = peak_users = 0
     for _t, d, u in events:
-        if d == 1:
-            n += 1
-            live[u] = live.get(u, 0) + 1
-        else:
-            n -= 1
-            live[u] -= 1
-            if live[u] == 0:
-                del live[u]
+        n += d
+        live[u] = live.get(u, 0) + d
+        if live[u] == 0:
+            del live[u]
         peak_calls = max(peak_calls, n)
         peak_users = max(peak_users, len(live))
-    span = max(e for _s, e, _u in iv) - min(s for s, _e, _u in iv)
+    return peak_calls, peak_users
+
+
+def throughput(rows) -> dict:
+    """Peak concurrent calls / users and tokens per second from ledger rows.
+    A row is the interval [ts - latency, ts]; unusable rows are skipped."""
+    iv = [x for x in (_interval(r) for r in (rows or [])[:_MAX_ROWS]) if x]
+    if not iv:
+        return {"calls": 0, "peak_concurrent_calls": 0, "peak_concurrent_users": 0,
+                "tokens_total": 0, "tokens_per_sec_avg": None, "window_s": 0.0}
+    tokens = sum(x[3] for x in iv)
+    peak_calls, peak_users = _peaks(iv)
+    span = max(x[1] for x in iv) - min(x[0] for x in iv)
     return {"calls": len(iv), "peak_concurrent_calls": peak_calls,
             "peak_concurrent_users": peak_users, "tokens_total": tokens,
             "tokens_per_sec_avg": round(tokens / span, 2) if span > 0 else None,
