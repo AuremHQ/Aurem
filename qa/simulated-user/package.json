@@ -8,5 +8,8 @@
   },
   "devDependencies": {
     "promptfoo": "^0.121.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.0"
   }
 }
