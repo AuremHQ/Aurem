@@ -35,31 +35,4 @@ export function CharCounter({ value = "", max, style = {} }) {
   );
 }
 
-/** Convert a FastAPI 422 or generic axios error into a founder-friendly
- *  "Message too long" string. Falls back to null if it doesn't look
- *  like a length-related error — caller can then keep its old error
- *  toast. */
-export function formatTooLongError(err, max) {
-  const d = err?.response?.data;
-  if (!d) return null;
-  // Pydantic v2 shape: {detail: [{type: "string_too_long", ctx: {max_length}}]}
-  const arr = Array.isArray(d.detail) ? d.detail : null;
-  if (arr) {
-    const overflow = arr.find(x => x?.type === "string_too_long"
-                                  || /too\s*long/i.test(x?.msg || ""));
-    if (overflow) {
-      const cap = overflow.ctx?.max_length || max;
-      const got = (overflow.input || "").length;
-      return `Message too long: ${got.toLocaleString()} chars / ` +
-             `${cap.toLocaleString()} max. Shorten it, or split into ` +
-             `multiple messages.`;
-    }
-  }
-  // Fallback: plain-string detail like "String should have at most N characters"
-  if (typeof d.detail === "string" && /at most.*character/i.test(d.detail)) {
-    return `Message too long — shorten it or split into multiple messages.`;
-  }
-  return null;
-}
-
 export default CharCounter;

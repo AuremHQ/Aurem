@@ -22,7 +22,7 @@ const authedFetch = (url, token, opts = {}) => fetch(url, {
   headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(opts.headers || {}) },
 });
 
-export const VisualDiffWorkbench = ({ reportId, token, onClose, onTokenLimit }) => {
+const VisualDiffWorkbench = ({ reportId, token, onClose, onTokenLimit }) => {
   const [phase, setPhase] = useState("generating_patch");
   const [patch, setPatch] = useState(null);       // {summary, commit_message, files, has_syntax_errors}
   const [error, setError] = useState(null);

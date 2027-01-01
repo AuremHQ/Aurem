@@ -281,12 +281,6 @@ export function UndoToast({ itemName, onUndo, duration = 8000 }) {
   </div>);
 }
 
-export function useUndoToast() {
-  const [toast, setToast] = useState(null);
-  const showUndo = (itemName, onUndo) => setToast({ itemName, onUndo, key: Date.now() });
-  const clearUndo = () => setToast(null);
-  return { toast, showUndo, clearUndo };
-}
 
 export function RateLimitState({ retryInSeconds = 45, onUnlockAlternative, alternativeLabel = "Verify another way" }) {
   const [secondsLeft, setSecondsLeft] = useState(retryInSeconds);

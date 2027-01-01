@@ -19,7 +19,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, TrendingDown, Coins } from "lucide-react";
 import { api } from "../lib/api";
-import { Card, MCard, Table, Badge } from "./Admin";
+import { Card, MCard, Table, Badge } from "./admin/shared";
 
 const REASON_LABEL = {
   scan_failed: "Website scan failed",
