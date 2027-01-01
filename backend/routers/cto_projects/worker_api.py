@@ -90,8 +90,31 @@ async def _finalize_wallet_hold(task_id: str, user_id: str) -> None:
             db, user_id=user_id, action="fix", run_id=task_id,
             ok=(status == "done"), reason=f"task_status:{status}",
         )
+        # Scope+cost chain: estimate vs what the worker really logged.
+        # No-op for a task without a brief (TASK_BRIEF_ENABLED off).
+        from services import task_brief
+        await task_brief.record_actual(db, task_id)
     except Exception as e:                                    # noqa: BLE001
         logger.warning("[wallet] finalize hold failed task_id=%s: %r", task_id, e)
+
+
+async def _cost_guard(task_id: str) -> None:
+    """Before an EXTRA (regenerate/retry) LLM call: stop if the task's
+    logged spend is already over the cap the user was shown. Raises
+    task_brief.CostCapReached, which the surrounding retry sites already
+    treat as "skip this retry"; the reason goes to the task log."""
+    from services import task_brief
+    db = _pkg.get_db()
+    if db is None or not task_brief.enabled():
+        return
+    doc = await db.cto_tasks.find_one(
+        {"task_id": task_id}, {"_id": 0, "tokens_used": 1, "brief": 1, "cost_ack": 1})
+    try:
+        task_brief.assert_under_cap(doc)
+    except task_brief.CostCapReached:
+        await _pkg._log(task_id, "Kharcha ki hadd par pahunch gaya, extra retry nahi chalaya. "
+                                 "Aur chalane ke liye haan chahiye.", "warning")
+        raise
 
 
 def _frontend_subset(edits: dict[str, str]) -> dict[str, str]:
@@ -865,6 +888,7 @@ async def _run_task_via_api(task_id, proj, task, files, context, user_token, max
                       "'Next:', no 'Reply to continue'."
                 )
                 try:
+                    await _cost_guard(task_id)
                     fill = await _retry(
                         lambda: _pkg.call_llm(
                             messages=[{"role": "user",
@@ -1024,6 +1048,7 @@ async def _run_task_via_api(task_id, proj, task, files, context, user_token, max
                 )
                 verify_result_2 = verify_result
                 try:
+                    await _cost_guard(task_id)
                     _vg_reply = await _retry(
                         lambda: _pkg.call_llm(
                             messages=[{"role": "user",

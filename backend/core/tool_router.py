@@ -147,6 +147,12 @@ def get_tools_for_task(message: str, tier: str) -> list[str]:
     """
     if tier == "casual":
         return []
+    import os
+    if (os.environ.get("TOOL_SELECT_V2") or "").strip().lower() in ("1", "true", "on", "yes"):
+        # Capability-tag chooser: 3-7 tools that match the task (see
+        # core/tool_select.py). Default OFF keeps the group behaviour.
+        from core.tool_select import select_tools
+        return select_tools(message, tier)
     message_lower = (message or "").lower()
     scores = {g: 0 for g in TOOL_GROUPS if g != "casual"}
     for group, signals in TASK_SIGNALS.items():

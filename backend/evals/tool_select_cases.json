@@ -1,0 +1,180 @@
+{
+ "_note": "Answer key drafted by Claude from the real tool catalog (services.local_tools.TOOL_SPECS). HUMAN MUST REVIEW/REPLACE - a bot grading its own answer key is not proof.",
+ "cases": [
+  {
+   "id": "T01",
+   "prompt": "fix the broken login button color in Header.jsx",
+   "tier": "agentic",
+   "required": [
+    "read_repo_file",
+    "patch_repo_file"
+   ]
+  },
+  {
+   "id": "T02",
+   "prompt": "add a dark mode toggle component to the settings page",
+   "tier": "agentic",
+   "required": [
+    "read_repo_file",
+    "write_repo_file",
+    "search_repo"
+   ]
+  },
+  {
+   "id": "T03",
+   "prompt": "why is my vercel deployment failing, show the build logs",
+   "tier": "agentic",
+   "required": [
+    "vercel_list_deployments",
+    "vercel_get_deployment_logs"
+   ]
+  },
+  {
+   "id": "T04",
+   "prompt": "deploy the latest changes to production on vercel",
+   "tier": "agentic",
+   "required": [
+    "vercel_trigger_deploy_hook",
+    "vercel_list_deployments"
+   ]
+  },
+  {
+   "id": "T05",
+   "prompt": "show me which files import utils/date.js",
+   "tier": "query",
+   "required": [
+    "find_usages",
+    "search_repo"
+   ]
+  },
+  {
+   "id": "T06",
+   "prompt": "what does the checkout function in cart.py do",
+   "tier": "query",
+   "required": [
+    "read_repo_file",
+    "search_repo"
+   ]
+  },
+  {
+   "id": "T07",
+   "prompt": "run the unit tests and tell me what fails",
+   "tier": "agentic",
+   "required": [
+    "execute_bash"
+   ]
+  },
+  {
+   "id": "T08",
+   "prompt": "search the web for the latest react 19 migration guide",
+   "tier": "query",
+   "required": [
+    "web_search"
+   ]
+  },
+  {
+   "id": "T09",
+   "prompt": "fetch https://example.com/pricing and summarize it",
+   "tier": "query",
+   "required": [
+    "fetch_url"
+   ]
+  },
+  {
+   "id": "T10",
+   "prompt": "list open github issues and summarize them",
+   "tier": "query",
+   "required": [
+    "list_issues"
+   ]
+  },
+  {
+   "id": "T11",
+   "prompt": "what changed in the last 5 commits",
+   "tier": "query",
+   "required": [
+    "get_commit_history",
+    "get_commit_diff"
+   ]
+  },
+  {
+   "id": "T12",
+   "prompt": "which framework does this repo use",
+   "tier": "query",
+   "required": [
+    "detect_framework"
+   ]
+  },
+  {
+   "id": "T13",
+   "prompt": "check if the python file has a syntax error",
+   "tier": "agentic",
+   "required": [
+    "validate_syntax",
+    "read_repo_file"
+   ]
+  },
+  {
+   "id": "T14",
+   "prompt": "refactor the payment helper across multiple files to remove duplication",
+   "tier": "agentic",
+   "required": [
+    "read_repo_files",
+    "patch_repo_file",
+    "search_repo"
+   ]
+  },
+  {
+   "id": "T15",
+   "prompt": "rename the function getUser to fetchUser everywhere",
+   "tier": "agentic",
+   "required": [
+    "find_usages",
+    "patch_repo_file"
+   ]
+  },
+  {
+   "id": "T16",
+   "prompt": "what env vars does the backend need",
+   "tier": "query",
+   "required": [
+    "get_env_vars"
+   ]
+  },
+  {
+   "id": "T17",
+   "prompt": "what are the dependencies of this project",
+   "tier": "query",
+   "required": [
+    "get_dependencies"
+   ]
+  },
+  {
+   "id": "T18",
+   "prompt": "list my vercel projects and their domains",
+   "tier": "query",
+   "required": [
+    "vercel_list_projects",
+    "vercel_list_domains"
+   ]
+  },
+  {
+   "id": "T19",
+   "prompt": "look up the docs for the stripe node library",
+   "tier": "query",
+   "required": [
+    "get_library_docs"
+   ]
+  },
+  {
+   "id": "T20",
+   "prompt": "debug why the app crashes intermittently, trace through the whole flow",
+   "tier": "agentic",
+   "required": [
+    "search_repo",
+    "read_repo_file",
+    "sequential_thinking"
+   ]
+  }
+ ]
+}
