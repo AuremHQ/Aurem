@@ -410,4 +410,43 @@ describe("AuremDeployPanel", () => {
     await tick(0);
     expect(screen.getByTestId("aurem-deploy-status")).not.toHaveTextContent(/live|failed/i);
   });
+
+  it("the preview Deploy button request starts deployment once and shows only the success message", async () => {
+    api.post.mockResolvedValueOnce({ data: rec() });
+    api.get.mockImplementation((url) => url.endsWith("/deploys")
+      ? Promise.resolve({ data: { deploys: [] } })
+      : Promise.resolve({ data: rec({ status: "live", live_url: "https://shop.auremcto.com" }) }));
+    render(<AuremDeployPanel project={project}
+      autoDeployRequest={{ id: 1, projectId: "p_one" }} />);
+    await tick(0);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith("/projects/p_one/deploy");
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-result"))
+      .toHaveTextContent("Deployment successfully finished.");
+  });
+
+  it("a failed requested deployment shows the failed message and Try again starts a new one", async () => {
+    api.post.mockResolvedValueOnce({ data: rec() });
+    api.get.mockImplementation((url) => url.endsWith("/deploys")
+      ? Promise.resolve({ data: { deploys: [] } })
+      : Promise.resolve({ data: rec({ status: "failed" }) }));
+    render(<AuremDeployPanel project={project}
+      autoDeployRequest={{ id: 1, projectId: "p_one" }} />);
+    await tick(0);
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-result"))
+      .toHaveTextContent(/deployment failed/i);
+    api.post.mockResolvedValueOnce({ data: rec({ deploy_id: "dep_2" }) });
+    fireEvent.click(screen.getByTestId("aurem-deploy-try-again"));
+    await tick(0);
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
+  it("a Deploy request for another project never starts this project's deployment", async () => {
+    render(<AuremDeployPanel project={project}
+      autoDeployRequest={{ id: 1, projectId: "p_other" }} />);
+    await tick(POLL_MS);
+    expect(api.post).not.toHaveBeenCalled();
+  });
 });
