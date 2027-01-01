@@ -15,6 +15,7 @@
  *
  * Iter 62: extracted from ChatPanel.jsx as part of the P1 split.
  */
+import CostActualLine from "./CostActualLine";
 import React, { useState } from "react";
 import { Loader2, ExternalLink, Undo2 } from "lucide-react";
 import { api } from "../lib/api";
@@ -459,6 +460,8 @@ export default function TaskProgressCard({ taskId, task, project, onRollback, on
       {task.result && (
         <div style={{ marginTop: 6, color: "var(--text)" }}>{task.result}</div>
       )}
+
+      <CostActualLine task={task} taskId={taskId} />
 
       {shipBranch && (
         <div data-testid={`ship-branch-${taskId}`}
