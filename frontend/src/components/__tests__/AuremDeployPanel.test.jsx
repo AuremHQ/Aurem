@@ -110,6 +110,7 @@ describe("AuremDeployPanel", () => {
     api.post.mockResolvedValueOnce({ data: { ok: true, keys: ["DATABASE_URL", "API_KEY"] } });
     await mount();
     expect(screen.getByTestId("aurem-deploy-history-row")).toHaveTextContent(/live/i);
+    fireEvent.click(screen.getByTestId("aurem-deploy-history-toggle"));
     expect(screen.getByTestId("aurem-deploy-history-step")).toHaveTextContent(/backend-build/);
     expect(screen.getByTestId("aurem-deploy-secret-row")).toHaveTextContent("DATABASE_URL");
     fireEvent.change(screen.getByTestId("aurem-deploy-secret-key"), { target: { value: "API_KEY" } });
@@ -530,9 +531,40 @@ describe("AuremDeployPanel", () => {
     expect(screen.getAllByTestId("aurem-deploy-history-status")[0].style.color).toBe("rgb(22, 163, 74)");
     expect(screen.getAllByTestId("aurem-deploy-history-status")[1].style.color).toBe("rgb(220, 38, 38)");
     expect(screen.getAllByTestId("aurem-deploy-history-status")[2].style.color).toBe("rgb(107, 114, 128)");
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-history-toggle")[0]);
     const steps = screen.getAllByTestId("aurem-deploy-history-step");
     expect(steps[0].style.display).toBe("grid");
     expect(screen.getAllByTestId("aurem-deploy-step-status").slice(-2).map((e) => e.style.color))
       .toEqual(["rgb(22, 163, 74)", "rgb(107, 114, 128)"]);
+  });
+
+  it("previous deploy row click opens its details, click again closes", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: "4a9485ec1a43", created_at: "2027-01-01T06:31:55Z",
+              steps: [{ name: "preflight", status: "pass" }, { name: "health-gate", status: "pass" }] }),
+        rec({ deploy_id: "d2", status: "failed", sha: "cdfc0cc1234", created_at: "2026-12-25T15:36:37Z",
+              steps: [{ name: "pull", status: "failed" }] }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    await mount();
+    const toggles = screen.getAllByTestId("aurem-deploy-history-toggle");
+    expect(toggles).toHaveLength(2);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("aurem-deploy-history-details")).toBeNull();
+    fireEvent.click(toggles[0]);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "true");
+    const details = screen.getByTestId("aurem-deploy-history-details");
+    expect(details).toHaveTextContent(/preflight/);
+    expect(details).toHaveTextContent(/health-gate/);
+    expect(details).toHaveTextContent(/4a9485ec1a43/);
+    // Dusri row kholo to pehli band, dusri ki details.
+    fireEvent.click(toggles[1]);
+    expect(toggles[0]).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("aurem-deploy-history-details")).toHaveTextContent(/pull/);
+    fireEvent.click(toggles[1]);
+    expect(toggles[1]).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("aurem-deploy-history-details")).toBeNull();
   });
 });

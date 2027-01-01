@@ -20,7 +20,7 @@
  *     and stops on unmount / project switch.
  */
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Rocket, Globe, Eye, EyeOff } from "lucide-react";
+import { Rocket, Globe, Eye, EyeOff, ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../lib/api";
 
 export const POLL_MS = 3000;
@@ -175,6 +175,8 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const [startFailed, setStartFailed] = useState(false);
   const handledRequestRef = useRef(null);
   const [history, setHistory] = useState([]);
+  // Which previous deploy's details are open (one at a time, click toggles).
+  const [openHistoryId, setOpenHistoryId] = useState(null);
   const [secretKeys, setSecretKeys] = useState([]);
   const [secretKeyInput, setSecretKeyInput] = useState("");
   const [secretValueInput, setSecretValueInput] = useState("");
@@ -566,22 +568,37 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
         {history.length > 0 && (
           <div aria-hidden="true" style={{
             ...HISTORY_GRID, fontSize: 11, color: "var(--text-faint)",
+            gridTemplateColumns: "minmax(72px, auto) minmax(56px, 1fr) minmax(0, auto) auto",
             marginTop: 8, paddingBottom: 4, borderBottom: "1px solid var(--border)",
           }}>
             <span>Status</span>
             <span style={{ textAlign: "center" }}>Number</span>
             <span style={{ textAlign: "right" }}>Time</span>
+            <span style={{ width: 14 }} />
           </div>
         )}
         {history.length === 0 ? (
           <p style={{ fontSize: 12, color: "var(--text-faint)", margin: "4px 0 0" }}>
             No deploys yet — hit Deploy Now above.
           </p>
-        ) : history.map((d, i) => (
-          <details key={d.deploy_id || i} data-testid="aurem-deploy-history-row"
+        ) : history.map((d, i) => {
+          const rowId = d.deploy_id || `row-${i}`;
+          const open = openHistoryId === rowId;
+          return (
+          <div key={rowId} data-testid="aurem-deploy-history-row"
             style={{ fontSize: 12, marginTop: 8 }}>
-            <summary style={{ cursor: "pointer", listStylePosition: "outside" }}>
-              <span data-testid="aurem-deploy-history-columns" style={HISTORY_GRID}>
+            <button type="button" data-testid="aurem-deploy-history-toggle"
+              aria-expanded={open}
+              aria-label={`${LABELS[d.status] || String(d.status || "unknown")} deploy details`}
+              onClick={() => setOpenHistoryId(open ? null : rowId)}
+              style={{
+                width: "100%", padding: "4px 0", background: "none", border: "none",
+                cursor: "pointer", color: "inherit", font: "inherit", textAlign: "left",
+              }}>
+              <span data-testid="aurem-deploy-history-columns" style={{
+                ...HISTORY_GRID,
+                gridTemplateColumns: "minmax(72px, auto) minmax(56px, 1fr) minmax(0, auto) auto",
+              }}>
                 <span data-testid="aurem-deploy-history-status" style={{
                   color: deployStatusColor(d.status), fontWeight: 600,
                   display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap",
@@ -599,19 +616,34 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
                 <span data-testid="aurem-deploy-history-time" style={{
                   textAlign: "right", color: "var(--text-faint)", whiteSpace: "nowrap",
                 }}>{formatDeployDate(d.created_at)}</span>
+                <span aria-hidden="true" style={{
+                  display: "inline-flex", color: "var(--text-faint)",
+                }}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</span>
               </span>
-            </summary>
-            {Array.isArray(d.steps) && d.steps.length > 0 ? (
-              <ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none" }}>
-                {d.steps.map((s, j) => (
-                  <DeployStepRow key={j} step={s} testId="aurem-deploy-history-step" />
-                ))}
-              </ul>
-            ) : (
-              <p style={{ color: "var(--text-faint)", margin: "4px 0 0" }}>No step log recorded.</p>
+            </button>
+            {open && (
+              <div data-testid="aurem-deploy-history-details" style={{
+                margin: "2px 0 6px", padding: "6px 8px",
+                border: "1px solid var(--border)", borderRadius: 6,
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <code style={{ overflowWrap: "anywhere" }}>{d.sha ? String(d.sha) : "—"}</code>
+                  <span style={{ color: "var(--text-faint)" }}>{formatDeployDate(d.created_at)}</span>
+                </div>
+                {Array.isArray(d.steps) && d.steps.length > 0 ? (
+                  <ul style={{ margin: "6px 0 0", padding: 0, listStyle: "none" }}>
+                    {d.steps.map((s, j) => (
+                      <DeployStepRow key={j} step={s} testId="aurem-deploy-history-step" />
+                    ))}
+                  </ul>
+                ) : (
+                  <p style={{ color: "var(--text-faint)", margin: "4px 0 0" }}>No step log recorded.</p>
+                )}
+              </div>
             )}
-          </details>
-        ))}
+          </div>
+          );
+        })}
       </div>
 
       <div data-testid="aurem-deploy-secrets" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
