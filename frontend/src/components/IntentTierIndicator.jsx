@@ -89,6 +89,9 @@ export default function IntentTierIndicator({ liveText, lastTier }) {
       title={`Intent: ${theme.label}${confLabel} (read-only — Gateway picks the path)`}
       className="chip chip-md"
       style={{
+        // "casual" is the idle default, so its label says nothing. Kept in
+        // the DOM for the mobile CSS that targets it.
+        display: activeTier === "casual" ? "none" : undefined,
         gap: 6,
         background: "rgba(255,255,255,0.03)",
         border: "1px solid rgba(255,255,255,0.06)",

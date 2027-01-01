@@ -131,6 +131,7 @@ import {
 } from "../utils/chatTextUtils";
 import { interactionFields } from "../utils/interactionState";
 import ChatComposer from "./chat/ChatComposer";
+import SuggestionChips from "./chat/SuggestionChips";
 import { useVisualViewport } from "../hooks/useVisualViewport";
 
 const WELCOME = {
@@ -588,19 +589,6 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
     window.addEventListener("aurem:composer-status-request", onRequest);
     return () => window.removeEventListener("aurem:composer-status-request", onRequest);
   }, [detectedMode, serverMode]);
-  // 2026-10 — "Fix List → robot" spec: OraGuideMascot must never
-  // auto-pop its Fix List nudge while ORA is working (`busy`) or
-  // while the user is mid-keystroke (`input` non-empty). Broadcast
-  // both so the mascot (which has no other way to see chat state)
-  // can gate its own auto-open logic — manual clicks on the mascot
-  // itself are NOT gated by this, only the one-per-session nudge is.
-  useEffect(() => {
-    try {
-      window.dispatchEvent(new CustomEvent("aurem:ora-busy-status", {
-        detail: { busy, typing: input.length > 0 },
-      }));
-    } catch { /* noop */ }
-  }, [busy, input]);
   // Iter 330 — F12 action listeners moved further down (after taRef
   // + lastF12PayloadRef are declared). See the useEffect block after
   // taRef around line ~395 in this file. Split here to avoid TDZ
@@ -5996,57 +5984,11 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
               {streamHealth.phase === "reconnecting" && (
                 <ReconnectingBanner attempt={1} total={5} />
               )}
-              {suggestions.length > 0 && (
-                <div
-                  data-testid="chat-suggestion-chips"
-                  style={{
-                    display: "flex", flexWrap: "wrap", gap: 8,
-                    marginTop: -8, marginLeft: 4,
-                  }}
-                >
-                  {suggestions.map((phrase) => (
-                    <button
-                      key={phrase}
-                      type="button"
-                      data-testid={`chat-suggestion-chip-${phrase.slice(0, 24).replace(/\s+/g, "-").toLowerCase()}`}
-                      onClick={() => sendSuggestion(phrase)}
-                      disabled={busy || exhausted}
-                      title={`Send: ${phrase}`}
-                      style={{
-                        display: "inline-flex", alignItems: "center", gap: 6,
-                        padding: "6px 12px",
-                        borderRadius: 999,
-                        border: "1px solid var(--accent, #f59e0b)",
-                        background: "var(--accent-soft, rgba(245,158,11,0.08))",
-                        color: "var(--accent, #f59e0b)",
-                        fontSize: 12, fontWeight: 500,
-                        cursor: (busy || exhausted) ? "not-allowed" : "pointer",
-                        opacity: (busy || exhausted) ? 0.5 : 1,
-                        transition: "background 120ms, transform 60ms",
-                        maxWidth: "100%",
-                        textAlign: "left",
-                      }}
-                      onMouseEnter={(e) => {
-                        if (busy || exhausted) return;
-                        e.currentTarget.style.background = "var(--accent, #f59e0b)";
-                        e.currentTarget.style.color = "#fff";
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.background = "var(--accent-soft, rgba(245,158,11,0.08))";
-                        e.currentTarget.style.color = "var(--accent, #f59e0b)";
-                      }}
-                    >
-                      <Send size={11} />
-                      <span style={{
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                        maxWidth: 280,
-                      }}>{phrase}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              <SuggestionChips
+                phrases={suggestions}
+                onPick={sendSuggestion}
+                disabled={busy || exhausted}
+              />
               {isLastAssistant && lastTaskId && activeProject?.project_id && (
                 <PostTaskScan
                   taskId={lastTaskId}

@@ -308,6 +308,7 @@ export default function ChatComposer(props) {
             data-testid="active-project-chip"
             style={{
               display:       "inline-flex",
+              alignSelf:     "flex-start",
               alignItems:    "center",
               gap:           6,
               padding:       "5px 8px 5px 8px",
@@ -637,7 +638,10 @@ export default function ChatComposer(props) {
           )}
           {/* Iter 212m-149 → 212m-163 — Intent Tier Indicator. */}
           <IntentTierIndicator liveText={input} lastTier={lastIntentTier} />
-          <CharCounter value={input} max={20000} style={{ marginRight: 8 }} />
+          {/* Only worth the space once the limit is close. */}
+          {input.length >= 16000 && (
+            <CharCounter value={input} max={20000} style={{ marginRight: 8 }} />
+          )}
           {/* 2026-08-21 — founder request: Swift/Pro/Maxx (+ Loop
               sub-choice) moved here from the TopBar — same spot the
               old standalone "LOOP OFF/ON" toggle used to live. */}

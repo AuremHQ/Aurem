@@ -83,15 +83,10 @@ function markShownThisSession(group) {
 }
 
 const POLL_MS = 15000;
+const MASCOT_BOTTOM = 92;
+const MASCOT_RIGHT = 20;
+const MASCOT_WIDTH = 38;
 
-// 2026-10 — "Fix List → robot" spec. The old top-of-chat bar is gone;
-// its data (GET /findings/fix-list) now feeds this mascot instead.
-// Severity order comes pre-sorted from the backend; this only adds
-// the "never start with a test/vendor file" rule the backend has no
-// concept of — a stable push-to-the-back of anything that looks like
-// a test or third-party path, so the FIRST card shown is always a
-// real, fixable issue in the user's own code.
-const FIXLIST_NUDGE_KEY_PREFIX = "aurem_fixlist_nudge_v1_";
 export function isLowPriorityFixFile(path) {
   if (!path) return false;
   const p = String(path).toLowerCase();
@@ -170,8 +165,6 @@ export default function OraGuideMascot() {
   // switch shows "couldn't load — retry", never the PREVIOUS
   // project's stale list.
   const [fixListError, setFixListError] = useState(false);
-  const oraBusyRef = useRef({ busy: false, typing: false });
-  const fixListNudgeTimerRef = useRef(null);
   // FE1 — request guard. Captures which project THIS call was for;
   // a response is only applied if that project is STILL the active
   // one by the time it resolves (switching A->B then having A's
@@ -264,15 +257,6 @@ export default function OraGuideMascot() {
     return () => window.removeEventListener("aurem:finding-fixed", onFixed);
   }, [effectiveProjectId, loadFixList]);
 
-  // Track ORA-busy / user-typing (broadcast by ChatPanel) purely to
-  // gate the ONE-TIME auto-nudge below — manual clicks on the
-  // mascot are never blocked by this.
-  useEffect(() => {
-    const onStatus = (e) => { oraBusyRef.current = e?.detail || { busy: false, typing: false }; };
-    window.addEventListener("aurem:ora-busy-status", onStatus);
-    return () => window.removeEventListener("aurem:ora-busy-status", onStatus);
-  }, []);
-
   // Minor 11 - the Advisor panel announces open/close on
   // aurem:ora-panel-state with detail { open }. Same window-event
   // pattern as the busy-status listener above.
@@ -296,31 +280,25 @@ export default function OraGuideMascot() {
   const canShowMascot = useCanShowOverlay("mascot");
   const hidden = !loggedIn || shouldHide(pathname) || !canShowMascot || advisorOpen;
 
-  // At most one gentle nudge per session: once Fix List has open
-  // items for the active project, wait a moment (so it never wins a
-  // race against a page-load burst of other panels), then open IF
-  // nothing else is already showing/pending and ORA isn't busy/typing
-  // right now. Never auto-opens a second time this session even if
-  // conditions become true again later.
+  // On narrow screens the composer runs into this corner and the mascot
+  // covered the send button, so sit 12px above the composer there.
+  const [bottom, setBottom] = useState(MASCOT_BOTTOM);
   useEffect(() => {
-    if (fixListNudgeTimerRef.current) { clearTimeout(fixListNudgeTimerRef.current); fixListNudgeTimerRef.current = null; }
-    if (hidden || !effectiveProjectId || fixListItems.length === 0) return undefined;
-    const key = FIXLIST_NUDGE_KEY_PREFIX + effectiveProjectId;
-    let shown = false;
-    try { shown = sessionStorage.getItem(key) === "1"; } catch { /* ignore */ }
-    if (shown) return undefined;
-    fixListNudgeTimerRef.current = setTimeout(() => {
-      try { sessionStorage.setItem(key, "1"); } catch { /* ignore */ }
-      if (oraBusyRef.current.busy || oraBusyRef.current.typing) return;
-      setOpen((wasOpen) => {
-        if (wasOpen || autoGroup || secondaryNudge) return wasOpen;
-        setPanelMode("fixlist");
-        return true;
-      });
-    }, 4000);
-    return () => { if (fixListNudgeTimerRef.current) clearTimeout(fixListNudgeTimerRef.current); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hidden, effectiveProjectId, fixListItems.length]);
+    if (hidden) return undefined;
+    const place = () => {
+      const r = document.querySelector('[data-testid="composer-card"]')?.getBoundingClientRect();
+      const overlaps = r && r.right > window.innerWidth - MASCOT_RIGHT - MASCOT_WIDTH;
+      setBottom(overlaps ? Math.max(MASCOT_BOTTOM, window.innerHeight - r.top + 12) : MASCOT_BOTTOM);
+    };
+    place();
+    const id = setInterval(place, 400);
+    window.addEventListener("resize", place);
+    return () => { clearInterval(id); window.removeEventListener("resize", place); };
+  }, [hidden, pathname]);
+
+  // Chat-window cleanup: suggestions never open the card by themselves (it
+  // covered the composer). They wait behind the mascot and its issue badge;
+  // only the onboarding stage tip below still opens on its own.
 
   // Poll the live stage. Fires the auto-bubble the first time a
   // stage-group is seen this session; auto-closes if the user
@@ -400,16 +378,10 @@ export default function OraGuideMascot() {
       const d = e?.detail;
       if (!d?.variant) return;
       setSecondaryNudge({ kind: "external", ...d });
-      setOpen((wasOpen) => {
-        if (wasOpen || autoGroup) return wasOpen; // never preempt what's already showing
-        setPanelMode("external");
-        return true;
-      });
     }
     window.addEventListener("aurem:external-nudge", onExternalNudge);
     return () => window.removeEventListener("aurem:external-nudge", onExternalNudge);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoGroup]);
+  }, []);
 
   // "the user typed anything" — reported by ChatPanel (has no
   // access to it otherwise). Clears the first_scan nudge the moment
@@ -448,11 +420,6 @@ export default function OraGuideMascot() {
           message: "New here? Start with a quick scan of your site — I'll tell you what to fix first.",
           actionLabel: "Scan my site",
         });
-        setOpen((wasOpen) => {
-          if (wasOpen || autoGroup) return wasOpen;
-          setPanelMode("first_scan");
-          return true;
-        });
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -487,20 +454,16 @@ export default function OraGuideMascot() {
   function toggleOpen() {
     if (open) { setOpen(false); return; }
     // Manual click shows the onboarding stage bubble if one's still
-    // pending; else a secondary nudge if one's eligible; else the
-    // Fix List if there's anything open; otherwise once a project is
-    // active, project suggestions/issues; else the generic help menu.
-    // Manual clicks are NEVER gated by busy/typing — only the
-    // one-time auto-nudge is.
+    // pending; else the Fix List the badge is counting; else a waiting
+    // nudge; else project suggestions; else the generic help menu.
     setPanelMode(autoGroup
       ? "stage"
-      : (secondaryNudge
-        ? secondaryNudge.kind
-        // FE2 — a failed fetch also routes here so "couldn't load —
-        // retry" is reachable, not silently swapped for the generic
-        // suggestions panel just because the list came back empty.
-        : ((fixListItems.length > 0 || fixListError)
-          ? "fixlist"
+      // FE2 — a failed fetch also routes to "fixlist" so "couldn't load —
+      // retry" is reachable, not silently swapped for the suggestions panel.
+      : ((fixListItems.length > 0 || fixListError)
+        ? "fixlist"
+        : (secondaryNudge
+          ? secondaryNudge.kind
           : (effectiveProjectId ? "suggestions" : "general"))));
     setOpen(true);
   }
@@ -646,7 +609,7 @@ export default function OraGuideMascot() {
       // 2026-08-20 — was `bottom: 20`, sat directly on top of the chat
       // composer's send button on the chat page (both anchor to the
       // bottom-right corner). Raised clear of the composer footer row.
-      style={{ position: "fixed", bottom: 92, right: 20, zIndex: Z_FLOATING_GUIDE /* 2026-06 — must sit ABOVE CookieConsentBanner; at 9990 the banner intercepted every click → founder-reported dead icon */ }}
+      style={{ position: "fixed", bottom, right: MASCOT_RIGHT, zIndex: Z_FLOATING_GUIDE /* 2026-06 — must sit ABOVE CookieConsentBanner; at 9990 the banner intercepted every click → founder-reported dead icon */ }}
     >
       <GuideSpotlightStyle />
       <style>{MASCOT_KEYFRAMES}</style>
