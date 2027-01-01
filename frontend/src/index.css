@@ -699,10 +699,10 @@ body.aurem-glass #root {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 10px 12px 8px;
+  padding: 14px 14px 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   transition: border-color 150ms ease, background 150ms ease;
 }
 .composer-card:focus-within {
@@ -736,8 +736,20 @@ body.aurem-glass #root {
 .composer-card .composer-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 10px;
   padding-top: 4px;
+}
+
+/* Leave the mascot its corner beside the scope chip on phones. */
+@media (max-width: 768px) {
+  [data-testid="active-project-chip"] { max-width: calc(100% - 52px) !important; }
+}
+
+/* The preferred-source strip (index.html, Visibility Kit block) is for
+   public pages; inside the app it only takes a row away from the chat. */
+body:has(.ds2-root) [google-add-preferred-source-btn],
+body:has(.ds2-root) a[href*="google.com/preferences/source"] {
+  display: none !important;
 }
 
 /* Status pill row that lives ABOVE the composer card. Auto-collapses
@@ -1269,14 +1281,17 @@ table { max-width: 100%; }
   padding-right: var(--chat-rail-x);
 }
 
+/* A container query cannot restyle its own container, so these target the
+   panel's children; on the panel itself they never applied and phones kept
+   a 67px gutter on each side. */
 @container chat-panel (max-width: 900px) {
-  [data-testid="chat-panel"] {
+  [data-testid="chat-panel"] > * {
     --chat-rail-x: 24px;
   }
 }
 
 @container chat-panel (max-width: 600px) {
-  [data-testid="chat-panel"] {
+  [data-testid="chat-panel"] > * {
     --chat-rail-x: 12px;
   }
 }
