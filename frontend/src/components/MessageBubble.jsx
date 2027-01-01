@@ -67,6 +67,26 @@ const SHIP_FENCE_MARKER = /```aurem-handoff/i;
 // kind of loose-prose match that produced this bug.
 const SHIP_CTA_MENTION = /\bclick\b[^.]{0,40}\b(?:ship|approve)\b[^.]{0,20}\bbutton\b/i;
 
+
+/**
+ * Body for POST /cto/tasks/submit. `cost_ack` is sent ONLY when the customer
+ * pressed "Haan" on the Kharcha card (shipTarget.cost_ack === true); any other
+ * value (truthy strings, 1, undefined) never acknowledges the cost gate.
+ */
+export function buildShipSubmitPayload({ projectId, task, context, maxx, shipTarget }) {
+  return {
+    project_id: projectId,
+    task,
+    files: [],
+    context,
+    maxx_mode: !!maxx,
+    repo: shipTarget.repo,
+    branch: shipTarget.branch,
+    create_branch: shipTarget.create_branch,
+    base_branch: shipTarget.base_branch,
+    ...(shipTarget.cost_ack === true ? { cost_ack: true } : {}),
+  };
+}
 export function detectShipCtaFallback(content) {
   if (typeof content !== "string" || !content) {
     return { shouldFallback: false, hasFence: false };
@@ -865,17 +885,13 @@ export default function MessageBubble({
     shipInFlightRef.current = true;
     setShipState({ status: "shipping", taskId: null, error: null });
     try {
-      const r = await api.post("/cto/tasks/submit", {
-        project_id: activeProject.project_id,
+      const r = await api.post("/cto/tasks/submit", buildShipSubmitPayload({
+        projectId: activeProject.project_id,
         task: handoffBrief,
-        files: [],
         context: `from chat session ${sessionId}, turn ${idx}`,
-        maxx_mode: !!m.maxxMode,
-        repo: shipTarget.repo,
-        branch: shipTarget.branch,
-        create_branch: shipTarget.create_branch,
-        base_branch: shipTarget.base_branch,
-      });
+        maxx: !!m.maxxMode,
+        shipTarget,
+      }));
       // 2026-08-25 — ambiguity-gate: backend declined to create a
       // task because the brief was too vague to act on safely. Not a
       // save failure — resolve normally so the modal closes quietly

@@ -26,6 +26,7 @@ import {
 import { api } from "../lib/api";
 import { useModalA11y } from "../hooks/useModalA11y";
 import { sanitizeApiErrorDetail } from "../lib/cleanErr";
+import CostConfirmCard from "./CostConfirmCard";
 
 function _shortSlug() {
   return Math.random().toString(36).slice(2, 8);
@@ -69,6 +70,9 @@ export default function SaveToGitHubModal({
   const [submitError, setSubmitError] = useState(null);
   const [submitErrorStatus, setSubmitErrorStatus] = useState(null);
   const [queued, setQueued] = useState(null);
+  // Kharcha gate: the backend's 409 cost_cap_confirm_needed payload + the
+  // exact target that triggered it, so "Haan" repeats the same save.
+  const [costGate, setCostGate] = useState(null);
 
   // Reset to a clean, safe state every time the modal opens.
   useEffect(() => {
@@ -197,12 +201,15 @@ export default function SaveToGitHubModal({
     // create_branch:true here would ask the worker to "create" a
     // branch that already exists, a redundant call that can 422.
     const createBranch = tab === "create" && chosenBranch !== defaultBaseBranch;
-    const shipTarget = {
+    await submitTarget({
       repo: `${selectedOwner}/${selectedRepo}`,
       branch: chosenBranch,
       create_branch: createBranch,
       base_branch: tab === "create" ? defaultBaseBranch : null,
-    };
+    }, { owner: selectedOwner, repo: selectedRepo, branch: chosenBranch, createBranch });
+  }
+
+  async function submitTarget(shipTarget, queuedInfo) {
     try {
       const result = await onConfirm(shipTarget);
       if (result?.needs_clarification) {
@@ -212,12 +219,17 @@ export default function SaveToGitHubModal({
         onCancel();
         return;
       }
-      setQueued({
-        owner: selectedOwner, repo: selectedRepo, branch: chosenBranch,
-        createBranch,
-      });
+      setCostGate(null);
+      setQueued(queuedInfo);
       setPhase("queued");
     } catch (e) {
+      const detail = e?.response?.data?.detail;
+      if (e?.response?.status === 409 && detail && typeof detail === "object"
+          && detail.error === "cost_cap_confirm_needed") {
+        setCostGate({ gate: detail, target: shipTarget, info: queuedInfo });
+        setPhase("cost_confirm");
+        return;
+      }
       // Never surface a raw exception string (or raw Cloudflare/HTML
       // infra text) — sanitizeApiErrorDetail() reads the backend's
       // structured {code,message,retryable} detail (or sanitizes an
@@ -227,6 +239,17 @@ export default function SaveToGitHubModal({
       setSubmitErrorStatus(e?.response?.status || null);
       setPhase("error");
     }
+  }
+
+  async function handleCostYes() {
+    if (!costGate || phase === "submitting") return;
+    setPhase("submitting");
+    await submitTarget({ ...costGate.target, cost_ack: true }, costGate.info);
+  }
+
+  function handleCostNo() {
+    setCostGate(null);
+    setPhase("idle");
   }
 
   const branchUrl = queued && !queued.createBranch
@@ -501,6 +524,15 @@ export default function SaveToGitHubModal({
               </div>
             )}
 
+            {(phase === "cost_confirm" || (phase === "submitting" && costGate)) && (
+              <CostConfirmCard
+                gate={costGate?.gate}
+                busy={phase === "submitting"}
+                onConfirm={handleCostYes}
+                onCancel={handleCostNo}
+              />
+            )}
+
             {phase === "error" && (
               <div
                 data-testid="save-to-github-error"
@@ -519,6 +551,7 @@ export default function SaveToGitHubModal({
               </div>
             )}
 
+            {phase !== "cost_confirm" && !(phase === "submitting" && costGate) && (
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 6 }}>
               <button
                 type="button"
@@ -551,6 +584,7 @@ export default function SaveToGitHubModal({
                   : (<><GitPullRequest size={13} /> Save to GitHub</>)}
               </button>
             </div>
+            )}
           </>
         )}
       </div>
