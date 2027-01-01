@@ -324,3 +324,19 @@ class TestLlmPerfEndpoint:
     def test_bad_hours_is_clamped_not_500(self, client, hours):
         r = client.get(self.URL, headers=AUTH, params={"hours": hours})
         assert r.status_code in (200, 422)
+
+
+def test_regression_iter2026_llm_perf_cc_under_bloat_limit():
+    """#522 merged with throughput CC=22 / summarize_ttft CC=12 and the
+    new-file bloat guard (limit 10) failed. Measure with the same radon the
+    CI guard uses, so the limit cannot silently creep back."""
+    from pathlib import Path
+
+    from radon.complexity import cc_visit
+
+    from services import llm_perf
+
+    blocks = cc_visit(Path(llm_perf.__file__).read_text(encoding="utf-8"))
+    assert blocks, "radon found no functions; the check would be vacuous"
+    worst = max(blocks, key=lambda b: b.complexity)
+    assert worst.complexity <= 10, f"{worst.name} CC={worst.complexity}"
