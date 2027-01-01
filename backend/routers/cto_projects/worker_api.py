@@ -1424,6 +1424,29 @@ async def _run_task_via_api(task_id, proj, task, files, context, user_token, max
                 return {"ok": False, "error": "test_file_lock",
                         "blocked_paths": _paths}
 
+            # A6 - out-of-scope step: STOP + card before anything is
+            # committed. Only when TASK_BRIEF_ENABLED and the task carries
+            # a scope record; the user's own `scope_ack` lifts it.
+            from services import task_brief as _tb
+            if _tb.enabled():
+                _scope_doc = await _db_plan.cto_tasks.find_one(
+                    {"task_id": task_id},
+                    {"brief": 1, "scope_ack": 1, "_id": 0}) or {}
+                _stop = _tb.scope_stop_card(_scope_doc, list(edits))
+                if _stop:
+                    await _pkg._log(task_id, _stop["card"], "error")
+                    await _db_plan.cto_tasks.update_one(
+                        {"task_id": task_id},
+                        {"$set": {
+                            "status":         "blocked",
+                            "blocked_reason": "scope_stop",
+                            "blocked_paths":  _stop["paths"],
+                            "updated_at":     time.time(),
+                        }},
+                    )
+                    return {"ok": False, "error": "scope_stop",
+                            "blocked_paths": _stop["paths"]}
+
             async def _prog(step: str, status: str = "info"):
                 await _pkg._log(task_id, step, status)
 
