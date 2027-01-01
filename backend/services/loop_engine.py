@@ -739,6 +739,73 @@ class LoopEngine:
         # rehydration.
         self._orig_content_cache: dict[str, str] = {}
 
+
+    # ── Auto-replan (2027-01-01) ────────────────────────────────────
+    # A blocked approach replans itself with a different strategy and
+    # continues. Manual "try a different approach" is not required.
+    # Hard gates (cost/auth/security/scope/human/ship approval) still
+    # pause for the user. Decision logic: services/loop_auto_replan.
+    def _auto_replan_decision(self, phase: str, error: str) -> dict:
+        from services.loop_auto_replan import decide
+        return decide(phase=phase, error=error or "",
+                      context={**self.context,
+                               "_state": self.state.value},
+                      history=self.context.get("auto_replan_history") or [])
+
+    async def _apply_auto_replan(self, phase: str, error: str,
+                                 decision: dict) -> str:
+        from services.loop_auto_replan import (
+            build_feedback, repair_acceptance_criteria)
+        strategy = decision.get("strategy") or {}
+        history = list(self.context.get("auto_replan_history") or [])
+        history.append({
+            "phase": phase, "kind": decision.get("kind"),
+            "strategy_id": strategy.get("id"),
+            "fingerprint": decision.get("fingerprint"),
+            "error": (error or "")[:300], "ts": _iso(),
+        })
+        self.context["auto_replan_history"] = history
+        feedback = build_feedback(
+            task=self.context.get("original_request") or self.user_message,
+            phase=phase, error=error or "", decision=decision,
+            history=history[:-1])
+        self.context["auto_replan_feedback"] = feedback
+        plan = self.context.get("plan")
+        if isinstance(plan, dict):
+            repair_acceptance_criteria(plan)
+            bullets = list(plan.get("bullets") or [])
+            bullets.append(
+                f"Auto-replan {decision.get('attempt')}/"
+                f"{decision.get('max_attempts')}: "
+                f"{strategy.get('instruction', '')}")
+            plan["bullets"] = bullets
+            plan["auto_replan"] = {
+                "attempt": decision.get("attempt"),
+                "strategy_id": strategy.get("id"),
+                "kind": decision.get("kind")}
+            self.context["plan"] = plan
+        # Clean scratch so the new approach is not poisoned by the old.
+        self.context["submitted_files"] = []
+        self.context["files_changed"] = []
+        self.context["verification_results"] = {}
+        self.context["scan_results"] = {}
+        self.context.pop("error_code", None)
+        self.context.pop("independent_verifier", None)
+        self.state = LoopState.SELF_HEALING
+        self.phase = "self_heal"
+        await _persist_session(self.db, self._doc())
+        await self._emit(
+            LoopState.SELF_HEALING, "self_heal",
+            message=("That way did not work. Trying a better way "
+                     "automatically…"),
+            data={"kind": "auto_replan", "phase": phase,
+                  "attempt": decision.get("attempt"),
+                  "max_attempts": decision.get("max_attempts"),
+                  "strategy_id": strategy.get("id"),
+                  "blocker_kind": decision.get("kind")},
+        )
+        return feedback
+
     # ── Public API ────────────────────────────────────────────────────
     async def start(self) -> AsyncIterator[dict]:
         """Run PLAN → wait for confirmation event → continue.  This is
@@ -755,39 +822,44 @@ class LoopEngine:
         try:
             await self._emit(LoopState.PLANNING, "plan",
                              message="Reading the request and drafting a plan…")
-            try:
-                # Iter 309 · Pre-Phase-1 (bug_verify_312 fix) — the plan
-                # phase is loop-originated too, so its LLM call must
-                # write a `loop.plan` row to `ora_chat_usage`.  Wrap in
-                # the same contextvars scope `_with_budget` uses for
-                # execute/verify/scan/ship — no other semantics change.
-                from services.loop_token_ledger import loop_call_context
-                async with loop_call_context(
-                    loop_id=self.loop_id, phase_tag="plan",
-                    user_id=self.user_id,
-                ):
-                    await asyncio.wait_for(
-                        self._do_plan(),
-                        timeout=PHASE_TIMEOUTS_S["plan"],
-                    )
-            except asyncio.TimeoutError:
-                await self._record_timeout_stat()
-                await self._fail(
-                    "plan",
-                    f"Plan generation exceeded the {PHASE_TIMEOUTS_S['plan']}s "
-                    "budget and was stopped. Try again — or rephrase with a "
-                    "shorter, more specific request.",
-                )
-            except _CostCapPaused as e:
-                # 2026-08 hardening (F2) — additive: budget PAUSE, not FAILED.
-                await self._pause_for_cost_cap("plan", e.message)
-            except Exception as e:                          # noqa: BLE001
-                # Iter 349 — RuntimeError carries a user-facing message
-                # (e.g. the 30s plan-LLM timeout); show it clean, not repr.
-                _msg = str(e) if isinstance(e, RuntimeError) else f"{e!r}"
-                if "timed out" in _msg:
-                    await self._record_timeout_stat()
-                await self._fail("plan", f"Plan generation failed: {_msg}")
+            _original_message = self.user_message
+            while True:
+                try:
+                    from services.loop_token_ledger import loop_call_context
+                    async with loop_call_context(
+                        loop_id=self.loop_id, phase_tag="plan",
+                        user_id=self.user_id,
+                    ):
+                        await asyncio.wait_for(
+                            self._do_plan(),
+                            timeout=PHASE_TIMEOUTS_S["plan"],
+                        )
+                    break
+                except _CostCapPaused as e:
+                    await self._pause_for_cost_cap("plan", e.message)
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:                      # noqa: BLE001
+                    _msg = (str(e) if isinstance(e, (RuntimeError, asyncio.TimeoutError))
+                            else f"{e!r}")
+                    if isinstance(e, asyncio.TimeoutError):
+                        _msg = (f"Planner timed out after "
+                                f"{PHASE_TIMEOUTS_S['plan']}s")
+                    if "timed out" in _msg:
+                        await self._record_timeout_stat()
+                    _decision = self._auto_replan_decision("plan", _msg)
+                    if _decision.get("action") != "auto_replan":
+                        await self._fail(
+                            "plan", f"Plan generation failed: {_msg}")
+                        break
+                    _feedback = await self._apply_auto_replan(
+                        "plan", _msg, _decision)
+                    self.state = LoopState.PLANNING
+                    self.phase = "plan"
+                    self.user_message = (
+                        f"{_original_message}\n\n{_feedback}")
+            self.user_message = _original_message
         finally:
             # Plan work is done (awaiting confirmation, failed, or
             # paused) — or start() itself blew up. Either way the
@@ -1296,13 +1368,57 @@ class LoopEngine:
         """The original phase pipeline — extracted so `_run_pipeline`
         can wrap it in the total-budget wait_for (Iter 364)."""
         try:
-            await self._with_budget("execute", self._do_execute)
-            if self._should_stop(): return
-            await self._with_budget("verify",  self._do_verify)
-            if self._should_stop(): return
-            await self._with_budget("scan",    self._do_scan)
-            if self._should_stop(): return
-            await self._with_budget("ship",    self._do_ship)
+            while True:
+                await self._with_budget("execute", self._do_execute)
+                if not self._should_stop():
+                    await self._with_budget("verify",  self._do_verify)
+                if not self._should_stop():
+                    await self._with_budget("scan",    self._do_scan)
+                if not self._should_stop():
+                    await self._with_budget("ship",    self._do_ship)
+                if not self._should_stop():
+                    return
+                # Blocked: replan with a different approach and
+                # continue automatically. Hard gates stop here.
+                if self._cancelled or self.state in (
+                        LoopState.COMPLETED, LoopState.ABORTED):
+                    return
+                _errors = self.context.get("errors_encountered") or []
+                _last_error = (_errors[-1].get("error", "")
+                               if _errors else "")
+                if self.phase == "verify":
+                    _last_error = (
+                        "Verify failed after self-heal attempts: "
+                        + "; ".join(str(x) for x in
+                                    (self.context.get(
+                                        "verify_last_errors") or [])[:5]))
+                elif self.phase == "ship" and self.context.get(
+                        "independent_verifier"):
+                    _last_error = (
+                        "Independent verifier rejected the diff: "
+                        + str((self.context.get("independent_verifier")
+                               or {}).get("reason", "")))
+                _decision = self._auto_replan_decision(
+                    self.phase or "execute", _last_error)
+                if _decision.get("action") != "auto_replan":
+                    return
+                await self._apply_auto_replan(
+                    self.phase or "execute", _last_error, _decision)
+                if self.state == LoopState.FAILED:
+                    # _fail released the loop lock; re-acquire before
+                    # continuing or another loop could race this one.
+                    try:
+                        from services.loop_safety import acquire_loop_lock
+                        _ok, _existing = await acquire_loop_lock(
+                            self.db,
+                            self.project_id or "_no_project",
+                            self.user_id, self.loop_id)
+                        if not _ok:
+                            return
+                    except Exception:
+                        return
+                self.state = LoopState.EXECUTING
+                self.phase = "execute"
         except asyncio.CancelledError:
             raise
         except Exception as e:                           # noqa: BLE001
@@ -2042,9 +2158,12 @@ class LoopEngine:
                                 correlation_id=f"execute:{path}",
                             )
                             return None
+                        _replan_fb = self.context.get(
+                            "auto_replan_feedback") or ""
                         task_text = (
                             f"USER REQUEST:\n{self.user_message}\n\n"
-                            f"APPROVED PLAN:\n{plan_title}\n{plan_bullets}\n\n"
+                            + (f"{_replan_fb}\n\n" if _replan_fb else "")
+                            + f"APPROVED PLAN:\n{plan_title}\n{plan_bullets}\n\n"
                             # Iter 333 Phase 1 + Iter 367 Phase 2:
                             # Inject block for matches where the rule
                             # is EFFECTIVELY enforced (project toggle
