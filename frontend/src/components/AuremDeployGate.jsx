@@ -41,7 +41,7 @@ function urlHost(value) {
 }
 
 /** True when the project object itself says it already lives on Aurem Deploy. */
-export function hasHostedHint(project) {
+function hasHostedHint(project) {
   if (!project) return false;
   if (project.aurem_deploy_project_id) return true;
   return [project.live_url, project.preview_url].some((u) =>

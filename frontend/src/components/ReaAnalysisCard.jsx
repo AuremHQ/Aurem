@@ -48,7 +48,7 @@ function fmtBytes(n) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function ReaAnalysisCard({ jobId, url, theme = "dark" }) {
+function ReaAnalysisCard({ jobId, url, theme = "dark" }) {
   const t = THEMES[theme] || THEMES.dark;
   const [job, setJob] = useState(null);
   const [pollError, setPollError] = useState(null);

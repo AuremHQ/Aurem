@@ -9,7 +9,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { api } from "../lib/api";
 import { toast } from "../components/Toast";
-import { Card, Badge, ago, STATUS_COLOR } from "./Admin";
+import { Card, Badge, ago, STATUS_COLOR } from "./admin/shared";
 
 export default function AdminSupportPage() {
   const [tickets, setTickets] = useState([]);

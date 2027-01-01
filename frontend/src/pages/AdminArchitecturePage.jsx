@@ -4,16 +4,12 @@
  * 2026-08-27 · Admin Compact M6 — extracted verbatim from Admin.jsx's
  * inline Architecture() (+ its two private sub-tiles PersonaQualityTile
  * and CodeSurfaceLive) so this tab code-splits into its own chunk.
- * SupervisedTasksTile / IntentGateTile / LearningHealthTile stay in
- * Admin.jsx (they're `export`ed there and imported directly by a test
- * file) — imported back in here unchanged.
+ * The three health tiles live in admin/healthTiles.
  */
 import React, { useState, useEffect } from "react";
 import { api } from "../lib/api";
-import {
-  Card, Badge,
-  SupervisedTasksTile, IntentGateTile, LearningHealthTile,
-} from "./Admin";
+import { Card, Badge } from "./admin/shared";
+import { SupervisedTasksTile, IntentGateTile, LearningHealthTile } from "./admin/healthTiles";
 
 export default function AdminArchitecturePage() {
   const [d, setD] = useState(null);

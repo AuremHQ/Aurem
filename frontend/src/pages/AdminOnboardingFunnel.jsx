@@ -28,7 +28,7 @@ import {
 } from "recharts";
 import { Loader2, RefreshCw, ArrowRight, Mail, Download, X } from "lucide-react";
 import { api } from "../lib/api";
-import { Card, Table, Badge, ago } from "./Admin";
+import { Card, Table, Badge, ago } from "./admin/shared";
 
 const STAGE_ACCENT = {
   stage4_fully_inactive:  "var(--text-faint)",
