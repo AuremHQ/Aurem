@@ -4,8 +4,9 @@ core/quality_monitor.py — Iter 212m-154
 Silent, non-blocking output quality scorer.  Fires as
 `asyncio.create_task` AFTER the user has received their reply, so it
 NEVER affects user-facing latency.  Writes to `quality_scores` Mongo
-collection; raises drift alerts to `quality_alerts` when the last 10
-turns' average drops more than 0.15 below the previous 40.
+collection; raises a drift alert per part (reliability / trust) to
+`quality_alerts` when that part's clean-turn share over the last 10 turns
+drops more than 0.15 below the previous 40. No averages (Gap 4).
 
 Scoring is heuristic only — no extra LLM call.  Costs: ~0 ms, $0.
 Tunable thresholds live at the top of the class for future ops work.
@@ -16,6 +17,8 @@ import logging
 import re
 import time
 from typing import Any, Optional
+
+from core.quality_parts import PARTS, part_rate
 
 logger = logging.getLogger("aurem-dev.quality_monitor")
 
@@ -205,27 +208,33 @@ class QualityMonitor:
             return
         if len(recent) < 20:
             return
-        last_10 = [r["score"] for r in recent[:10]]
-        prev_40 = [r["score"] for r in recent[10:]]
+        last_10 = recent[:10]
+        prev_40 = recent[10:]
         if not prev_40:
             return
-        avg_recent = sum(last_10) / len(last_10)
-        avg_prev   = sum(prev_40) / len(prev_40)
-        if avg_prev - avg_recent > self.DRIFT_TRIGGER:
+        # Gap 4 — one alert per part (reliability / trust), each a drop
+        # in that part's own clean-turn share. No blended average.
+        for part in PARTS:
+            rate_recent = part_rate(last_10, part)
+            rate_prev = part_rate(prev_40, part)
+            if rate_recent is None or rate_prev is None:
+                continue
+            if rate_prev - rate_recent <= self.DRIFT_TRIGGER:
+                continue
             try:
                 await self._db.quality_alerts.insert_one({
-                    "tenant_id":   tenant_id,
-                    "alert_type":  "quality_drift",
-                    "avg_recent":  round(avg_recent, 3),
-                    "avg_prev":    round(avg_prev,   3),
-                    "drop":        round(avg_prev - avg_recent, 3),
+                    "tenant_id":    tenant_id,
+                    "alert_type":   "quality_drift",
+                    "part":         part,
+                    "rate_recent":  round(rate_recent, 3),
+                    "rate_prev":    round(rate_prev, 3),
+                    "drop":         round(rate_prev - rate_recent, 3),
                     "timestamp_ts": time.time(),
                     "acknowledged": False,
                 })
                 logger.warning(
-                    "quality_monitor DRIFT alert for tenant=%s: "
-                    "%.2f → %.2f (drop=%.2f)",
-                    tenant_id, avg_prev, avg_recent, avg_prev - avg_recent,
+                    "quality_monitor DRIFT alert for tenant=%s part=%s: "
+                    "%.2f -> %.2f", tenant_id, part, rate_prev, rate_recent,
                 )
             except Exception as e:                      # noqa: BLE001
                 logger.debug("quality_alerts insert failed: %r", e)
