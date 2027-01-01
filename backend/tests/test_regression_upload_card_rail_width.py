@@ -42,9 +42,9 @@ def test_upload_progress_card_wrapped_in_chat_rail():
 
 
 def test_loop_state_cards_all_on_chat_rail():
-    """Same fault class: Queue/Cancelled/Timeout state cards."""
+    """Same fault class: Queue/Cancelled/run-stopped state cards."""
     src = _chat_panel()
-    for tag in ("<QueueState", "<CancelledState", "<TimeoutState"):
+    for tag in ("<QueueState", "<CancelledState", "<LoopStoppedNotice"):
         idx = src.find(tag)
         assert idx > -1, f"{tag} must exist in ChatPanel.jsx"
         prefix = src[max(0, idx - 300):idx]
