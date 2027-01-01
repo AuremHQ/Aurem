@@ -430,6 +430,12 @@ async def submit_task(
             )
     except Exception as _fne:
         logger.debug("task_submitted funnel emit failed: %r", _fne)
+    # F1 — "teen log" discovery record (flag DISCOVERY_RECORD_ENABLED,
+    # default OFF). Best-effort: it never raises into this submit.
+    from services.discovery_record import record_for_task_safe
+    await record_for_task_safe(
+        db, task_id=task_id, user=me, project=proj,
+        task_text=body.task, files=body.files)
     # Iter 212m-169 — PAT comes from bin_ctx (already decrypted +
     # validated), no more independent _decrypt_pat call.
     user_token = bin_ctx.pat
@@ -467,6 +473,18 @@ async def get_task(task_id: str, authorization: str = Header(None)) -> dict:
     except Exception:
         t["verification_level_display"] = "Not verified"
     return {"ok": True, "task": t}
+
+
+@router.get("/tasks/{task_id}/discovery")
+async def get_task_discovery(task_id: str, authorization: str = Header(None)) -> dict:
+    """F1 discovery record for one of the caller's own tasks."""
+    me = await _pkg.current_dev(authorization)
+    db = _pkg.require_db()
+    from services.discovery_record import get_for_task
+    rec = await get_for_task(db, task_id, me["user_id"])
+    if not rec:
+        raise HTTPException(404, "Discovery record not found")
+    return {"ok": True, "discovery": rec}
 
 
 @router.get("/tasks/{task_id}/scan")

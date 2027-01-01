@@ -296,6 +296,13 @@ async def ensure_dedup_indexes(db) -> List[dict]:
               "uniq_deploy_id", unique=True,
               partial={"deploy_id": {"$exists": True, "$type": "string"}})
 
+    # 16) F1 discovery record — exactly one per task
+    # (services/discovery_record.py::record_for_task_safe upserts on
+    # task_id; this index makes a concurrent double-submit a no-op).
+    await _mk("discovery_records", [("task_id", ASCENDING)],
+              "uniq_discovery_task", unique=True,
+              partial={"task_id": {"$exists": True, "$type": "string"}})
+
     return results
 
 
