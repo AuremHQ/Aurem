@@ -144,6 +144,47 @@ def is_out_of_scope(scope: dict, path: str) -> bool:
     return bool(named) and not _is_named(p, named)
 
 
+MAX_CARD_PATHS = 8
+_BAD_PATH = "(unreadable path)"
+
+
+def scope_stop_card(task_doc, paths) -> dict | None:
+    """A6 - the step that is about to commit `paths`: STOP + card when any
+    is outside the scope record stored on the task. None = go ahead.
+
+    Not enforced (None) when the task has no scope record or the user
+    already said yes (`scope_ack is True`, a real bool only). A path that
+    is not a usable string counts as out of scope (fail closed).
+    """
+    if not isinstance(task_doc, dict) or task_doc.get("scope_ack") is True:
+        return None
+    brief = task_doc.get("brief")
+    scope = brief.get("scope") if isinstance(brief, dict) else None
+    if not isinstance(scope, dict) or not isinstance(paths, (list, tuple, set)):
+        return None
+    bad = 0
+    hits = set()
+    for p in paths:
+        if not isinstance(p, str) or not p.strip():
+            bad += 1
+        elif is_out_of_scope(scope, p):
+            hits.add(p)
+    if not hits and not bad:
+        return None
+    shown = sorted(hits)[:MAX_CARD_PATHS]
+    if bad:
+        shown = (shown + [_BAD_PATH])[:MAX_CARD_PATHS]
+    count = len(hits) + bad
+    lines = "\n".join(f"- {x}" for x in shown)
+    card = (
+        f"Ruk gaya: {count} file(s) aapke bataye scope ke bahar hain.\n"
+        f"{lines}\n"
+        "Maine kuch commit nahi kiya. Agar ye changes chahiye to 'haan' bolo "
+        "aur main dobara chalaunga; warna scope ke andar hi kaam hoga."
+    )
+    return {"reason": "scope_stop", "paths": shown, "count": count, "card": card}
+
+
 # ------------------------------------------------------------------ cost
 def _slug(maxx: bool) -> str:
     if maxx:

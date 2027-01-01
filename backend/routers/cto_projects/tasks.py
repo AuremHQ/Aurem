@@ -56,6 +56,8 @@ class TaskBody(BaseModel):
     # two are client input; the estimate itself is always server-made.
     max_cost_usd: float | None = None
     cost_ack: bool = False
+    # The user's yes to edits outside the scope record (A6).
+    scope_ack: bool = False
 
 
 async def _enqueue_cto_task(
@@ -449,7 +451,8 @@ async def submit_task(
                 "session_id": body._scope_proposal["session_id"]} if body._scope_proposal else {}),
             **({"ship_target": ship_target} if ship_target else {}),
             **({"brief": {"scope": _brief["scope"], "estimate": _brief["estimate"]},
-                "cost_ack": bool(body.cost_ack)} if _brief else {}),
+                "cost_ack": bool(body.cost_ack),
+                "scope_ack": body.scope_ack is True} if _brief else {}),
         })
     except Exception:
         from services.wallet import release as _release_wallet_hold
