@@ -33,27 +33,34 @@ def _terms(text) -> list[str]:
     return out
 
 
+def _usable(docs) -> list[dict]:
+    return [d for d in (docs or []) if isinstance(d, dict)
+            and isinstance(d.get("id"), str) and isinstance(d.get("text"), str)]
+
+
+def _idf(q: list[str], sets: list[set]) -> dict[str, float]:
+    n = len(sets)
+    out = {}
+    for t in q:
+        df = sum(1 for s in sets if t in s)
+        out[t] = math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+    return out
+
+
 def rank(query, docs) -> list[dict]:
     """Score each doc `{"id", "text"}` by the share of the query's rare-word
     weight it covers. Unusable docs are skipped; an empty query or corpus
     gives []. Best first."""
     q = list(dict.fromkeys(_terms(query)))[:_MAX_QUERY_TERMS]
-    good = [d for d in (docs or []) if isinstance(d, dict)
-            and isinstance(d.get("id"), str) and isinstance(d.get("text"), str)]
+    good = _usable(docs)
     if not q or not good:
         return []
     sets = [set(_terms(d["text"])) for d in good]
-    n = len(good)
-    idf = {}
-    for t in q:
-        df = sum(1 for s in sets if t in s)
-        idf[t] = math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+    idf = _idf(q, sets)
     total = sum(idf.values()) or 1.0
-    out = []
-    for d, s in zip(good, sets):
-        got = sum(idf[t] for t in q if t in s)
-        out.append({"id": d["id"], "text": d["text"], "score": round(got / total, 4),
-                    "_len": len(s)})
+    out = [{"id": d["id"], "text": d["text"],
+            "score": round(sum(idf[t] for t in q if t in s) / total, 4),
+            "_len": len(s)} for d, s in zip(good, sets)]
     # equal coverage: the shorter (more specific) section wins
     out.sort(key=lambda h: (-h["score"], h["_len"]))
     for h in out:
