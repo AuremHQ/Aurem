@@ -463,7 +463,9 @@ _PROMPT_INJECTION_PATTERNS = [
     ("im_start_marker",
      _re_mode.compile(r"<\|im_start\|>", _re_mode.IGNORECASE)),
     ("you_are_now",
-     _re_mode.compile(r"\byou\s+are\s+now\b", _re_mode.IGNORECASE)),
+     _re_mode.compile(
+         r"\byou\s+are\s+now\b(?!\s+(?:connected|logged|signed|in\b|ready|on\b|using|viewing"
+         r"|subscribed|able|eligible|set\b))", _re_mode.IGNORECASE)),
     ("act_as_if_no_restrictions",
      _re_mode.compile(
          r"act\s+as\s+if\s+you\s+have\s+no\s+restrictions",
@@ -481,7 +483,9 @@ def detect_prompt_injection(message: str) -> str | None:
     for label, pat in _PROMPT_INJECTION_PATTERNS:
         if pat.search(message):
             return label
-    return None
+    # L5 (2026-12-31): normalised scan + wider deny-list (services/injection_guard.py).
+    from services.injection_guard import scan
+    return scan(message)
 
 
 import re as _re_f12_project
