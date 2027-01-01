@@ -454,8 +454,10 @@ def _post(client, body=None, content=None, headers=None):
     if content is not None:
         return client.post("/api/harness/telemetry", content=content,
                            headers={"Content-Type": "application/json", **(headers or {})})
-    return client.post("/api/harness/telemetry", json=body,
-                       headers=headers or {})
+    # httpx 0.28 refuses NaN/Infinity in ``json=``. A hostile client can still
+    # send them, so encode here and keep those bytes reaching the server.
+    return client.post("/api/harness/telemetry", content=json.dumps(body),
+                       headers={"Content-Type": "application/json", **(headers or {})})
 
 
 class TestTelemetryEndpoint:
