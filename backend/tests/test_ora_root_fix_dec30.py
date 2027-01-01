@@ -30,7 +30,7 @@ def _stub_sequence(monkeypatch, metas):
     return calls
 
 
-GOOD = {"ok": True, "content": '{"title":"Fix PIN","files_to_change":["a.dart"],"bullets":["one"],"estimated_time":"~3 minutes"}'}
+GOOD = {"ok": True, "content": '{"title":"Fix PIN","files_to_change":["a.dart"],"bullets":["one"],"estimated_time":"~3 minutes","acceptance_criteria":[{"id":"ac1","text":"a.dart exists","check":{"type":"file_exists","path":"a.dart"}}]}'}
 
 
 def test_planner_non_json_retries_once_with_repair(monkeypatch):
@@ -42,7 +42,7 @@ def test_planner_non_json_retries_once_with_repair(monkeypatch):
 
 
 def test_planner_action_task_zero_files_retries_not_read_only(monkeypatch):
-    empty = {"ok": True, "content": '{"title":"Report","files_to_change":[],"bullets":["look"],"estimated_time":"?"}'}
+    empty = {"ok": True, "content": '{"title":"Report","files_to_change":[],"bullets":["look"],"estimated_time":"?","acceptance_criteria":[{"id":"ac1","text":"a.dart exists","check":{"type":"file_exists","path":"a.dart"}}]}'}
     calls = _stub_sequence(monkeypatch, [empty, GOOD])
     plan = asyncio.run(_generate_plan("u1", None, "Fix the PIN flow"))
     assert plan["files_to_change"] == ["a.dart"]

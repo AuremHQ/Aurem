@@ -85,6 +85,26 @@ async def freeze(db,
         if isinstance(raw, list):
             files_to_change = [str(p).strip() for p in raw if str(p).strip()]
 
+    # AC REGISTRY gate (2026-12-31): planner ke typed acceptance
+    # criteria WORM spec me freeze hote hain taaki verifier machine
+    # checks asal me chala sake. Legacy plan (typed AC nahi) par row
+    # pehle jaisa hi rehta hai — purane runs/specs nahi tootte.
+    typed_criteria = None
+    ac_summary = None
+    if isinstance(plan, dict) and plan.get("acceptance_criteria") is not None:
+        from services.ac_registry import validate_acceptance_criteria
+        _ac = validate_acceptance_criteria(plan.get("acceptance_criteria"))
+        if _ac["ok"]:
+            typed_criteria = plan["acceptance_criteria"]
+            ac_summary = {"machine_count": _ac["machine_count"],
+                          "manual_count": _ac["manual_count"],
+                          "total": _ac["total"]}
+        else:
+            # Planning gate pehle hi reject kar chuka hoga; yahan tak
+            # invalid AC aaya matlab koi aur raasta — freeze par bhi
+            # typed store mat karo, audit ke liye error rakho.
+            ac_summary = {"invalid": _ac["errors"][:4]}
+
     row = {
         "loop_id":              loop_id,
         "task_id":              task_id or loop_id,
@@ -98,6 +118,10 @@ async def freeze(db,
         "created_by":           user_id,
         "worm":                 True,          # explicit marker, docs-only
     }
+    if typed_criteria is not None:
+        row["acceptance_criteria_typed"] = typed_criteria
+    if ac_summary is not None:
+        row["ac_summary"] = ac_summary
     try:
         await db[_COLL].insert_one(dict(row))
         logger.info("[loop %s] task spec frozen with %d criteria",

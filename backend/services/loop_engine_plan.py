@@ -29,6 +29,13 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
+def _ac_prompt_block() -> str:
+    # AC REGISTRY gate (2026-12-31): prompt contract registry module
+    # se hi banta hai taaki prompt/validator drift na karein.
+    from services.ac_registry import planner_prompt_block
+    return planner_prompt_block()
+
+
 # Iter 349 — Hard timeout on the plan-phase LLM call itself. The 120s
 # phase budget covers graph refresh + repo map + LLM, but a hung LLM
 # call was eating the whole budget and the user stared at
@@ -236,7 +243,8 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
         '  "title": str (3-7 words),\n'
         '  "files_to_change": [list of paths you will touch],\n'
         '  "bullets":         [3-7 short numbered steps],\n'
-        '  "estimated_time":  str (e.g. "~3 minutes")\n'
+        '  "estimated_time":  str (e.g. "~3 minutes"),\n'
+        + _ac_prompt_block() + '\n'
         '}\n'
         "Return ONLY the JSON object — no markdown, no commentary."
         + repo_map_block
@@ -298,17 +306,52 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                     # a second zero-file plan is accepted as-is below.
                     _problem = "zero_files_for_action_task"
                     plan = None
+                else:
+                    # AC REGISTRY gate (2026-12-31): Lead sirf registry
+                    # check types emit kare; type na ho / registry se
+                    # bahar / manual cap se zyada = plan planning me hi
+                    # reject (ek repair retry ke baad). Read-only plan
+                    # bhi typed AC dega (file_exists/grep_count chalega).
+                    from services.ac_registry import (
+                        validate_acceptance_criteria as _validate_ac,
+                    )
+                    _ac = _validate_ac(plan.get("acceptance_criteria"))
+                    if not _ac["ok"]:
+                        _problem = (
+                            "Plan rejected: acceptance criteria are not "
+                            "machine-checkable — "
+                            + "; ".join(_ac["errors"][:4])
+                            + ". Har AC ko registry check type do "
+                            "(tests_pass/file_exists/file_sha/command_exit/"
+                            "http_status/grep_count/metric_threshold/"
+                            "json_schema; manual max 2).")
+                        plan = None
         if _problem is None:
             break
         if _attempt == 1:
             if _problem == "zero_files_for_action_task":
                 plan = _parse_plan_content(content) or {}
+                # Zero-file plan accept hota hai, par AC gate bypass
+                # nahi hoga — typed AC phir bhi chahiye.
+                from services.ac_registry import (
+                    validate_acceptance_criteria as _validate_ac,
+                )
+                _ac = _validate_ac(plan.get("acceptance_criteria"))
+                if not _ac["ok"]:
+                    raise RuntimeError(
+                        "Plan rejected: acceptance criteria are not "
+                        "machine-checkable — "
+                        + "; ".join(_ac["errors"][:4]))
                 break
             raise RuntimeError(_problem)
         _repair = ("\n\nREPAIR: your previous reply was not a usable plan "
-                   "(not strict JSON, empty, or no files_to_change for a "
-                   "code-fix task). Reply with ONLY the strict JSON object "
-                   "described above, including the exact files_to_change.")
+                   "(not strict JSON, empty, no files_to_change for a "
+                   "code-fix task, or acceptance_criteria missing/not "
+                   "typed with registry check types). Problem: "
+                   + str(_problem)[:600]
+                   + " Reply with ONLY the strict JSON object described "
+                   "above, including the exact files_to_change and typed "
+                   "acceptance_criteria.")
     if plan is None:
         raise RuntimeError("Plan generation failed: no usable plan. Try again shortly.")
     plan.setdefault("title", "Plan")
