@@ -75,6 +75,13 @@ async def _enqueue_cto_task(
         {"ok": False, "reason": "no_project"|"no_pat"|"out_of_budget"} otherwise
     """
     import asyncio as _asyncio
+
+    # A16 — empty problem: stop at this shared door (chat handoff, MCP
+    # ship_code, automations) before any DB read, hold or spend.
+    from services.ambiguity_gate import problem_gate_result
+    _stop = problem_gate_result(task_text)
+    if _stop is not None:
+        return _stop
     db = _pkg.get_db()
     if db is None:
         return {"ok": False, "reason": "no_db"}
