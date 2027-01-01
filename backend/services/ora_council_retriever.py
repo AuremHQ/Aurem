@@ -55,6 +55,8 @@ import re
 import time
 from typing import Optional
 
+from services.doc_acl import can_read
+
 logger = logging.getLogger(__name__)
 
 # ── Tunables ─────────────────────────────────────────────────────────
@@ -156,6 +158,12 @@ def _row_from_log(doc: dict) -> dict:
         "mode":       doc.get("mode") or "A",
         "user_id":    doc.get("user_id"),
         "project_id": doc.get("project_id"),
+        "acl": {
+            "owner_id":         doc.get("user_id"),
+            "visibility":       doc.get("visibility"),
+            "allowed_user_ids": doc.get("allowed_user_ids"),
+            "tenant_id":        doc.get("tenant_id"),
+        },
         "tf":         tf,
         "n_tokens":   max(1, len(toks)),
         "truncated":  len(full_msg) > _USER_MSG_CAP or len(full_rep) > _REPLY_CAP,
@@ -171,6 +179,7 @@ async def _rebuild_index(db) -> None:
             "_id": 0, "user_message": 1, "final_output": 1, "mode": 1,
             "user_id": 1, "project_id": 1, "pass_result": 1,
             "lint_blocked": 1, "low_confidence": 1,
+            "visibility": 1, "allowed_user_ids": 1, "tenant_id": 1,
         },
     ).sort("timestamp", -1).limit(_MAX_CORPUS)
 
@@ -311,6 +320,7 @@ async def get_council_few_shot(
     user_id: Optional[str] = None,
     project_id: Optional[str] = None,
     k: int = _DEFAULT_K,
+    tenant_id: str | None = None,
 ) -> tuple[str, int]:
     """Returns (formatted_block, recalled_count).
 
@@ -351,7 +361,18 @@ async def get_council_few_shot(
             return (_format_block(l3_examples, "l3-approved-only"), len(l3_examples))
         return ("", 0)
 
+    if not isinstance(user_id, str) or not user_id:
+        # No valid viewer (missing or an operator dict): nothing is
+        # readable. Fail closed instead of hashing a non-string key.
+        if l3_examples:
+            return (_format_block(l3_examples, "l3-approved-only"), len(l3_examples))
+        return ("", 0)
     cand_idx, bucket_label = _candidate_indices(mode, user_id, project_id)
+    # A17 — second wall: per-document permission after the bucket lookup.
+    cand_idx = [
+        i for i in cand_idx
+        if can_read(user_id, tenant_id, _index["rows"][i].get("acl"))
+    ]
     if not cand_idx:
         logger.debug(
             "ora_council_retriever.no_recall reason=%s user_id=%s "

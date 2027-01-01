@@ -276,6 +276,7 @@ async def _chat_send_prepare_preflight_context(repo_ctx, brain_ctx, body, user):
                 user_id=user.get("user_id"),
                 project_id=body.project_id,
                 k=2,
+                tenant_id=user.get("tenant_id"),
             )
             if _council_block:
                 extra_sys = (_council_block
