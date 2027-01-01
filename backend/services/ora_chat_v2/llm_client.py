@@ -14,7 +14,6 @@ No vendor name anywhere in code — the vendor lives entirely in #2/#3.
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 import time as _time
@@ -125,6 +124,23 @@ async def _mock_stream(messages: list, tools: Optional[list]) -> AsyncIterator[d
     yield {"type": "usage", "input_tokens": max(1, len(str(messages)) // 4),
            "output_tokens": max(1, len(reply) // 4)}
     yield {"type": "done"}
+
+
+def finalize_tool_calls(tool_accum: dict) -> list:
+    """Turn the streamed tool-call slots into calls. Arguments the model
+    wrote as almost-JSON are repaired losslessly; arguments that cannot be
+    read are NOT turned into `{}` (that used to run the tool on empty
+    arguments) but flagged with `arguments_error` so the engine skips the
+    tool and asks the model to send them again."""
+    from services.llm_json_repair import parse_tool_arguments
+    calls = []
+    for slot in tool_accum.values():
+        args, err, _repaired = parse_tool_arguments(slot.get("arguments") or "")
+        call = {"id": slot["id"], "name": slot["name"], "arguments": args}
+        if err:
+            call["arguments_error"] = err
+        calls.append(call)
+    return calls
 
 
 async def stream_chat(*, messages: list, tools: Optional[list] = None,
@@ -305,14 +321,7 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
         return
 
     if tool_accum:
-        calls = []
-        for slot in tool_accum.values():
-            try:
-                args = json.loads(slot["arguments"] or "{}")
-            except json.JSONDecodeError:
-                args = {}
-            calls.append({"id": slot["id"], "name": slot["name"], "arguments": args})
-        yield {"type": "tool_calls", "calls": calls}
+        yield {"type": "tool_calls", "calls": finalize_tool_calls(tool_accum)}
     if truncated:
         # F4 — explicit truncation signal so the engine (and the
         # founder) never mistakes a cut-off reply for a complete one.
