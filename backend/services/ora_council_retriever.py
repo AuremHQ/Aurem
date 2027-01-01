@@ -194,6 +194,12 @@ async def _rebuild_index(db) -> None:
         if not _quality_filter(doc):
             continue
         row = _row_from_log(doc)
+        # A row whose user/project/mode is not a plain string (e.g. an
+        # operator dict) is unhashable for the bucket maps below; one such
+        # row used to abort the whole rebuild. Skip it, keep the rest.
+        if any(not isinstance(row[k], (str, type(None)))
+               for k in ("user_id", "project_id", "mode")):
+            continue
         for term in row["tf"].keys():
             doc_freq[term] = doc_freq.get(term, 0) + 1
         rows.append(row)
