@@ -44,12 +44,34 @@ CLARIFICATION_MESSAGE = (
 )
 
 
+EMPTY_PROBLEM_MESSAGE = (
+    "Kaam ka description khaali hai. Batao kya theek karna hai "
+    "(file, page ya feature ka naam), phir main shuru karunga."
+)
+
+
+def is_empty_problem(task_text) -> bool:
+    """True when there is no problem statement at all: blank text or a
+    non-string value (None, a number, a Mongo operator dict...)."""
+    return not isinstance(task_text, str) or not task_text.strip()
+
+
+def problem_gate_result(task_text) -> dict | None:
+    """A16 — the result to return from an entry door when the problem is
+    empty, else None. Only a truly empty problem stops here; the vague-
+    task check (`is_ambiguous_task`) stays where it already runs."""
+    if is_empty_problem(task_text):
+        return {"ok": False, "reason": "empty_problem",
+                "message": EMPTY_PROBLEM_MESSAGE}
+    return None
+
+
 def is_ambiguous_task(task_text: str) -> bool:
     """Pure, testable, no I/O. Returns True if `task_text` is too vague
     to safely act on without a follow-up question."""
-    t = (task_text or "").strip().lower()
-    if not t:
+    if is_empty_problem(task_text):
         return True
+    t = task_text.strip().lower()
     if _FILE_PATH_RE.search(t) or _QUOTED_SPAN_RE.search(t):
         return False
     if any(p.match(t) for p in _VAGUE_TASK_PATTERNS):
