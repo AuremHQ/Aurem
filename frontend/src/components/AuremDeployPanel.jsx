@@ -119,7 +119,7 @@ export function unavailableReasonText(reason) {
  * ISO strings from others. Render both; anything unparseable renders
  * as nothing rather than "Invalid Date".
  */
-export function formatDeployDate(createdAt) {
+export function formatDeployDate(createdAt, timeZone) {
   if (createdAt === null || createdAt === undefined || createdAt === "") return "";
   let ms;
   if (typeof createdAt === "number" || /^\d+(\.\d+)?$/.test(String(createdAt).trim())) {
@@ -130,7 +130,36 @@ export function formatDeployDate(createdAt) {
     ms = Date.parse(String(createdAt));
   }
   const d = new Date(ms);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+  if (Number.isNaN(d.getTime())) return "";
+  // User ki current location ka timezone: browser local time, server
+  // time nahi. Har user ko uske apne sheher ka time dikhega.
+  const zone = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  try {
+    return d.toLocaleString(undefined, { timeZone: zone });
+  } catch {
+    return d.toLocaleString();
+  }
+}
+
+export function formatDeployElapsed(ms) {
+  const total = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function deployStartedMs(createdAt) {
+  if (createdAt === null || createdAt === undefined || createdAt === "") return null;
+  let ms;
+  if (typeof createdAt === "number" || /^\d+(\.\d+)?$/.test(String(createdAt).trim())) {
+    const n = Number(createdAt);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    ms = n < 1e11 ? n * 1000 : n;
+  } else ms = Date.parse(String(createdAt));
+  return Number.isFinite(ms) && ms > 0 && ms <= Date.now() ? ms : null;
 }
 
 function deployErrorMessage(e) {
@@ -174,6 +203,11 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const [loadedFor, setLoadedFor] = useState(null);
   const [requestedDeployId, setRequestedDeployId] = useState(null);
   const [startFailed, setStartFailed] = useState(false);
+  // Live deploy timer: starts with the deploy, ticks every second while
+  // it runs, and freezes at the final time on success or fail.
+  const [timerStartedAt, setTimerStartedAt] = useState(null);
+  const [timerNow, setTimerNow] = useState(null);
+  const [timerFinalMs, setTimerFinalMs] = useState(null);
   const handledRequestRef = useRef(null);
   const [history, setHistory] = useState([]);
   // Which previous deploy's details are open (one at a time, click toggles).
@@ -204,6 +238,27 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const runRef = useRef(0);        // bumps on project switch / unmount: stale answers are ignored
   const timerRef = useRef(null);
   const inFlightRef = useRef(false);
+
+  const startTimer = useCallback((fromMs) => {
+    const start = Number.isFinite(fromMs) && fromMs > 0 ? fromMs : Date.now();
+    setTimerStartedAt(start);
+    setTimerNow(Date.now());
+    setTimerFinalMs(null);
+  }, []);
+
+  useEffect(() => {
+    if (!timerStartedAt || timerFinalMs !== null) return undefined;
+    const id = setInterval(() => setTimerNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [timerStartedAt, timerFinalMs]);
+
+  // Freeze at the final time the moment the deploy ends.
+  useEffect(() => {
+    if (!timerStartedAt || timerFinalMs !== null) return;
+    if (info?.status === "live" || info?.status === "failed" || startFailed) {
+      setTimerFinalMs(Math.max(0, Date.now() - timerStartedAt));
+    }
+  }, [info?.status, startFailed, timerStartedAt, timerFinalMs]);
 
   const stopPolling = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -247,6 +302,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     setLoadedFor(null);
     setRequestedDeployId(null);
     setStartFailed(false);
+    setTimerStartedAt(null);
+    setTimerNow(null);
+    setTimerFinalMs(null);
     setBusy(false);
     setConfirmRollback(false);
     setRollbackBusy(false);
@@ -263,7 +321,10 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
         const latest = rows[0];
         if (latest) {
           setInfo(latest);
-          if (isActive(latest.status)) startPolling(latest.deploy_id, run);
+          if (isActive(latest.status)) {
+            startTimer(deployStartedMs(latest.created_at));
+            startPolling(latest.deploy_id, run);
+          }
         }
       } catch (e) {
         if (runRef.current !== run) return;
@@ -293,7 +354,7 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
       runRef.current += 1;
       stopPolling();
     };
-  }, [projectId, startPolling, stopPolling]);
+  }, [projectId, startPolling, stopPolling, startTimer]);
 
   async function deploy() {
     if (inFlightRef.current || unavailable || !projectId) return;
@@ -304,6 +365,7 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     setStartFailed(false);
     setRequestedDeployId(null);
     setTimedOut(false);
+    startTimer();
     try {
       const r = await api.post(`/projects/${projectId}/deploy`);
       if (runRef.current !== run) return;
@@ -338,6 +400,7 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     if (unavailable) { setStartFailed(true); return; }
     if (isActive(info?.status) && info?.deploy_id) {
       setRequestedDeployId(info.deploy_id);
+      startTimer(deployStartedMs(info.created_at));
       return;
     }
     deployRef.current();
@@ -356,6 +419,8 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     setRollbackRun(null);
     setRollbackSlow(false);
     setError("");
+    setStartFailed(false);
+    startTimer();
     try {
       const r = await api.post(`/projects/${projectId}/rollback`,
         { confirm: true, from_sha: fromSha, to_sha: toSha });
@@ -537,6 +602,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
 
   const status = info?.status;
   const running = isActive(status);
+  const timerMs = timerFinalMs !== null
+    ? timerFinalMs
+    : (timerStartedAt ? Math.max(0, (timerNow || timerStartedAt) - timerStartedAt) : null);
   const steps = Array.isArray(info?.steps) ? info.steps : [];
   // Latest deploy ka rollback target: uske baad wala pehla alag Live number.
   const latestDeploy = history[0] || null;
@@ -599,12 +667,29 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
         </div>
       )}
 
+      {!info && timerMs !== null && (
+        <div data-testid="aurem-deploy-timer" aria-label="Deploy time" style={{
+          marginTop: 12, fontSize: 13, fontWeight: 600, color: "#d97706",
+          fontFamily: "'JetBrains Mono', monospace", textAlign: "right",
+        }}>⏱ {formatDeployElapsed(timerMs)}</div>
+      )}
+
       {info && (
         <div style={{ marginTop: 12 }}>
-          <div data-testid="aurem-deploy-status" style={{ fontSize: 13 }}>
-            Status: <strong style={{ color: deployStatusColor(status) }}>
+          <div data-testid="aurem-deploy-status" style={{
+            fontSize: 13, display: "flex", alignItems: "center",
+            justifyContent: "space-between", gap: 8,
+          }}>
+            <span>Status: <strong style={{ color: deployStatusColor(status) }}>
               {LABELS[status] || "Checking status…"}
-            </strong>
+            </strong></span>
+            {timerMs !== null && (
+              <span data-testid="aurem-deploy-timer" aria-label="Deploy time" style={{
+                fontFamily: "'JetBrains Mono', monospace", fontWeight: 600,
+                color: timerFinalMs !== null ? deployStatusColor(status) : "#d97706",
+                whiteSpace: "nowrap",
+              }}>⏱ {formatDeployElapsed(timerMs)}</span>
+            )}
           </div>
           {info.degraded && (
             <div data-testid="aurem-deploy-degraded" style={{ fontSize: 11, color: "var(--text-faint)" }}>
