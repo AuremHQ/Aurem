@@ -129,7 +129,7 @@ describe("Ora UI states", () => {
   });
 
   it("TimeoutState warns against double payment and shows the reference", () => {
-    render(<TimeoutState referenceId="ORA-999" onCheckStatus={() => {}} />);
+    render(<TimeoutState referenceId="ORA-999" isPayment onCheckStatus={() => {}} />);
     expect(screen.getByText(/do not try to pay again yet/)).toBeInTheDocument();
     expect(screen.getByText(/ORA-999/)).toBeInTheDocument();
     expect(screen.getByText("Check status")).toBeInTheDocument();
@@ -143,11 +143,16 @@ describe("Ora UI states", () => {
     expect(screen.getByText("Save as a copy")).toBeInTheDocument();
   });
 
+  it("TimeoutState without payment uses plain words, no pay warning", () => {
+    render(<TimeoutState referenceId="loop-1" onCheckStatus={() => {}} />);
+    expect(screen.getByText(/Nothing was changed/)).toBeTruthy();
+    expect(screen.queryByText(/charged twice/)).toBeNull();
+  });
   it("FileTransferList shows per-file progress and per-file retry", () => {
     const onRetry = vi.fn();
     render(<FileTransferList files={[{ id: "a", name: "a.png", size: 1024, percent: 100, status: "failed" }, { id: "b", name: "b.png", size: 2048, percent: 40, status: "uploading" }]} onRetry={onRetry} onCancel={() => {}} />);
     expect(screen.getByText(/a.png/)).toBeInTheDocument();
-    expect(screen.getByText(/40%/)).toBeInTheDocument();
+    expect(screen.getByText(/sending file/)).toBeInTheDocument();
     fireEvent.click(screen.getByText("Retry"));
     expect(onRetry).toHaveBeenCalledWith("a");
   });

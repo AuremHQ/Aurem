@@ -289,16 +289,16 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
         else:
             content = ((meta or {}).get("content") or "").strip()
             if not content:
-                _problem = ("Plan generation failed: the model returned an empty "
-                            "response. Try again shortly.")
+                _problem = ("ORA did not get an answer back. Nothing was changed. "
+                            "Please try again in a moment.")
             else:
                 _t_jp0 = _time.monotonic()
                 plan = _parse_plan_content(content)
                 _profile["json_parse_s"] = round(_time.monotonic() - _t_jp0, 3)
                 if plan is None:
-                    _problem = ("Plan generation failed: the model returned a non-JSON "
-                                "plan that could not be parsed. Try again, or rephrase "
-                                "with a shorter request.")
+                    _problem = ("ORA could not make a clear plan from that request. "
+                                "Nothing was changed. Try again, or write it in "
+                                "shorter, simple words.")
                 elif (not _is_read_only and _attempt == 0
                       and not (plan.get("files_to_change") or [])):
                     # A code-fix task with zero files is not a read-only
@@ -353,7 +353,7 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                    "above, including the exact files_to_change and typed "
                    "acceptance_criteria.")
     if plan is None:
-        raise RuntimeError("Plan generation failed: no usable plan. Try again shortly.")
+        raise RuntimeError("ORA could not make a clear plan. Nothing was changed. Please try again.")
     plan.setdefault("title", "Plan")
     if not isinstance(plan.get("files_to_change"), list):
         plan["files_to_change"] = []
