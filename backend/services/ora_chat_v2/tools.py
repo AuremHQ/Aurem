@@ -39,6 +39,7 @@ import logging
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from services.ora_chat import codebase_index as _codebase
 
@@ -47,7 +48,7 @@ logger = logging.getLogger(__name__)
 _INVESTIGATION_DIR = "/app/memory"
 
 
-TOOL_SCHEMAS = [
+TOOL_SCHEMAS: list[dict[str, Any]] = [
     {"type": "function", "function": {
         "name": "get_funnel_stats",
         "description": "7-day signup funnel stage counts, stalls, hard-breaks.",
@@ -521,7 +522,7 @@ async def github_repo_structure(db, path=None, local_ctx=None) -> dict:
     return await _github_invoke(local_ctx, "get_repo_structure", args)
 
 
-_DISPATCH = {
+_DISPATCH: dict[str, Any] = {
     "get_funnel_stats": get_funnel_stats,
     "get_alerts": get_alerts,
     "get_backlog": get_backlog,

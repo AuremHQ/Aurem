@@ -11,7 +11,7 @@ at creation/regeneration time, and never again.
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -46,7 +46,7 @@ class UpdateLimitsBody(BaseModel):
 @router.post("/keys")
 async def create_key(body: CreateKeyBody, authorization: Optional[str] = Header(None), request: Request = None):
     user = await require_admin(authorization, request=request)
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     if body.rate_limit_per_min is not None:
         kwargs["rate_limit_per_min"] = body.rate_limit_per_min
     if body.spend_cap_monthly_usd is not None:

@@ -38,7 +38,7 @@ import os
 import re
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from services.ora_chat.providers import one_shot as _one_shot
 from services.loop_task_specs import get as _get_spec
@@ -205,7 +205,7 @@ async def verify(db, *, loop_id: str,
 
     spec = await _get_spec(db, loop_id)
     if not spec:
-        row = {
+        row: dict[str, Any] = {
             "loop_id":        loop_id,
             "verifier_model": model,
             "verdict":        "skipped_no_spec",
