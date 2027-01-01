@@ -561,3 +561,33 @@ async def test_the_other_door_gives_a_stranger_no_extra_access(world):
         for url in ("/api/projects/p_a/deploy", "/api/aurem-dev/projects/p_a/deploy"):
             assert (await http.post(url, headers=_token("u_b"))).status_code == 403
     assert len(world.server.calls("POST", "/projects/dp_1/deploy")) == 1
+
+
+async def test_rollback_needs_confirmation_then_deploys_previous_live_sha(world):
+    await _seed(world, aurem_deploy_project_id="dp_1")
+    world.server.projects["dp_1"] = {"id": "dp_1", "name": "ora-p-a", "org_id": "org_ora",
+                                  "repo_url": "https://github.com/acme/app", "branch": "main"}
+    now = time.time()
+    for i, sha in enumerate(["a" * 40, "b" * 40]):
+        await world.db.aurem_deploys.insert_one({
+            "deploy_id": f"dep_hist_{i}", "project_id": "p_a", "user_id": "u_a",
+            "aurem_deploy_project_id": "dp_1", "status": "live", "sha": sha,
+            "steps": [], "live_url": None, "created_at": now - i * 60,
+            "updated_at": now - i * 60, "finished_at": now - i * 60})
+    url = "/api/aurem-dev/projects/p_a/rollback"
+    body = {"from_sha": "a" * 40, "to_sha": "b" * 40}
+    async with _http(world) as http:
+        # Confirmation ke bina rollback nahi chalega.
+        r = await http.post(url, headers=_token("u_a"), json=body)
+        assert r.status_code == 422, r.text
+        assert world.server.calls("POST", "/projects/dp_1/deploy") == []
+        # Stranger confirm karke bhi nahi kar sakta.
+        r = await http.post(url, headers=_token("u_b"), json={**body, "confirm": True})
+        assert r.status_code == 403, r.text
+        assert world.server.calls("POST", "/projects/dp_1/deploy") == []
+        # Owner + confirmation: asal deploy purane Live number par.
+        r = await http.post(url, headers=_token("u_a"), json={**body, "confirm": True})
+    assert r.status_code == 202, r.text
+    assert r.json()["status"] == "queued" and r.json()["sha"] == "b" * 40
+    trig = world.server.calls("POST", "/projects/dp_1/deploy")
+    assert len(trig) == 1 and json.loads(trig[0].content) == {"sha": "b" * 40}

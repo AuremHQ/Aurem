@@ -180,6 +180,7 @@ class FakeDeployer:
         self.created: list[dict] = []
         self.projects: list[dict] = []
         self.triggered: list[str] = []
+        self.triggered_shas: list = []
         self.deploys: dict[str, dict] = {}
         self.fail_create: Exception | None = None
         self.fail_trigger: Exception | None = None
@@ -214,6 +215,7 @@ class FakeDeployer:
         self.n += 1
         did = f"dep_{self.n}"
         self.triggered.append(project_id)
+        self.triggered_shas.append(sha)
         self.deploys[did] = {"status": "queued", "sha": SHA, "steps": []}
         return {"deploy_id": did}
 
@@ -846,3 +848,37 @@ async def test_reveal_secret_unlinked_project_reveals_nothing(db, dep, monkeypat
     p = await _project(db)
     assert await svc.reveal_secret(db, p, "API_KEY") is None
     assert dep.created == []
+
+
+# ── rollback: latest live -> previous live, asal pipeline ─────────────
+async def _seed_live_history(db, shas):
+    now = time.time()
+    for i, sha in enumerate(shas):
+        await db.aurem_deploys.insert_one({
+            "deploy_id": f"dep_hist_{i}", "project_id": "p_one", "user_id": "u1",
+            "aurem_deploy_project_id": "dp_1", "status": "live", "sha": sha,
+            "steps": [], "live_url": None, "created_at": now - i * 60,
+            "updated_at": now - i * 60, "finished_at": now - i * 60})
+
+
+async def test_rollback_triggers_a_real_deploy_of_the_previous_live_sha(db, dep):
+    dep.projects.append({"id": "dp_1", "name": "ora-p-one", "org_id": "org_ora",
+                         "repo_url": "https://github.com/acme/app", "branch": "main"})
+    p = await _project(db, aurem_deploy_project_id="dp_1")
+    await _seed_live_history(db, ["a" * 40, "b" * 40])
+    rec, created = await svc.rollback_deploy(db, p, from_sha="a" * 40, to_sha="b" * 40)
+    assert created is True and rec["status"] == "queued" and rec["sha"] == "b" * 40
+    # Asal pipeline: deployer ko purana Live number gaya, sirf button nahi.
+    assert dep.triggered_shas == ["b" * 40]
+
+
+async def test_rollback_refuses_a_stale_or_invented_target(db, dep):
+    dep.projects.append({"id": "dp_1", "name": "ora-p-one", "org_id": "org_ora",
+                         "repo_url": "https://github.com/acme/app", "branch": "main"})
+    p = await _project(db, aurem_deploy_project_id="dp_1")
+    await _seed_live_history(db, ["a" * 40, "b" * 40])
+    with pytest.raises(client.AuremDeployError):
+        await svc.rollback_deploy(db, p, from_sha="a" * 40, to_sha="c" * 40)
+    with pytest.raises(client.AuremDeployError):
+        await svc.rollback_deploy(db, p, from_sha="b" * 40, to_sha="a" * 40)
+    assert dep.triggered == [] and dep.triggered_shas == []

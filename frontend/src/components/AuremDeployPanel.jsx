@@ -177,6 +177,10 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const [history, setHistory] = useState([]);
   // Which previous deploy's details are open (one at a time, click toggles).
   const [openHistoryId, setOpenHistoryId] = useState(null);
+  // Rollback gate: first click only asks, confirm click starts it.
+  const [confirmRollback, setConfirmRollback] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [rollbackMsg, setRollbackMsg] = useState("");
   const [secretKeys, setSecretKeys] = useState([]);
   const [secretKeyInput, setSecretKeyInput] = useState("");
   const [secretValueInput, setSecretValueInput] = useState("");
@@ -241,6 +245,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     setRequestedDeployId(null);
     setStartFailed(false);
     setBusy(false);
+    setConfirmRollback(false);
+    setRollbackBusy(false);
+    setRollbackMsg("");
     inFlightRef.current = false;
     if (!projectId) return undefined;
     (async () => {
@@ -333,6 +340,35 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     // info is read once history has loaded (loadedFor gate above).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoDeployRequest, projectId, loadedFor, unavailable]);
+
+
+  // Rollback = asal pipeline: server purane Live number par fresh deploy
+  // chalata hai. Yahan se sirf confirmation ke baad request jati hai;
+  // server history se from/to dobara prove karta hai.
+  async function rollbackLatest(fromSha, toSha) {
+    if (rollbackBusy || unavailable || !projectId || !fromSha || !toSha) return;
+    setRollbackBusy(true);
+    setRollbackMsg("");
+    setError("");
+    try {
+      const r = await api.post(`/projects/${projectId}/rollback`,
+        { confirm: true, from_sha: fromSha, to_sha: toSha });
+      setConfirmRollback(false);
+      setInfo(r.data);
+      setRequestedDeployId(r.data?.deploy_id || null);
+      setRollbackMsg(`Rollback started — going back to ${String(toSha).slice(0, 7)}.`);
+      if (isActive(r.data?.status) || r.data?.status === "unknown") {
+        startPolling(r.data.deploy_id, runRef.current);
+      }
+    } catch (e) {
+      setConfirmRollback(false);
+      setRollbackMsg(e?.response?.status === 409
+        ? "Rollback failed — deploy history changed. Refresh and try again."
+        : "Rollback failed. Try again?");
+    } finally {
+      setRollbackBusy(false);
+    }
+  }
 
   // One write path for add + edit: saving an existing name replaces its
   // value server-side, so Edit is the same POST with the name locked.
@@ -473,6 +509,11 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const status = info?.status;
   const running = isActive(status);
   const steps = Array.isArray(info?.steps) ? info.steps : [];
+  // Latest deploy ka rollback target: uske baad wala pehla alag Live number.
+  const latestDeploy = history[0] || null;
+  const rollbackTarget = latestDeploy?.status === "live" && latestDeploy?.sha
+    ? history.slice(1).find((d) => d.status === "live" && d.sha && d.sha !== latestDeploy.sha)
+    : null;
 
   return (
     <div className="card" data-testid="aurem-deploy-panel" style={{ padding: 16, marginTop: 16 }}>
@@ -563,6 +604,11 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
       )}
 
 
+      {rollbackMsg && (
+        <p data-testid="aurem-deploy-rollback-result" role="status"
+          style={{ fontSize: 13, marginTop: 10 }}>{rollbackMsg}</p>
+      )}
+
       <div data-testid="aurem-deploy-history" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>
         <div style={{ fontWeight: 600, fontSize: 13 }}>Previous deploys</div>
         {history.length > 0 && (
@@ -638,6 +684,43 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
                   </ul>
                 ) : (
                   <p style={{ color: "var(--text-faint)", margin: "4px 0 0" }}>No step log recorded.</p>
+                )}
+                {i === 0 && rollbackTarget && (
+                  <div style={{ marginTop: 8, borderTop: "1px solid var(--border)", paddingTop: 8 }}>
+                    {!confirmRollback ? (
+                      <button type="button" className="btn-ghost"
+                        data-testid="aurem-deploy-rollback"
+                        style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                        disabled={rollbackBusy || running || unavailable}
+                        onClick={() => setConfirmRollback(true)}>
+                        Rollback to {String(rollbackTarget.sha).slice(0, 7)}
+                      </button>
+                    ) : (
+                      <div data-testid="aurem-deploy-rollback-confirm" role="alertdialog"
+                        aria-label="Confirm rollback" style={{
+                          display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto auto",
+                          alignItems: "center", gap: 8, fontSize: 12,
+                        }}>
+                        <span>Roll back from <code>{String(d.sha).slice(0, 7)}</code> to
+                          previous live <code>{String(rollbackTarget.sha).slice(0, 7)}</code>?
+                          Your live site will change.</span>
+                        <button type="button" className="btn-ghost"
+                          data-testid="aurem-deploy-rollback-cancel"
+                          style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                          disabled={rollbackBusy}
+                          onClick={() => setConfirmRollback(false)}>
+                          Cancel
+                        </button>
+                        <button type="button" className="btn-ghost"
+                          data-testid="aurem-deploy-rollback-yes"
+                          style={{ padding: "4px 10px", fontSize: 11, minHeight: 28 }}
+                          disabled={rollbackBusy}
+                          onClick={() => rollbackLatest(d.sha, rollbackTarget.sha)}>
+                          {rollbackBusy ? "Rolling back…" : "Yes, rollback"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             )}

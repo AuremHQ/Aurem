@@ -567,4 +567,56 @@ describe("AuremDeployPanel", () => {
     expect(toggles[1]).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("aurem-deploy-history-details")).toBeNull();
   });
+
+  it("latest deploy rollback: confirmation first, only then the real rollback starts", async () => {
+    const fromSha = "4a9485ec1a43cc603c3d035c4496edc5a9cdbef6";
+    const toSha = "c5850831234567890abcdef1234567890abcdef1";
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: fromSha, created_at: "2027-01-01T06:31:55Z",
+              steps: [{ name: "health-gate", status: "pass" }] }),
+        rec({ deploy_id: "d2", status: "live", sha: toSha, created_at: "2027-01-01T06:09:37Z",
+              steps: [{ name: "pull", status: "pass" }] }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    api.post.mockResolvedValue({ data: rec({ deploy_id: "dep_rb", status: "queued", sha: toSha }) });
+    await mount();
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-history-toggle")[0]);
+    // Rollback sirf latest deploy par hai.
+    expect(screen.getAllByTestId("aurem-deploy-rollback")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback"));
+    // Confirmation gate: abhi tak koi rollback request nahi gayi.
+    expect(api.post).not.toHaveBeenCalled();
+    const confirmBox = screen.getByTestId("aurem-deploy-rollback-confirm");
+    expect(confirmBox).toHaveTextContent(/4a9485e/);
+    expect(confirmBox).toHaveTextContent(/c585083/);
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback-cancel"));
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("aurem-deploy-rollback-confirm")).toBeNull();
+    // Dobara kholo, confirm karo — tab asal rollback pipeline chalegi.
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback"));
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback-yes"));
+    await tick(0);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith("/projects/p_one/rollback",
+      { confirm: true, from_sha: fromSha, to_sha: toSha });
+    expect(screen.getByTestId("aurem-deploy-rollback-result"))
+      .toHaveTextContent(/rollback started/i);
+  });
+
+  it("no rollback button when there is no previous live deploy to go back to", async () => {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: "4a9485ec1a43cc603c3d035c4496edc5a9cdbef6",
+              created_at: "2027-01-01T06:31:55Z" }),
+        rec({ deploy_id: "d2", status: "failed", sha: "cdfc0cc1234567890abcdef1234567890abcdef",
+              created_at: "2026-12-25T15:36:37Z" }),
+      ] } });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    await mount();
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-history-toggle")[0]);
+    expect(screen.queryByTestId("aurem-deploy-rollback")).toBeNull();
+  });
 });
