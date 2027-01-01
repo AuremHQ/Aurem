@@ -12,7 +12,7 @@ import { Globe, ShieldCheck } from "lucide-react";
 import Shell, { PageHeader } from "../components/Shell";
 import RailShell from "../components/nav/RailShell";
 
-export const HOSTING_PLATFORM_PROJECTS_URL =
+const HOSTING_PLATFORM_PROJECTS_URL =
   "https://www.deploy.auremcto.com/app/projects.html";
 
 export default function Domain() {

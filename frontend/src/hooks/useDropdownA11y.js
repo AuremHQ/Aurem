@@ -30,7 +30,7 @@
  */
 import { useState, useCallback, useEffect } from "react";
 
-export function useDropdownA11y({
+function useDropdownA11y({
   items,
   isOpen,
   onSelect,

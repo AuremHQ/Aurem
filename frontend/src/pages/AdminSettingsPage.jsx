@@ -18,7 +18,7 @@ import AuremAdminPanel from "../components/AuremAdminPanel";
 import AdminThinkingHints from "../components/AdminThinkingHints";
 import TwoFactorCard from "../components/TwoFactorCard";
 import { sanitizeErrorMessage } from "../lib/sanitizeError";
-import { Card, Badge } from "./Admin";
+import { Card, Badge } from "./admin/shared";
 
 export default function AdminSettingsPage() {
   const [s, setS] = useState(null);
