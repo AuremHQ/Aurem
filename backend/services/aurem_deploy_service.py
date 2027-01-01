@@ -759,3 +759,24 @@ async def delete_secret(db, project: dict, key: str) -> list[str]:
     dpid = await _require_linked(db, project)
     await client.delete_project_env(dpid, key)
     return await list_secret_keys(db, project)
+
+
+async def reveal_secret(db, project: dict, key: str) -> str | None:
+    """The saved value for ONE key, for the project owner only.
+
+    The router authenticates, proves ownership, requires write
+    permission and rate-limits before calling this; the value is
+    returned once with no-store and is never logged here. Returns
+    None when the project is unlinked or the key does not exist, so
+    missing and not-yours look the same. Every other secret stays
+    hidden: only the exact requested key's value leaves.
+    """
+    dpid = await ensure_linked(db, project, create=False)
+    if not dpid:
+        return None
+    rows = await client.list_project_env(dpid)
+    for row in rows:
+        if isinstance(row, dict) and row.get("key") == key:
+            value = row.get("value")
+            return value if isinstance(value, str) else None
+    return None

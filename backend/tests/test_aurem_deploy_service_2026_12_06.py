@@ -822,3 +822,27 @@ def test_availability_reason_is_one_coarse_word():
     assert snap(doc={"api_key_enc": "ciphertext"}, env_key="k", stored_key=None,
                 enabled=False)["reason"] == "disabled"
     assert snap(env_key="", stored_key="stored", enabled=True)["reason"] == "available"
+
+
+async def test_reveal_secret_returns_only_the_requested_key(db, dep, monkeypatch):
+    dep.projects.append(dict(_SPG_ROW))
+
+    async def fake_env(project_id):
+        assert project_id == "dp_spg"
+        return [{"key": "DATABASE_URL", "value": "db-value"},
+                {"key": "API_KEY", "value": "api-value"}]
+
+    monkeypatch.setattr(client, "list_project_env", fake_env)
+    p = await _spg_project(db)
+    assert await svc.reveal_secret(db, p, "API_KEY") == "api-value"
+    assert await svc.reveal_secret(db, p, "MISSING") is None
+
+
+async def test_reveal_secret_unlinked_project_reveals_nothing(db, dep, monkeypatch):
+    async def must_not_call(project_id):
+        raise AssertionError("deployer read called for an unlinked project")
+
+    monkeypatch.setattr(client, "list_project_env", must_not_call)
+    p = await _project(db)
+    assert await svc.reveal_secret(db, p, "API_KEY") is None
+    assert dep.created == []
