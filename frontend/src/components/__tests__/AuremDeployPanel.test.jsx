@@ -122,43 +122,60 @@ describe("AuremDeployPanel", () => {
     expect(document.body.textContent).not.toContain("s3cr3t");
   });
 
-  it("secrets rows aligned, edit+save replaces value, eye toggles typed value only", async () => {
+  it("secrets: eye reveals saved token, Edit loads real value and becomes Save, Remove is gated", async () => {
     api.get.mockImplementation((url) => {
       if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [] } });
       if (url.endsWith("/secrets")) return Promise.resolve({ data: { ok: true, keys: ["A", "JWT_REFRESH_SECRET"] } });
       return Promise.reject(new Error("unexpected " + url));
     });
-    api.post.mockResolvedValue({ data: { ok: true, keys: ["A", "JWT_REFRESH_SECRET"] } });
+    api.post.mockImplementation((url, body) => {
+      if (url.endsWith("/reveal")) return Promise.resolve({ data: { ok: true, key: "JWT_REFRESH_SECRET", value: "old-token" } });
+      return Promise.resolve({ data: { ok: true, keys: ["A", "JWT_REFRESH_SECRET"] } });
+    });
+    api.delete = vi.fn().mockResolvedValue({ data: { ok: true, keys: ["A"] } });
     await mount();
     const rows = screen.getAllByTestId("aurem-deploy-secret-row");
     expect(rows).toHaveLength(2);
-    // Same grid on every row: actions land in the same column whatever the name length.
     for (const r of rows) {
       expect(r.style.display).toBe("grid");
       expect(r.style.gridTemplateColumns).toContain("minmax(0, 1fr)");
     }
-    expect(screen.getAllByTestId("aurem-deploy-secret-edit")).toHaveLength(2);
-    expect(screen.getAllByTestId("aurem-deploy-secret-delete")).toHaveLength(2);
-    // Eye on the add form toggles the typed value, nothing stored is revealed.
-    const addValue = screen.getByTestId("aurem-deploy-secret-value");
-    expect(addValue.type).toBe("password");
-    fireEvent.click(screen.getByTestId("aurem-deploy-secret-value-eye"));
-    expect(addValue.type).toBe("text");
-    fireEvent.click(screen.getByTestId("aurem-deploy-secret-value-eye"));
-    expect(addValue.type).toBe("password");
-    // Edit opens an inline aligned editor; save replaces that key's value.
+    expect(document.body.textContent).not.toContain("old-token");
+    // Eye shows the saved token for that key only; eye again hides it.
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-secret-eye")[1]);
+    await tick(0);
+    expect(api.post).toHaveBeenCalledWith("/projects/p_one/secrets/JWT_REFRESH_SECRET/reveal");
+    expect(screen.getByTestId("aurem-deploy-secret-revealed")).toHaveTextContent("old-token");
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-secret-eye")[1]);
+    expect(screen.queryByTestId("aurem-deploy-secret-revealed")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("old-token");
+    // Edit loads the REAL saved value, editable; Edit button becomes Save.
     fireEvent.click(screen.getAllByTestId("aurem-deploy-secret-edit")[1]);
+    await tick(0);
     const editValue = screen.getByTestId("aurem-deploy-secret-edit-value");
+    expect(editValue.value).toBe("old-token");
     expect(editValue.type).toBe("password");
-    fireEvent.change(editValue, { target: { value: "newval" } });
-    fireEvent.click(screen.getByTestId("aurem-deploy-secret-edit-eye"));
-    expect(editValue.type).toBe("text");
-    fireEvent.click(screen.getByTestId("aurem-deploy-secret-edit-save"));
+    const editBtn = screen.getAllByTestId("aurem-deploy-secret-edit")[1];
+    expect(editBtn).toHaveTextContent("Save");
+    fireEvent.change(editValue, { target: { value: "new-token" } });
+    fireEvent.click(editBtn);
     await tick(0);
     expect(api.post).toHaveBeenCalledWith("/projects/p_one/secrets",
-      { key: "JWT_REFRESH_SECRET", value: "newval" });
+      { key: "JWT_REFRESH_SECRET", value: "new-token" });
     expect(screen.queryByTestId("aurem-deploy-secret-edit-value")).not.toBeInTheDocument();
-    expect(document.body.textContent).not.toContain("newval");
+    expect(screen.getAllByTestId("aurem-deploy-secret-edit")[1]).toHaveTextContent("Edit");
+    expect(document.body.textContent).not.toContain("new-token");
+    // Remove is gated: first click only asks, Cancel keeps it, confirm deletes.
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-secret-delete")[1]);
+    expect(api.delete).not.toHaveBeenCalled();
+    expect(screen.getByTestId("aurem-deploy-secret-remove-confirm")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("aurem-deploy-secret-remove-cancel"));
+    expect(api.delete).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("aurem-deploy-secret-remove-confirm")).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-secret-delete")[1]);
+    fireEvent.click(screen.getByTestId("aurem-deploy-secret-remove-yes"));
+    await tick(0);
+    expect(api.delete).toHaveBeenCalledWith("/projects/p_one/secrets/JWT_REFRESH_SECRET");
   });
 
   it("explains and disables the button when deploying is not configured (503)", async () => {

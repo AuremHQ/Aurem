@@ -116,7 +116,8 @@ async def _authorize(authorization: str | None, level: str, project_id: str, *,
     rec = await _owned_deploy(db, account, project_id, deploy_id) if deploy_id is not None else None
     if require_available:
         await _ensure_available(db)
-    limit = DEPLOY_RATE_PER_MIN if kind in ("deploy", "domain-write") else READ_RATE_PER_MIN
+    limit = (DEPLOY_RATE_PER_MIN if kind in ("deploy", "domain-write")
+             else 10 if kind == "secret-reveal" else READ_RATE_PER_MIN)
     if not await check_rate_limit_async(f"aurem-{kind}:{account}:{project_id}", limit):
         raise HTTPException(429, "Too many requests. Try again in a minute.")
     return db, project, rec
@@ -242,7 +243,7 @@ async def verify_domain(project_id: str, domain_id: str,
         raise _to_http(exc) from None
 
 
-# ── project secrets (env vars): write-only, values never returned ───
+# ── project secrets (env vars): hidden by default, owner reveal only ─
 @router.get("/{project_id}/secrets")
 async def list_secrets(project_id: str, authorization: str | None = Header(None)) -> dict:
     db, project, _ = await _authorize(authorization, "read", project_id, kind="read")
@@ -264,6 +265,29 @@ async def set_secret(project_id: str, body: dict = Body(...),
         return {"ok": True, "keys": await svc.set_secret(db, project, key, value)}
     except client.AuremDeployError as exc:
         raise _to_http(exc) from None
+
+
+@router.post("/{project_id}/secrets/{key}/reveal")
+async def reveal_secret(project_id: str, key: str, response: Response,
+                        authorization: str | None = Header(None)) -> dict:
+    """Show the owner their own saved token for one key (eye / Edit).
+
+    Write permission + ownership + a tight rate limit gate this, the
+    answer is no-store, and the value is never logged. Edit saves via
+    POST /secrets, which upserts on the deployer, so the pipeline
+    uses the new token from the next deploy.
+    """
+    db, project, _ = await _authorize(authorization, "write", project_id, kind="secret-reveal")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", key or ""):
+        raise _no_access()
+    try:
+        value = await svc.reveal_secret(db, project, key)
+    except client.AuremDeployError as exc:
+        raise _to_http(exc) from None
+    if value is None:
+        raise _no_access()
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True, "key": key, "value": value}
 
 
 @router.delete("/{project_id}/secrets/{key}")
