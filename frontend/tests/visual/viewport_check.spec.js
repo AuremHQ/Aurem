@@ -271,3 +271,72 @@ test.describe("iPhone visible area (390x844)", () => {
     expect(tab.y + tab.height).toBeLessThanOrEqual(844);
   });
 });
+
+// Phone preview: a side-by-side split left neither chat nor preview usable, so
+// on narrow screens the preview is a full-width sheet over the chat.
+test.describe("Preview on a phone (390x844)", () => {
+  // Phone emulation: overlay scrollbars, like the real device.
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("opens as a full-width bottom sheet, leaves chat full width, and closes", async ({ page }) => {
+    await stubDynamicContent(page);
+    await stubAuthSession(page);
+    // The Preview tab only exists once a repo is connected.
+    await page.route("**/cto/projects/list", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ projects: [{ project_id: "vp-1", name: "demo", github_repo: "me/demo", preview_url: "https://example.com" }] }),
+      })
+    );
+    await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
+    await page.waitForLoadState("load");
+    await page.getByRole("button", { name: /^Preview$/ }).first().click({ timeout: 10000 });
+    const panel = page.getByTestId("preview-panel");
+    await expect(panel).toBeVisible();
+
+    const sheet = await panel.boundingBox();
+    expect(sheet.width).toBe(390);
+    expect(Math.round(sheet.y + sheet.height)).toBe(844);
+    expect(sheet.height).toBeGreaterThan(844 * 0.8);
+    expect(sheet.y).toBeGreaterThan(40); // chat header stays visible behind
+    const chat = await page.getByTestId("chat-panel").boundingBox();
+    const root = await page.getByTestId("chat-root").boundingBox();
+    expect(chat.width).toBe(root.width);
+    await expect(page.locator('[data-testid="ora-guide-mascot-root"]')).toBeHidden();
+
+    const close = page.getByTestId("preview-close");
+    const box = await close.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    const tab = page.getByTestId("preview-tab-0");
+    expect(await tab.evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth)).toBe(true);
+    await close.click();
+    await expect(panel).toBeHidden();
+  });
+});
+
+test.describe("Preview on desktop (1280x800)", () => {
+  test("stays a side-by-side split", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await stubDynamicContent(page);
+    await stubAuthSession(page);
+    await page.route("**/cto/projects/list", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ projects: [{ project_id: "vp-1", name: "demo", github_repo: "me/demo", preview_url: "https://example.com" }] }),
+      })
+    );
+    await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
+    await page.waitForLoadState("load");
+    await page.getByRole("button", { name: /^Preview$/ }).first().click({ timeout: 10000 });
+    // The chat pane animates to 50%, so wait for the split to settle.
+    await expect
+      .poll(async () => {
+        const panel = await page.getByTestId("preview-panel").boundingBox();
+        const chat = await page.getByTestId("chat-panel").boundingBox();
+        return panel.x >= chat.x + chat.width - 1 && Math.abs(panel.width - chat.width) < 5;
+      })
+      .toBe(true);
+  });
+});

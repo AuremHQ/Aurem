@@ -1466,3 +1466,33 @@ table { max-width: 100%; }
   height: 100vh;
   height: 100dvh;
 }
+
+/* Phones: a 50/50 split leaves neither chat nor preview usable, so the
+   preview opens as a bottom sheet over a full-width chat. Same 900px
+   breakpoint as the mobile tab bar. !important beats the inline styles. */
+@media (max-width: 900px) {
+  [data-testid="chat-panel"] { flex: 1 1 auto !important; }
+  [data-testid="preview-panel"] {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1300; /* over the tab bar, under the mobile menu and modals */
+    height: 85vh !important;
+    height: 85dvh !important;
+    border-radius: 16px 16px 0 0;
+    border-top: 1px solid var(--border);
+    box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.5);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* Drop the "live preview" header label so the "Live Site" tab is not cut. */
+  [data-testid="preview-panel"] > div:first-of-type > span { display: none; }
+  [data-testid="preview-close"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* The floating guide would sit on top of the site being previewed. */
+  body:has([data-testid="preview-panel"]) [data-testid="ora-guide-mascot-root"] {
+    display: none;
+  }
+}
