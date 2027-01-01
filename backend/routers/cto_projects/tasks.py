@@ -225,7 +225,7 @@ async def task_brief_preview(
     return await _prepare_brief(db, me, body)
 
 
-getattr(_pkg, "router").add_api_route("/tasks/brief", task_brief_preview, methods=["POST"])
+vars(_pkg)["router"].add_api_route("/tasks/brief", task_brief_preview, methods=["POST"])
 
 
 @router.post("/tasks/submit")
