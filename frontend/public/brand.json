@@ -1,0 +1,20 @@
+{
+  "name": "Ora by Aurem",
+  "company": "Aurem (Polaris Built Inc., Canada)",
+  "tagline": "Build a brand, not just a sale.",
+  "url": "https://auremcto.com/",
+  "logo": "https://auremcto.com/ora-logo.png",
+  "og_image": "https://auremcto.com/og-image.png",
+  "theme_color_existing": "#0A0A0A",
+  "status": "early_product_about_300_users_no_paid_customers_yet",
+  "pricing": [
+    {"plan": "Starter", "price_usd_month": 9, "tokens": 900},
+    {"plan": "Pro", "price_usd_month": 19, "tokens": 1900},
+    {"plan": "Team", "price_usd_month": 49, "tokens": 4900}
+  ],
+  "seo_geo": {"status": "visibility_kit_in_product", "files": ["sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt"]},
+  "crm": {"status": "interest_capture_only", "note": "notify-interest form exists; no full CRM pipeline yet"},
+  "addon_store": {"status": "not_launched_interest_only", "note": "no addon marketplace yet; register interest via contact page"},
+  "contact": "https://auremcto.com/contact",
+  "updated": "2027-01-01"
+}
