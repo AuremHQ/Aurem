@@ -229,6 +229,11 @@ def build_knowledge_context(task_description: str) -> str:
 # ── Phase D — one context builder + ORA_KNOWLEDGE_MODE ─────────────────
 _KNOWLEDGE_MODE_VALUES = ("off", "shadow", "on")
 
+_UNVERIFIED_NOTICE = (
+    "UNVERIFIED: no approved knowledge supports this question. State that "
+    "it cannot be verified from approved knowledge; do not guess."
+)
+
 _UNKNOWN_FACT_RULE = (
     "Use only the provided knowledge and project notes for facts. If "
     "a fact is missing, say it is unknown. Do not invent prices, "
@@ -287,16 +292,28 @@ async def build_answer_context(
     files_used = [name for name, _ in picks]
     knowledge_block = build_knowledge_context(task)
 
+    # L2 RAG gate: the service decides grounded vs UNVERIFIED by score.
+    from services import rag_gate
+    try:
+        verdict = rag_gate.judge(task, rag_gate.rank(task, rag_gate.load_corpus()))
+    except Exception as _e:                                    # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).warning("rag_gate skipped: %r", type(_e).__name__)
+        verdict = None
+
     if mode == "shadow":
         import logging
         logging.getLogger(__name__).info(
-            "ora_brain.knowledge_shadow user_id=%s project_id=%s files=%s",
+            "ora_brain.knowledge_shadow user_id=%s project_id=%s files=%s rag=%s",
             user_id, project_id, files_used,
+            (verdict or {}).get("verdict", "skipped"),
         )
         return "", files_used
 
     # mode == "on"
     parts = []
+    if verdict is not None and verdict["verdict"] == "UNVERIFIED":
+        parts.append(_UNVERIFIED_NOTICE)
     if knowledge_block:
         parts.append(knowledge_block)
 
