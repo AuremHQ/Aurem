@@ -176,10 +176,10 @@ export function ConfirmationDialog({ subject, consequence, confirmLabel, onConfi
   </div>);
 }
 
-export function TimeoutState({ referenceId, onCheckStatus }) {
+export function TimeoutState({ referenceId, onCheckStatus, isPayment = false }) {
   return (<section className="ora-ui-card" data-testid="ora-timeout-state" role="alert">
-    <h2 className="ora-ui-title">This request timed out</h2>
-    <p className="ora-ui-text">Please do not try to pay again yet — you could be charged twice. Check the status of this request first{referenceId ? " (reference " + referenceId + ")" : ""}.</p>
+    <h2 className="ora-ui-title">This took too long</h2>
+    <p className="ora-ui-text">{isPayment ? "Please do not try to pay again yet — you could be charged twice. Check the status of this request first" : "ORA stopped waiting for an answer. Nothing was changed. You can try again"}{referenceId ? " (reference " + referenceId + ")" : ""}.</p>
     {onCheckStatus && <button type="button" className="ora-ui-btn" onClick={onCheckStatus}>Check status</button>}
   </section>);
 }
@@ -207,7 +207,7 @@ export function FileTransferList({ files = [], onCancel, onRetry }) {
     {files.map((f) => (<div key={f.id} style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 12 }}>
       {f.thumb && <img src={f.thumb} alt={""} width="48" height="48" style={{ borderRadius: 8, objectFit: "cover" }} />} 
       <div style={{ flex: 1 }}>
-        <div style={{ fontSize: 14, fontWeight: 700 }}>{f.name} — {f.percent}% — {formatBytes(f.size)}</div>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>{f.name}{f.status === "uploading" ? " — sending file…" : ""}{f.size ? " — " + formatBytes(f.size) : ""}</div>
         <div className="ora-ui-progress" role="progressbar" aria-valuenow={f.percent} aria-valuemin={0} aria-valuemax={100} aria-label={f.name}><div style={{ width: f.percent + "%" }} /></div>
         {f.status === "failed" && <span className="ora-ui-error-text">Upload failed. You can retry this file.</span>}
       </div>

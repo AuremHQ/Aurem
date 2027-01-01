@@ -4367,7 +4367,8 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
     const stepList = steps.length ? steps : bullets;
     if (stepList.length) {
       stepList.forEach((s, i) => {
-        const line = typeof s === "string" ? s : (s?.text || s?.title || JSON.stringify(s));
+        const rawLine = typeof s === "string" ? s : (s?.text || s?.title || JSON.stringify(s));
+        const line = String(rawLine).replace(/^\s*\d+[.)]\s+/, "");
         out += `${i + 1}. ${line}\n`;
       });
       out += "\n";
@@ -6192,6 +6193,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
             onApprove={handleApprovePlan}
             onCancel={handleCancelPlan}
             expiresAt={loopExpiresAt}
+            readOnly={!((loopPlan?.files_to_change || loopPlan?.files || []).length)}
           />
         </div>
       )}
