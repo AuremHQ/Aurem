@@ -1,0 +1,17 @@
+{
+  "case_template": {
+    "approved_at": "<YYYY-MM-DD>",
+    "approved_by": "<insaan ka naam>",
+    "cost_budget_usd": 0.5,
+    "expected": "<sahi natija, insaan tay kare>",
+    "human_approved": false,
+    "id": "case-01",
+    "task": "<asal user kaam, jaisa user bolega>",
+    "time_budget_s": 300
+  },
+  "cases": [],
+  "rule": "50 asal kaam + sahi jawab INSAAN likhega aur approve karega. Bot apna paper nahi likhe. Jab tak cases khaali hain, eval verdict NOT_MEASURED hai, koi pass number nahi.",
+  "seed_version": "0.1.0-empty",
+  "status": "AWAITING_HUMAN_SEED",
+  "target_cases": 50
+}
