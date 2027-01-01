@@ -1,161 +1,69 @@
-/**
- * frontend/src/pages/NotFound.jsx
- *
- * Iter 388o — Bug 10 fix.  Previously `<Route path="*">` redirected
- * silently to `/` — SEO-hostile (Google indexed the homepage under
- * every broken URL) and UX-hostile (a founder clicking a stale link
- * couldn't tell the link was broken).  This page renders a proper
- * 404 experience in the SPA and injects `noindex` for crawlers so
- * search engines drop the URL from their index instead of caching
- * whatever homepage content loaded.
- *
- * SPA caveat: React cannot set a real HTTP 404 status from client
- * code — that would need SSR or edge middleware.  What we CAN do:
- * emit `noindex,follow`, keep the URL untouched (no auto-redirect),
- * and give the user a clear way back.  If prod SEO ever demands a
- * true 404 status, the fix belongs in the Vercel/CDN layer, not
- * here.
- */
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+
+export function RickshawGame() {
+  const [lane, setLane] = useState(1);
+  const [passenger, setPassenger] = useState(0);
+  const [score, setScore] = useState(0);
+  const [seconds, setSeconds] = useState(30);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    if (!playing || seconds <= 0) return;
+    const id = setInterval(() => setSeconds((s) => Math.max(0, s - 1)), 1000);
+    return () => clearInterval(id);
+  }, [playing, seconds]);
+  useEffect(() => { if (seconds === 0) setPlaying(false); }, [seconds]);
+  const move = (d) => setLane((l) => Math.min(2, Math.max(0, l + d)));
+  const collect = () => {
+    if (!playing) return;
+    if (lane === passenger) {
+      setScore((s) => s + 1);
+      setPassenger((p) => (p + 1 + Math.floor(Math.random() * 2)) % 3);
+    }
+  };
+  const start = () => { setScore(0); setSeconds(30); setLane(1); setPassenger(0); setPlaying(true); };
+  return (
+    <section aria-label="Rickshaw 404 game" data-testid="rickshaw-404-game" style={{ maxWidth: 560, margin: "24px auto", textAlign: "center" }}>
+      <p data-testid="rickshaw-score">Passengers: {score} · Time: {seconds}s</p>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, minHeight: 150 }}>
+        {[0, 1, 2].map((i) => (
+          <div key={i} data-testid={`rickshaw-lane-${i}`} style={{ borderTop: "4px dashed currentColor", paddingTop: 12, opacity: lane === i ? 1 : 0.55 }}>
+            <div aria-hidden="true" style={{ fontSize: 34 }}>{passenger === i ? "🧍" : "·"}</div>
+            <div aria-hidden="true" style={{ fontSize: 44 }}>{lane === i ? "🛺" : ""}</div>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+        <button type="button" onClick={() => move(-1)}>← Left</button>
+        <button type="button" onClick={collect} disabled={!playing}>Pick up</button>
+        <button type="button" onClick={() => move(1)}>Right →</button>
+        <button type="button" onClick={start}>{playing ? "Restart" : "Start game"}</button>
+      </div>
+      <p>Move the rickshaw to the passenger lane, then pick them up. 30 seconds.</p>
+      <p><Link to="/" data-testid="not-found-home-link">Back to home</Link></p>
+    </section>
+  );
+}
 
 export default function NotFound() {
   const location = useLocation();
-
   useEffect(() => {
     const prevTitle = document.title;
     document.title = "404 · Page not found — AUREM";
-
-    // The site's index.html ships a permissive `<meta name="robots"
-    // content="index, follow, …">` tag.  If we only APPEND a new
-    // `noindex` meta, most crawlers respect the most-restrictive of
-    // the two — but a couple (older Bing, sitemap tools) read only
-    // the FIRST match.  Safest: mutate the existing tag in place,
-    // then restore it on unmount so navigating away from the 404
-    // doesn't leave the rest of the SPA marked `noindex`.
     const meta = document.querySelector('meta[name="robots"]');
     const prevContent = meta ? meta.getAttribute("content") : null;
     let injected = null;
-    if (meta) {
-      meta.setAttribute("content", "noindex, follow");
-    } else {
-      injected = document.createElement("meta");
-      injected.name = "robots";
-      injected.content = "noindex, follow";
-      document.head.appendChild(injected);
-    }
-
-    return () => {
-      document.title = prevTitle;
-      if (meta && prevContent !== null) {
-        meta.setAttribute("content", prevContent);
-      } else if (meta && prevContent === null) {
-        meta.removeAttribute("content");
-      }
-      if (injected && injected.parentNode) {
-        injected.parentNode.removeChild(injected);
-      }
-    };
+    if (meta) meta.setAttribute("content", "noindex, follow");
+    else { injected = document.createElement("meta"); injected.name = "robots"; injected.content = "noindex, follow"; document.head.appendChild(injected); }
+    return () => { document.title = prevTitle; if (meta && prevContent !== null) meta.setAttribute("content", prevContent); if (injected && injected.parentNode) injected.parentNode.removeChild(injected); };
   }, []);
-
   return (
-    <main
-      data-testid="not-found-page"
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "var(--bg, #0b0b12)",
-        color: "var(--text, #eaeaea)",
-        padding: "48px 24px",
-        fontFamily: "'JetBrains Mono', monospace",
-      }}
-    >
-      <div style={{ maxWidth: 520, width: "100%" }}>
-        <div
-          style={{
-            fontSize: 72,
-            fontWeight: 900,
-            letterSpacing: "-0.03em",
-            lineHeight: 1,
-            marginBottom: 12,
-            color: "var(--warning, #f5a524)",
-          }}
-        >
-          404
-        </div>
-        <h1
-          style={{
-            fontSize: 24,
-            fontWeight: 700,
-            margin: "0 0 12px",
-            letterSpacing: "-0.01em",
-          }}
-        >
-          Page not found
-        </h1>
-        <p
-          style={{
-            fontSize: 14,
-            opacity: 0.72,
-            margin: "0 0 24px",
-            lineHeight: 1.55,
-          }}
-        >
-          The URL{" "}
-          <code
-            data-testid="not-found-path"
-            style={{
-              background: "rgba(255,255,255,0.06)",
-              padding: "2px 6px",
-              borderRadius: 4,
-              fontSize: 13,
-            }}
-          >
-            {location.pathname}
-          </code>{" "}
-          doesn&apos;t match any page on AUREM. Either the link is stale or
-          the page moved. Nothing broken on your end.
-        </p>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <Link
-            to="/"
-            data-testid="not-found-home-link"
-            style={{
-              display: "inline-block",
-              padding: "10px 18px",
-              background: "var(--accent, #ff6b35)",
-              color: "#fff",
-              borderRadius: 6,
-              textDecoration: "none",
-              fontSize: 13,
-              fontWeight: 700,
-              letterSpacing: "0.02em",
-            }}
-          >
-            Back to home
-          </Link>
-          <Link
-            to="/dashboard"
-            data-testid="not-found-dashboard-link"
-            style={{
-              display: "inline-block",
-              padding: "10px 18px",
-              background: "transparent",
-              color: "var(--text, #eaeaea)",
-              border: "1px solid rgba(255,255,255,0.15)",
-              borderRadius: 6,
-              textDecoration: "none",
-              fontSize: 13,
-              fontWeight: 700,
-              letterSpacing: "0.02em",
-            }}
-          >
-            Open dashboard
-          </Link>
-        </div>
-      </div>
+    <main data-testid="not-found-page" style={{ minHeight: "100vh", background: "var(--bg, #0b0b12)", color: "var(--text, #eaeaea)", padding: "48px 24px", fontFamily: "'JetBrains Mono', monospace", textAlign: "center" }}>
+      <div style={{ fontSize: 72, fontWeight: 900, color: "var(--warning, #f5a524)" }}>404</div>
+      <h1>Wrong turn. The rickshaw is here.</h1>
+      <p>The URL <code data-testid="not-found-path">{location.pathname}</code> does not match any page on AUREM.</p>
+      <RickshawGame />
+      <p><Link to="/dashboard" data-testid="not-found-dashboard-link">Open dashboard</Link></p>
     </main>
   );
 }
