@@ -158,6 +158,10 @@ def test_github_read_tools_in_schema_and_dispatch():
 # ── 2. allowlist pin ────────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_execute_tool_allowlist_pins_new_args(db, monkeypatch):
+    # 2026-12-31 (Gap 2, Teji's order "chup-chaap strip mana"): an
+    # unknown arg such as `junk` used to be silently dropped and the
+    # call still ran. It is now rejected loudly (invalid_tool_args) and
+    # the tool is NOT run. The valid-arg pins below are unchanged.
     seen = {}
 
     async def _fake_call(name, args, ctx):
@@ -168,21 +172,32 @@ async def test_execute_tool_allowlist_pins_new_args(db, monkeypatch):
     ctx = _turn_ctx()
     await tools.execute_tool(
         db, "github_search",
-        {"pattern": "foo", "ext": ".py", "max": 5, "junk": 1},
+        {"pattern": "foo", "ext": ".py", "max": 5},
         local_ctx=ctx)
     assert seen["search_repo"] == {"pattern": "foo", "ext": ".py", "max": 5}
     await tools.execute_tool(
-        db, "github_commit_diff", {"sha": "abc", "junk": 1}, local_ctx=ctx)
+        db, "github_commit_diff", {"sha": "abc"}, local_ctx=ctx)
     assert seen["get_commit_diff"] == {"sha": "abc"}
     await tools.execute_tool(
         db, "github_search_concept",
-        {"query": "auth", "language": "python", "junk": 1}, local_ctx=ctx)
+        {"query": "auth", "language": "python"}, local_ctx=ctx)
     assert seen["semantic_search_repo"] == {"query": "auth",
                                             "language": "python"}
     await tools.execute_tool(
         db, "github_read_file",
-        {"path": "x.py", "lines": [1, 2], "junk": 1}, local_ctx=ctx)
+        {"path": "x.py", "lines": [1, 2]}, local_ctx=ctx)
     assert seen["read_repo_file"] == {"path": "x.py", "lines": [1, 2]}
+
+    seen.clear()
+    for name, args in (
+            ("github_search", {"pattern": "foo", "junk": 1}),
+            ("github_commit_diff", {"sha": "abc", "junk": 1}),
+            ("github_search_concept", {"query": "auth", "junk": 1}),
+            ("github_read_file", {"path": "x.py", "junk": 1})):
+        res = await tools.execute_tool(db, name, args, local_ctx=ctx)
+        assert res["error"] == "invalid_tool_args", name
+        assert res["problems"] == ["unknown_arg:junk"], name
+    assert seen == {}
 
 
 # ── 3. no-bin_ctx refusal ───────────────────────────────────────────

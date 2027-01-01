@@ -34,6 +34,16 @@ _EMPTY_REPLY_RETRY = (
     "now in plain text."
 )
 
+
+def _tool_result_summary(tool_result) -> str:
+    """One-line text for the user-facing `tool_result` event. A call that
+    was blocked for bad input shows a plain sentence, never the raw
+    result dict (which carries internal problem codes)."""
+    if isinstance(tool_result, dict) and tool_result.get("error") == "invalid_tool_args":
+        return ("One step was blocked because its input was invalid. "
+                "ORA will retry with corrected input.")
+    return str(tool_result)[:300]
+
 def _today_line(user_tz: Optional[str] = None, now_utc=None) -> str:
     """Server-side date/time line, computed fresh from the real clock
     on EVERY turn (F1). The model has no built-in clock, so this line
@@ -595,7 +605,7 @@ async def _run_turn_impl(db, *, admin_id: str, session: dict, user_message: str,
                 _browser_available = (tool_result.get("browser_available")
                                        if isinstance(tool_result, dict) else None)
                 yield {"type": "tool_result", "name": call["name"],
-                       "summary": str(tool_result)[:300],
+                       "summary": _tool_result_summary(tool_result),
                        "browser_available": _browser_available}
             # 2026-11-25 audit Part IX F(c3): valid JSON, not a Python
             # repr — same fix as the assistant-side json.dumps above

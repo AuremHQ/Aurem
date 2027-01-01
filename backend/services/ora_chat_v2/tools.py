@@ -166,6 +166,75 @@ TOOL_SCHEMAS = [
 
 _KNOWN_TOOLS = {s["function"]["name"] for s in TOOL_SCHEMAS}
 
+# Gap 2 (2026-12-31) — model-supplied args are checked against the tool's
+# own schema and a bad call is REJECTED loudly, never trimmed to "what
+# fits". `days` is left to the tools' own `_validated_days`, which already
+# rejects loudly with its own `invalid_days` error.
+_SCHEMA_BY_NAME = {s["function"]["name"]: s["function"].get("parameters") or {}
+                   for s in TOOL_SCHEMAS}
+_SELF_VALIDATED = {("get_alerts", "days"), ("get_funnel_stats", "days"),
+                   ("get_recent_loop_failures", "days")}
+_KEY_LOG_MAX = 64
+
+
+def _safe_key(key) -> str:
+    """Key names only ever appear in problems/logs: cap length and drop
+    control characters so a hostile key cannot forge a log line."""
+    return "".join(c if c.isprintable() else "?" for c in str(key))[:_KEY_LOG_MAX]
+
+
+def _type_ok(value, spec: dict) -> bool:
+    t = spec.get("type")
+    if t == "string":
+        return isinstance(value, str)
+    if t == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if t == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if t == "boolean":
+        return isinstance(value, bool)
+    if t == "object":
+        return isinstance(value, dict)
+    if t == "array":
+        if not isinstance(value, list):
+            return False
+        item = spec.get("items")
+        return all(_type_ok(v, item) for v in value) if isinstance(item, dict) else True
+    return True
+
+
+def validate_tool_args(name: str, args) -> list[str]:
+    """Return a sorted list of problems; an empty list means the call may
+    run. Problems name argument KEYS only, never values."""
+    schema = _SCHEMA_BY_NAME.get(name)
+    if schema is None:
+        return ["unknown_tool"]
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        return ["args_not_object"]
+    props = schema.get("properties") or {}
+    required = set(schema.get("required") or [])
+    problems: list[str] = []
+    for key in args:
+        if key not in props:
+            problems.append(f"unknown_arg:{_safe_key(key)}")
+    for key in required:
+        val = args.get(key)
+        if val is None or (isinstance(val, str) and not val.strip()):
+            problems.append(f"missing_required:{key}")
+    for key, spec in props.items():
+        if key not in args or (name, key) in _SELF_VALIDATED:
+            continue
+        val = args[key]
+        if val is None:  # null on an optional arg == omitted
+            continue
+        if key in required and isinstance(val, str) and not val.strip():
+            continue  # already reported as missing_required
+        if not _type_ok(val, spec):
+            problems.append(f"wrong_type:{key}")
+    return sorted(problems)
+
 # Part XIV (a1/a2/a3) — shared `days` validation. The three windowed
 # tools used to do `int(days or 7)` with no type or bounds check:
 # days=10**30 overflowed timedelta in get_alerts, silently widened
@@ -485,12 +554,24 @@ async def execute_tool(db, name: str, args: dict, *, user_id: str = "",
     `local_ctx` is the turn's repo scope (bin_ctx + fresh
     scope_files), threaded in by the engine. Only the github_* reads
     receive it; the 12 existing tools ignore it. The kwargs
-    allowlist below is the ONLY path model args take — a name
-    missing here is silently dropped, so every new tool arg must be
-    listed (pinned by test_ora_chat_v2_github.py)."""
+    allowlist below is the ONLY path model args take. Args are first
+    checked against the tool's schema by `validate_tool_args`: an
+    unknown, missing or wrong-typed arg rejects the whole call loudly
+    (`invalid_tool_args`) instead of being dropped, so every new tool
+    arg must be in its schema AND listed below."""
     if name not in _KNOWN_TOOLS:
         logger.warning("ora_chat_v2: rejected undefined tool call: %s", name)
         return {"error": "undefined_tool", "name": name}
+    problems = validate_tool_args(name, args)
+    if problems:
+        logger.warning(
+            "ora_chat_v2: invalid_tool_args tool=%s problems=%s "
+            "(tool not run; values never logged)", name, problems[:20])
+        return {"error": "invalid_tool_args", "tool": name,
+                "problems": problems,
+                "detail": (f"Tool '{name}' was not run: "
+                           f"{'; '.join(problems[:10])}. Fix the arguments "
+                           "and call it again.")}
     fn = _DISPATCH[name]
     try:
         kwargs = {k: v for k, v in (args or {}).items()
