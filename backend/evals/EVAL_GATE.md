@@ -30,7 +30,7 @@
    `duration_s`, `cost_usd`; upar `commit`, `seed_sha256`).
 4. Baseline pin karo: `make_baseline_record(seed, score_points=<asal>,
    commit=<sha>, run_id=<run>)` ka output `baseline.json` me rakho.
-5. Phir `.github/workflows/eval-gate.yml` me `--allow-not-measured` hata
+5. Phir neeche wali workflow lagao, usme `--allow-not-measured` hata
    kar results ke saath chalao aur check ko required banao. Tabhi ye asal
    merge gate hai; usse pehle job green = sirf harness controls pass.
 
@@ -51,4 +51,60 @@ python -m evals.gate --allow-not-measured      # abhi NOT_MEASURED, exit 0
 python -m evals.gate                            # NOT_MEASURED, exit 2
 python -m evals.screen_proven                   # SCREEN: NOT MEASURED
 python -m pytest tests/test_eval_gate_screen_proven_dec31.py -q
+```
+
+## CI workflow — abhi WIRED NAHI (permission)
+
+2026-12-31 ko jis GitHub integration se ye PR bana, use workflows
+permission nahi hai (`.github/workflows/eval-gate.yml` push par 403).
+Isliye workflow file is PR me **nahi** hai. Jiske paas permission hai
+(Teji / Claude Code), wo ye exact file `.github/workflows/eval-gate.yml`
+par rakhe. Tab tak gate sirf local/CLI hai, merge-gate WIRED nahi.
+
+```yaml
+# Eval gate harness (Teji 2026-12-31).
+#
+# SACH: shipped seed is EMPTY (human writes the 50 tasks + answers; bot
+# apna paper nahi likhe) and no baseline score is pinned, so the eval
+# verdict is NOT_MEASURED. This job being green proves ONLY the gate
+# controls (fixture Case A/B/C in the tests) — it is NOT an eval pass
+# and NOT screen-proven. Asal screen run merge/deploy bina NOT MEASURED.
+#
+# Jab human seed (50 approved) + pinned baseline aa jaye: results file
+# ke saath `python -m evals.gate --results <file>` bina
+# --allow-not-measured chalao aur is check ko required banao. Tab
+# drop >= 3 FAIL, drop <= 1 PASS, drop == 2 HOLD (merge blocked).
+name: eval-gate
+
+on:
+  pull_request:
+    paths:
+      - "backend/evals/**"
+      - "backend/tests/test_eval_gate_screen_proven_dec31.py"
+      - ".github/workflows/eval-gate.yml"
+  workflow_dispatch:
+
+jobs:
+  eval-gate-harness-not-measured-until-human-seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest (harness controls only)
+        run: python -m pip install --quiet pytest
+      - name: Gate controls - fixture Case A/B/C + screen checklist
+        working-directory: backend
+        run: python -m pytest tests/test_eval_gate_screen_proven_dec31.py -q -p no:cacheprovider
+      - name: Eval verdict (NOT_MEASURED until human seed + pinned baseline)
+        working-directory: backend
+        run: |
+          python -m evals.gate --allow-not-measured
+          echo "::warning::EVAL NOT_MEASURED - seed khaali hai, ye pass nahi hai"
+      - name: Screen verdict (NOT_MEASURED until a real screen run record)
+        working-directory: backend
+        run: |
+          python -m evals.screen_proven --allow-not-measured
+          echo "::warning::SCREEN NOT MEASURED - asal screen run merge/deploy ke baad hoga"
 ```
