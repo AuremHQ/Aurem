@@ -102,6 +102,37 @@ def _data_access(task_text: str, files: Any) -> dict:
             "files_named": len(paths), "source": "task_text+files"}
 
 
+def _owner_of(project: Any) -> Any:
+    """The project's GitHub owner when the project names one, else None."""
+    if not isinstance(project, dict):
+        return None
+    for key in ("github_owner", "owner"):
+        if _is_id(project.get(key)):
+            return project[key]
+    return None
+
+
+def _blockers(data_access: dict, owner: Any) -> list:
+    """Questions, only for a real blocker (write + secrets / no owner)."""
+    questions: list[dict] = []
+    if data_access["mode"] == "write":
+        if data_access["sensitivity"] == "secrets":
+            questions.append(dict(_Q_SECRETS))
+        if owner is None:
+            questions.append(dict(_Q_OWNER))
+    return questions
+
+
+def _roles(who: Any, tier: Any, owner: Any) -> dict:
+    return {
+        "payer": {"who": who, "source": "account", "tier": tier, "auto": True},
+        "doer": {"who": who, "source": "requester", "auto": True},
+        "data_owner": {"who": owner,
+                       "source": "project" if owner else "unknown",
+                       "auto": True},
+    }
+
+
 def build(task_text: Any, user: dict, project: Any, files: Any = None) -> dict:
     """Build the record (pure). Raises ValueError without a user id."""
     if not isinstance(user, dict) or not _is_id(user.get("user_id")):
@@ -110,33 +141,13 @@ def build(task_text: Any, user: dict, project: Any, files: Any = None) -> dict:
     who = user.get("email") if _is_id(user.get("email")) else uid
     tier = user.get("tier") if _is_id(user.get("tier")) else None
     task = _clean_text(task_text)
-
-    owner = None
-    if isinstance(project, dict):
-        for key in ("github_owner", "owner"):
-            if _is_id(project.get(key)):
-                owner = project[key]
-                break
+    owner = _owner_of(project)
     data_access = _data_access(task, files)
-
-    questions: list[dict] = []
-    if data_access["mode"] == "write":
-        if data_access["sensitivity"] == "secrets":
-            questions.append(dict(_Q_SECRETS))
-        if owner is None:
-            questions.append(dict(_Q_OWNER))
-
     return {
-        "roles": {
-            "payer": {"who": who, "source": "account", "tier": tier, "auto": True},
-            "doer": {"who": who, "source": "requester", "auto": True},
-            "data_owner": {"who": owner,
-                           "source": "project" if owner else "unknown",
-                           "auto": True},
-        },
+        "roles": _roles(who, tier, owner),
         "pain": _pain(task),
         "data_access": data_access,
-        "questions": questions,
+        "questions": _blockers(data_access, owner),
         "asked": 0,
         "created_at": time.time(),
     }
