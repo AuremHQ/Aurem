@@ -186,6 +186,17 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
             yield evt
         return
 
+    # Context cap: refuse an over-size assembled prompt BEFORE any
+    # resolution, cap lookup or provider call: zero tokens spent.
+    from services.llm_perf import check_prompt, refusal_text
+    _over = check_prompt([messages, tools])
+    if _over:
+        logger.warning("ora_chat_v2 context_too_large est_tokens=%d limit=%d",
+                       _over["estimated_tokens"], _over["limit"])
+        yield {"type": "error", "error": "context_too_large",
+               "detail": refusal_text(_over), **_over}
+        return
+
     resolved = await _resolve(db, role)
     if not resolved["api_key"]:
         yield {"type": "error", "error": "llm_api_key_missing"}
@@ -249,6 +260,7 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
     # token cap: the reply is cut off mid-sentence, not complete.
     truncated = False
     _t0 = _time.monotonic()
+    _ttft_ms = None            # time to the FIRST output delta, None if none came
     try:
         temperature, top_p = _sampling_params(resolved)
         stream = await client.chat.completions.create(
@@ -276,6 +288,9 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
             if getattr(choice, "finish_reason", None) == "length":
                 truncated = True
             delta = choice.delta
+            if _ttft_ms is None and (getattr(delta, "content", None)
+                                     or getattr(delta, "tool_calls", None)):
+                _ttft_ms = (_time.monotonic() - _t0) * 1000
             if getattr(delta, "content", None):
                 yield {"type": "delta", "content": delta.content}
             for tc in (getattr(delta, "tool_calls", None) or []):
@@ -313,7 +328,7 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
                 resolved["model"], {}, status="failed",
                 error_reason=f"{type(e).__name__}: {str(e)[:200]}",
                 latency_ms=(_time.monotonic() - _t0) * 1000,
-                mode=role,
+                ttft_ms=_ttft_ms, mode=role,
             )
         except Exception as _e:                                # noqa: BLE001
             logger.debug("[silent-catch] llm_client stream-error row log skipped: %r", _e)
@@ -352,9 +367,14 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
             await log_real_usage(
                 resolved["model"], usage, status="ok",
                 latency_ms=(_time.monotonic() - _t0) * 1000,
-                mode=role,
+                ttft_ms=_ttft_ms, mode=role,
             )
         except Exception as e:                                  # noqa: BLE001
             logger.debug("[silent-catch] llm_client usage-row log skipped: %r", e)
         yield {"type": "usage", **usage}
+    if _ttft_ms is not None:
+        from services.llm_perf import slow_ttft_ms
+        if _ttft_ms > slow_ttft_ms():
+            logger.warning("slow_ttft model=%s ttft_ms=%.0f threshold_ms=%.0f",
+                           resolved["model"], _ttft_ms, slow_ttft_ms())
     yield {"type": "done"}
