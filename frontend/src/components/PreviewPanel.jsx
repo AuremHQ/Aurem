@@ -224,6 +224,10 @@ function WhatChangedView({ data, loading, onOpenAllFiles }) {
 export default function PreviewPanel({ blocks, onClose, activeProject, initialViewMode }) {
   const [activeTab, setActiveTab] = useState(0);
   const [viewMode, setViewMode] = useState(initialViewMode || "preview"); // 'preview' | 'code' | 'deploy'
+  // One explicit Deploy-button click = one deployment request for that
+  // exact project. The Aurem Deploy panel consumes it once; merely
+  // opening/reopening the panel never starts a deployment by itself.
+  const [deployRequest, setDeployRequest] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   // 2026-06 · Rule 6 — Live-preview must never be a silent blank.
   // "loading" until the iframe's onLoad fires; a 10s timer flips to
@@ -735,7 +739,14 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
         {activeProject?.project_id && (
           <button
             data-testid="preview-deploy-toggle"
-            onClick={() => setViewMode((v) => (v === "deploy" ? "preview" : "deploy"))}
+            onClick={() => {
+              if (viewMode === "deploy") { setViewMode("preview"); return; }
+              setDeployRequest((prev) => ({
+                id: (prev?.id || 0) + 1,
+                projectId: activeProject.project_id,
+              }));
+              setViewMode("deploy");
+            }}
             className="btn-ghost"
             style={{
               padding: "4px 10px", fontSize: 11, flexShrink: 0,
@@ -860,7 +871,8 @@ export default function PreviewPanel({ blocks, onClose, activeProject, initialVi
           >
             {(deployStatus) => (
               <div style={{ height: "100%", overflowY: "auto", padding: "0 16px 16px" }}>
-                <AuremDeployPanel project={activeProject} deployStatus={deployStatus} />
+                <AuremDeployPanel project={activeProject} deployStatus={deployStatus}
+                  autoDeployRequest={deployRequest} />
               </div>
             )}
           </AuremDeployGate>

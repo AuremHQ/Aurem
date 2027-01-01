@@ -106,7 +106,7 @@ function deployErrorMessage(e) {
   }
 }
 
-export default function AuremDeployPanel({ project, deployStatus }) {
+export default function AuremDeployPanel({ project, deployStatus, autoDeployRequest }) {
   const projectId = project?.project_id;
   const [info, setInfo] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -123,6 +123,10 @@ export default function AuremDeployPanel({ project, deployStatus }) {
   const unavailableReason = statusUnavailableReason || fetchUnavailableReason;
   const unavailable = unavailableReason !== null;
   const [timedOut, setTimedOut] = useState(false);
+  const [loadedFor, setLoadedFor] = useState(null);
+  const [requestedDeployId, setRequestedDeployId] = useState(null);
+  const [startFailed, setStartFailed] = useState(false);
+  const handledRequestRef = useRef(null);
   const [history, setHistory] = useState([]);
   const [secretKeys, setSecretKeys] = useState([]);
   const [secretKeyInput, setSecretKeyInput] = useState("");
@@ -172,6 +176,9 @@ export default function AuremDeployPanel({ project, deployStatus }) {
     setError("");
     setFetchUnavailableReason(null);
     setTimedOut(false);
+    setLoadedFor(null);
+    setRequestedDeployId(null);
+    setStartFailed(false);
     setBusy(false);
     inFlightRef.current = false;
     if (!projectId) return undefined;
@@ -190,6 +197,7 @@ export default function AuremDeployPanel({ project, deployStatus }) {
         if (runRef.current !== run) return;
         if (e?.response?.status === 503) setFetchUnavailableReason((prev) => prev || "unknown");
       }
+      if (runRef.current === run) setLoadedFor(projectId);
       try {
         const r = await api.get(`/projects/${projectId}/domains`);
         if (runRef.current !== run) return;
@@ -221,14 +229,18 @@ export default function AuremDeployPanel({ project, deployStatus }) {
     const run = runRef.current;
     setBusy(true);
     setError("");
+    setStartFailed(false);
+    setRequestedDeployId(null);
     setTimedOut(false);
     try {
       const r = await api.post(`/projects/${projectId}/deploy`);
       if (runRef.current !== run) return;
       setInfo(r.data);
+      setRequestedDeployId(r.data?.deploy_id || null);
       if (isActive(r.data?.status) || r.data?.status === "unknown") startPolling(r.data.deploy_id, run);
     } catch (e) {
       if (runRef.current !== run) return;
+      setStartFailed(true);
       if (e?.response?.status === 503) setFetchUnavailableReason((prev) => prev || "unknown");
       else setError(deployErrorMessage(e));
     } finally {
@@ -236,6 +248,30 @@ export default function AuremDeployPanel({ project, deployStatus }) {
       if (runRef.current === run) setBusy(false);
     }
   }
+
+  // The preview Deploy button sends one request object per click.
+  // Consume it exactly once, only for its own project, and only after
+  // history loads — so an already-running deployment is followed to
+  // its result instead of a duplicate being started. Every user and
+  // enterprise on Aurem Deploy gets this same path; the backend
+  // still enforces ownership, plan and availability on the POST.
+  const deployRef = useRef(deploy);
+  deployRef.current = deploy;
+  useEffect(() => {
+    const req = autoDeployRequest;
+    if (!req || req.projectId !== projectId || loadedFor !== projectId) return;
+    const key = `${projectId}:${req.id}`;
+    if (handledRequestRef.current === key) return;
+    handledRequestRef.current = key;
+    if (unavailable) { setStartFailed(true); return; }
+    if (isActive(info?.status) && info?.deploy_id) {
+      setRequestedDeployId(info.deploy_id);
+      return;
+    }
+    deployRef.current();
+    // info is read once history has loaded (loadedFor gate above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoDeployRequest, projectId, loadedFor, unavailable]);
 
   async function saveSecret() {
     const key = secretKeyInput.trim();
@@ -346,6 +382,25 @@ export default function AuremDeployPanel({ project, deployStatus }) {
         <p data-testid="aurem-deploy-error" role="alert" style={{ fontSize: 12, marginTop: 10, color: "var(--danger, #c0392b)" }}>
           {error}
         </p>
+      )}
+
+      {((requestedDeployId && info?.deploy_id === requestedDeployId
+          && (status === "live" || status === "failed")) || startFailed) && (
+        <div data-testid="aurem-deploy-result" role="status"
+          style={{ fontSize: 13, marginTop: 10 }}>
+          {status === "live" && !startFailed
+            ? "Deployment successfully finished."
+            : "Deployment failed. Try again?"}
+          {!(status === "live" && !startFailed) && (
+            <button type="button" className="btn-ghost"
+              data-testid="aurem-deploy-try-again"
+              style={{ marginLeft: 8, padding: "2px 10px", fontSize: 12 }}
+              disabled={busy || running || unavailable}
+              onClick={deploy}>
+              Try again
+            </button>
+          )}
+        </div>
       )}
 
       {info && (
