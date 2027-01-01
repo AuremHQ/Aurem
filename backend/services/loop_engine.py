@@ -752,6 +752,24 @@ class LoopEngine:
                                "_state": self.state.value},
                       history=self.context.get("auto_replan_history") or [])
 
+    # ── Approve once (2027-01-01) ───────────────────────────────────
+    # One approval covers every retry/replan/ship in the same task
+    # scope. Hard gates (money/delete/public/credentials/security/
+    # scope expansion) still stop. Logic: services/loop_approval_once.
+    def _record_approval_once(self) -> None:
+        from services.loop_approval_once import make_grant
+        plan = self.context.get("plan") or {}
+        self.context["approval_once"] = make_grant(
+            project_id=self.project_id or "",
+            files=plan.get("files_to_change") or [],
+            task=self.context.get("original_request") or self.user_message,
+            approved_at=_iso())
+
+    def _approval_once_decision(self, gate: str, files=None) -> dict:
+        from services.loop_approval_once import decide
+        return decide(self.context.get("approval_once"), gate=gate,
+                      project_id=self.project_id or "", files=files)
+
     async def _apply_auto_replan(self, phase: str, error: str,
                                  decision: dict) -> str:
         from services.loop_auto_replan import (
@@ -1133,11 +1151,18 @@ class LoopEngine:
                 raise ValueError(
                     f"project busy with loop {(existing or {}).get('loop_id')}")
             self.state = LoopState.AWAITING_CONFIRMATION
-            await _persist_session(self.db, self._doc())
-            await self._emit(LoopState.AWAITING_CONFIRMATION, "plan",
-                             message="Plan restored — review and confirm to continue.",
-                             data={"plan": self.context.get("plan"), "revived": True})
-            return
+            _plan_files = (self.context.get("plan") or {}).get(
+                "files_to_change") or []
+            if self._approval_once_decision(
+                    "plan_retry", _plan_files)["action"] != "auto_approve":
+                await _persist_session(self.db, self._doc())
+                await self._emit(
+                    LoopState.AWAITING_CONFIRMATION, "plan",
+                    message="Plan restored — review and confirm to continue.",
+                    data={"plan": self.context.get("plan"), "revived": True})
+                return
+            # Already approved once in this scope: fall through and
+            # continue without asking again.
         if self.state != LoopState.AWAITING_CONFIRMATION:
             raise ValueError(
                 f"cannot confirm in state {self.state.value}",
@@ -1148,6 +1173,8 @@ class LoopEngine:
             await self._emit(LoopState.ABORTED, "plan",
                              message=f"Loop cancelled by user: {feedback}")
             return
+        # Approve once: this approval covers retries in this scope.
+        self._record_approval_once()
         # Iter 212m-117 — Trust-level branching.
         # L1: Plan-only — skip Execute/Verify/Scan/Ship and mark COMPLETED.
         # L2: Standard pipeline with manual Ship gate (default).
@@ -4131,6 +4158,11 @@ class LoopEngine:
             )
             return
 
+        if requires_human_review and self._approval_once_decision(
+                "human_review", list(files_dict.keys()))["action"] == "auto_approve":
+            # Test files were inside the scope the user already
+            # approved once: do not ask again.
+            requires_human_review = False
         if requires_human_review:
             # Force manual review even for L3 — the fixing agent
             # touched a test file, which is exactly what this gate
@@ -4252,9 +4284,15 @@ class LoopEngine:
             "integrity_verdict": _integrity_verdict,
             "vanguard_verdict":  _vanguard_verdict,
         }
-        if self.context.get("trust_level") == "L3":
-            logger.info("[loop %s] L3 auto-ship — skipping manual gate",
-                        self.loop_id)
+        _once = self._approval_once_decision(
+            "ship", list(files_dict.keys()))
+        if self.context.get("trust_level") == "L3" or \
+                _once["action"] == "auto_approve":
+            logger.info("[loop %s] auto-ship — %s", self.loop_id,
+                        "L3" if self.context.get("trust_level") == "L3"
+                        else "approved once for this task scope")
+            self.state = LoopState.PAUSED_FOR_USER
+            await _persist_session(self.db, self._doc())
             await self.confirm_ship(True)
             return
         self.state = LoopState.PAUSED_FOR_USER
