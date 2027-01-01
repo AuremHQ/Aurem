@@ -105,7 +105,7 @@ async def freeze(db,
             # typed store mat karo, audit ke liye error rakho.
             ac_summary = {"invalid": _ac["errors"][:4]}
 
-    row = {
+    row: dict[str, Any] = {
         "loop_id":              loop_id,
         "task_id":              task_id or loop_id,
         "user_id":              user_id,

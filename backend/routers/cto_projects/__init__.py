@@ -61,7 +61,7 @@ from services.cto_projects_helpers import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/cto", tags=["AUREM Projects"])
+router: APIRouter = APIRouter(prefix="/cto", tags=["AUREM Projects"])
 
 # Detect whether `git` binary is available — production containers don't
 # have it (Iter 21). When missing we route to the pure-HTTP GitHub API path.
