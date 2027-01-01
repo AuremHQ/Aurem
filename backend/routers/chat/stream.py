@@ -544,6 +544,7 @@ async def _chat_stream_setup_ora_panel(body, user, extra_sys, _recall_mode, _cou
                                 user_id=user.get("user_id"),
                                 project_id=body.project_id,
                                 k=2,
+                                tenant_id=user.get("tenant_id"),
                             ), timeout=10.0)
                         return _block, _count
                     except Exception as _cre:
