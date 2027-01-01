@@ -51,6 +51,11 @@ class TaskBody(BaseModel):
     branch: str | None = None
     create_branch: bool = True
     base_branch: str | None = None
+    # Scope+cost screen (TASK_BRIEF_ENABLED). The user's own spend
+    # ceiling and their explicit yes to a bigger estimate. Only these
+    # two are client input; the estimate itself is always server-made.
+    max_cost_usd: float | None = None
+    cost_ack: bool = False
 
 
 async def _enqueue_cto_task(
@@ -172,6 +177,57 @@ async def _enqueue_cto_task(
     return {"ok": True, "task_id": task_id, "project_id": proj["project_id"]}
 
 
+async def _prepare_brief(db, me: dict, body: "TaskBody") -> dict:
+    """Server-made scope record + cost estimate for this task (no spend,
+    no row). Shared by POST /tasks/brief and the gate in submit_task."""
+    from services import task_brief as tb
+    scope = tb.build_scope(body.task, body.files)
+    hist = await tb.history_tokens(db, me["user_id"])
+    est = tb.estimate_cost(body.task, body.files, maxx=bool(body.maxx_mode), history_tokens=hist)
+    return {"scope": scope, "estimate": est, "screen": tb.render_screen(scope, est)}
+
+
+def _cost_gate(brief: dict, body: "TaskBody") -> None:
+    """409 (no task row, no wallet hold) when the estimate is above the
+    user's own ceiling or above the default confirm level, unless the
+    user said yes (cost_ack)."""
+    import math
+
+    from services import task_brief as tb
+    est = brief["estimate"]
+    ceiling = body.max_cost_usd
+    if ceiling is not None and (not math.isfinite(ceiling) or ceiling < 0):
+        raise HTTPException(422, "max_cost_usd must be a positive number")
+    limit = ceiling if ceiling is not None else tb.CONFIRM_ABOVE_USD
+    if est["usd"] > limit and not body.cost_ack:
+        raise HTTPException(409, {
+            "error": "cost_cap_confirm_needed",
+            "message": "Estimate aapki hadd se upar hai. Haan bolne par hi kaam shuru hoga.",
+            "screen": brief["screen"], "estimate": est, "limit_usd": limit,
+        })
+
+
+async def task_brief_preview(
+    body: TaskBody,
+    authorization: str = Header(None),
+) -> dict:
+    """Scope + kharcha screen BEFORE the user's yes. Spends nothing,
+    writes nothing. 404 while TASK_BRIEF_ENABLED is off."""
+    from services import task_brief as tb
+    if not tb.enabled():
+        raise HTTPException(404, "Not found")
+    me = await _pkg.current_dev(authorization)
+    db = _pkg.require_db()
+    proj = await db.cto_projects.find_one(
+        {"project_id": body.project_id, "user_id": me["user_id"]}, {"_id": 0, "project_id": 1})
+    if not proj:
+        raise HTTPException(404, "Project not found")
+    return await _prepare_brief(db, me, body)
+
+
+vars(_pkg)["router"].add_api_route("/tasks/brief", task_brief_preview, methods=["POST"])
+
+
 @router.post("/tasks/submit")
 async def submit_task(
     request: Request,
@@ -272,6 +328,16 @@ async def submit_task(
     # the signature-verified Stripe webhook (services/fix_entitlement.py).
     from services.fix_entitlement import assert_fix_entitled
     await assert_fix_entitled(db, me["user_id"])
+
+    # Scope + kharcha pehle (TASK_BRIEF_ENABLED, default OFF): build the
+    # scope record and cost estimate server-side, stop with a 409 when
+    # it is above the user's ceiling and they have not said yes. Runs
+    # before the wallet hold and before any task row exists.
+    _brief: dict | None = None
+    from services import task_brief as _tb
+    if _tb.enabled():
+        _brief = await _prepare_brief(db, me, body)
+        _cost_gate(_brief, body)
 
     # Tier-based feature gate — Maxx mode requires Pro / Team / Founder.
     if body.maxx_mode:
@@ -382,6 +448,8 @@ async def submit_task(
             **({"scope_proposal_id": body._scope_proposal["id"],
                 "session_id": body._scope_proposal["session_id"]} if body._scope_proposal else {}),
             **({"ship_target": ship_target} if ship_target else {}),
+            **({"brief": {"scope": _brief["scope"], "estimate": _brief["estimate"]},
+                "cost_ack": bool(body.cost_ack)} if _brief else {}),
         })
     except Exception:
         from services.wallet import release as _release_wallet_hold
