@@ -1700,14 +1700,18 @@ async def rollback_loop(
                     },
                 }
 
-    await db.loop_sessions.update_one(
-        {"loop_id": loop_id},
+    # Claim in one write: two requests can both pass the checks above, and
+    # each queued job would push its own revert commit.
+    claim = await db.loop_sessions.update_one(
+        {"loop_id": loop_id, "rollback_status": {"$nin": ["queued", "running"]}},
         {"$set": {
             "rollback_status":     "queued",
             "rollback_started_at": time.time(),
             "rollback_commit_sha": full_sha,
         }},
     )
+    if claim.modified_count == 0:
+        raise HTTPException(409, "Rollback already in progress")
 
     from services.loop_rollback import run_rollback_bg
     bg.add_task(

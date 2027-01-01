@@ -308,6 +308,73 @@ def test_regression_iter2027_01a_rollback_allowed_only_when_commit_landed(monkey
     assert err.value.status_code == (code or 409)
 
 
+def _rollback_db(monkeypatch):
+    """Sessions that honour the query filter, so ownership and claims are real."""
+    from unittest.mock import AsyncMock
+
+    from routers import loop as loop_router
+    from services import pat_vault
+    doc = {"loop_id": "l1", "user_id": "u1", "project_id": "p1", "state": "failed",
+           "context": {"commit": {"sha": "abc1234"}}}
+
+    class _Sessions:
+        async def find_one(self, query, *a):
+            await asyncio.sleep(0)
+            ok = query["loop_id"] == doc["loop_id"] and query["user_id"] == doc["user_id"]
+            return dict(doc) if ok else None
+
+        async def update_one(self, query, update):
+            await asyncio.sleep(0)
+            blocked = query.get("rollback_status", {}).get("$nin", [])
+            if doc.get("rollback_status") in blocked:
+                return types.SimpleNamespace(modified_count=0)
+            doc.update(update["$set"])
+            return types.SimpleNamespace(modified_count=1)
+
+    db = types.SimpleNamespace(
+        loop_sessions=_Sessions(),
+        cto_projects=types.SimpleNamespace(find_one=AsyncMock(return_value={"project_id": "p1"})))
+
+    async def fake_dev(auth):
+        return {"user_id": auth.split()[-1]}
+
+    monkeypatch.setattr(loop_router, "current_dev", fake_dev)
+    monkeypatch.setattr(loop_router, "get_db", lambda: db)
+    monkeypatch.setattr(pat_vault, "get_repo_token_or_error",
+                        AsyncMock(return_value=("t", None, None)))
+    return loop_router, doc
+
+
+def _rollback(loop_router, user, tasks):
+    return loop_router.rollback_loop(
+        "l1", loop_router.LoopRollbackBody(confirm="ROLLBACK"), tasks, f"Bearer {user}")
+
+
+def test_regression_iter2027_01a_rollback_is_private(monkeypatch):
+    from fastapi import BackgroundTasks, HTTPException
+    loop_router, doc = _rollback_db(monkeypatch)
+    tasks = BackgroundTasks()
+    with pytest.raises(HTTPException) as err:
+        _run(_rollback(loop_router, "u2", tasks))
+    assert err.value.status_code == 404
+    assert not tasks.tasks and "rollback_status" not in doc
+
+
+def test_regression_iter2027_01a_double_rollback_queues_one_revert(monkeypatch):
+    from fastapi import BackgroundTasks, HTTPException
+    loop_router, _ = _rollback_db(monkeypatch)
+    tasks = BackgroundTasks()
+
+    async def twice():
+        return await asyncio.gather(
+            _rollback(loop_router, "u1", tasks), _rollback(loop_router, "u1", tasks),
+            return_exceptions=True)
+
+    results = _run(twice())
+    assert len(tasks.tasks) == 1
+    assert [r.status_code for r in results if isinstance(r, HTTPException)] == [409]
+
+
 # ── bug 6 — simple modes are enforced by the server, not just relabelled ──
 @pytest.mark.parametrize("bad", ["write", "", {"$ne": None}, ["answer"], 1])
 def test_regression_iter2027_01a_simple_mode_rejects_other_values(bad):
