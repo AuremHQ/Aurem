@@ -1,0 +1,13 @@
+{
+  "status": "NOT_MEASURED",
+  "seed_version": "0.1.0-empty",
+  "seed_sha256": "8be507dad844104c995fd49f672813daf2e524b80b6cf8105fd3385b8b2fca09",
+  "score_points": null,
+  "total_cases": 0,
+  "target_cases": 50,
+  "commit": "6973d9fbdf8083b333b0d0649ebed2f8c23472a2",
+  "run_id": null,
+  "total_duration_s": null,
+  "total_cost_usd": null,
+  "note": "Reference commit only. Koi baseline score nahi hai: pehle insaan 50 case approve kare, phir asal run se score pin hoga. Tab tak NOT_MEASURED."
+}
