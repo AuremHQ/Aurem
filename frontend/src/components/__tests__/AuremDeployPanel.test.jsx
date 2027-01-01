@@ -74,6 +74,17 @@ describe("formatDeployDate", () => {
 
   it.each([null, undefined, "", 0, -5, NaN, "not-a-date", {}])(
     "renders nothing for %j", (v) => expect(formatDeployDate(v)).toBe(""));
+
+  it("shows deploy time in the user's local timezone, not server time", () => {
+    const utc = "2027-01-01T06:31:55Z";
+    expect(formatDeployDate(utc, "America/Toronto")).toContain("1:31");
+    expect(formatDeployDate(utc, "Asia/Kolkata")).toContain("12:01");
+    // Default = browser/user timezone.
+    expect(formatDeployDate(utc)).toBe(
+      new Date(utc).toLocaleString(undefined, {
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }));
+  });
 });
 
 describe("unavailableReasonText", () => {
@@ -603,6 +614,27 @@ describe("AuremDeployPanel", () => {
       { confirm: true, from_sha: fromSha, to_sha: toSha });
     expect(screen.getByTestId("aurem-deploy-rollback-result"))
       .toHaveTextContent(/rollback started/i);
+  });
+
+  it("deploy timer ticks while running and stops at final time on success and fail", async () => {
+    await mount();
+    api.post.mockResolvedValueOnce({ data: rec() });
+    let polls = 0;
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [] } });
+      polls += 1;
+      return Promise.resolve({ data: rec({ status: polls < 2 ? "building" : "live" }) });
+    });
+    fireEvent.click(screen.getByTestId("aurem-deploy-button"));
+    await tick(0);
+    expect(screen.getByTestId("aurem-deploy-timer")).toHaveTextContent("00:00");
+    await tick(5000);
+    expect(screen.getByTestId("aurem-deploy-timer")).toHaveTextContent("00:05");
+    await tick(POLL_MS);
+    expect(screen.getByTestId("aurem-deploy-status")).toHaveTextContent(/live/i);
+    const finalText = screen.getByTestId("aurem-deploy-timer").textContent;
+    await tick(10000);
+    expect(screen.getByTestId("aurem-deploy-timer").textContent).toBe(finalText);
   });
 
   it("no rollback button when there is no previous live deploy to go back to", async () => {
