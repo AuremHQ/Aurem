@@ -692,9 +692,9 @@ function DashboardV2Body() {
   const user = getUser() || {};
 
   return (
-    <div className="ds2-root" data-testid="dashboard-v2-root"
+    <div className="ds2-root aurem-dashboard-root" data-testid="dashboard-v2-root"
       data-theme={effectiveTheme}
-      style={{ height: "100vh", overflow: "hidden" }}>
+      style={{ overflow: "hidden" }}>
       {/* Iter 212m-156 — mobile drawer fade-in keyframes. */}
       <style>{`
         @keyframes ds2-fade-in {

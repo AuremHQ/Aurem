@@ -241,3 +241,33 @@ test.describe("Landscape — phone (812x375)", () => {
     });
   }
 });
+
+// iPhone: the page must stay between the camera and the home bar. Chromium
+// cannot draw a notch or Safari's toolbar, so this pins what iOS reads and
+// guards the tab bar; a real phone is still the proof.
+test.describe("iPhone visible area (390x844)", () => {
+  test("the app does not ask iOS to draw under the camera or home bar", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await stubDynamicContent(page);
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    const meta = await page.evaluate(() => {
+      const read = (name) => document.querySelector(`meta[name="${name}"]`)?.content || "";
+      return { viewport: read("viewport"), statusBar: read("apple-mobile-web-app-status-bar-style") };
+    });
+    expect(meta.viewport).toContain("width=device-width");
+    expect(meta.viewport).not.toContain("viewport-fit=cover");
+    expect(meta.statusBar).toBe("black");
+  });
+
+  test("dashboard fits the screen and the tab bar stays on it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await stubDynamicContent(page);
+    await stubAuthSession(page);
+    await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
+    await page.waitForLoadState("load");
+    const root = await page.getByTestId("dashboard-v2-root").boundingBox();
+    expect(root.height).toBeLessThanOrEqual(844);
+    const tab = await page.getByTestId("mobile-tab-chat").boundingBox();
+    expect(tab.y + tab.height).toBeLessThanOrEqual(844);
+  });
+});
