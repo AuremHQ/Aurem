@@ -228,3 +228,30 @@ def test_a11y_ignores_img_mentioned_inside_html_comments(tmp_path):
     r = _repo(tmp_path)
     (r / "c.html").write_text('<html lang="en"><!-- an <img> goes in body --><body></body></html>')
     assert cs.run(r) == []
+
+
+def _pyproject(r, text):
+    (r / "backend").mkdir(exist_ok=True)
+    (r / "backend" / "pyproject.toml").write_text(text)
+
+
+def test_per_file_ignores_without_metadata_fails(tmp_path):
+    r = _repo(tmp_path)
+    _pyproject(r, '[tool.ruff.lint.per-file-ignores]\n"a.py" = ["F401"]\n')
+    assert any("per-file-ignores" in v for v in cs.run(r))
+
+
+def test_per_file_ignores_with_reason_owner_expiry_passes(tmp_path):
+    r = _repo(tmp_path)
+    _pyproject(r, '[tool.ruff.lint.per-file-ignores]\n'
+                  '# ratchet-ignore: reason=generated owner=teji expiry=2999-01-01\n'
+                  '"a.py" = ["F401"]\n')
+    assert not any("per-file-ignores" in v for v in cs.run(r))
+
+
+def test_per_file_ignores_expired_metadata_fails(tmp_path):
+    r = _repo(tmp_path)
+    _pyproject(r, '[tool.ruff.lint.per-file-ignores]\n'
+                  '# ratchet-ignore: reason=generated owner=teji expiry=2020-01-01\n'
+                  '"a.py" = ["F401"]\n')
+    assert any("per-file-ignores" in v for v in cs.run(r))

@@ -12,20 +12,28 @@ import ratchet
 SCRIPT = Path(__file__).resolve().parents[1] / "ratchet.py"
 
 
+def _base(tmp_path, name="x", count=5):
+    ratchet.write_baseline(name, count, tmp_path, owner="teji",
+                           burn_down_by="2999-01-01")
+
+
 def test_equal_to_baseline_passes(tmp_path):
-    (tmp_path / "x.txt").write_text("5\n")
+    _base(tmp_path)
     ok, _ = ratchet.check_count("x", 5, tmp_path)
     assert ok
 
 
-def test_below_baseline_passes_and_asks_to_lower(tmp_path):
-    (tmp_path / "x.txt").write_text("5\n")
+def test_below_baseline_fails_until_script_lowers_it(tmp_path):
+    _base(tmp_path)
     ok, msg = ratchet.check_count("x", 3, tmp_path)
-    assert ok and "lower" in msg.lower()
+    assert not ok and "--write" in msg
+    ratchet.write_baseline("x", 3, tmp_path)
+    ok, _ = ratchet.check_count("x", 3, tmp_path)
+    assert ok
 
 
 def test_above_baseline_fails(tmp_path):
-    (tmp_path / "x.txt").write_text("5\n")
+    _base(tmp_path)
     ok, msg = ratchet.check_count("x", 6, tmp_path)
     assert not ok and "6" in msg and "5" in msg
 
@@ -87,7 +95,7 @@ def test_audit_malformed_input_fails_closed(tmp_path):
 
 
 def test_cli_exit_codes(tmp_path):
-    (tmp_path / "x.txt").write_text("1\n")
+    _base(tmp_path, count=1)
     r = subprocess.run([sys.executable, "-I", str(SCRIPT), "count", "x", "2",
                         "--dir", str(tmp_path)], capture_output=True, text=True, check=False)
     assert r.returncode == 1
@@ -110,3 +118,54 @@ def test_count_pytest_failed_plus_errors(line, expected):
 def test_count_pytest_no_summary_line_fails_closed():
     with pytest.raises(ValueError):
         ratchet.count_pytest("collected nothing, crashed")
+
+
+def test_write_refuses_increase(tmp_path):
+    _base(tmp_path)
+    with pytest.raises(ValueError):
+        ratchet.write_baseline("x", 6, tmp_path)
+    assert ratchet.check_count("x", 5, tmp_path)[0]
+
+
+def test_write_initial_needs_owner_and_burn_down(tmp_path):
+    with pytest.raises(ValueError):
+        ratchet.write_baseline("x", 5, tmp_path)
+    with pytest.raises(ValueError):
+        ratchet.write_baseline("x", 5, tmp_path, owner="teji",
+                               burn_down_by="not-a-date")
+
+
+def test_legacy_plain_int_baseline_fails_closed(tmp_path):
+    (tmp_path / "x.txt").write_text("5\n")
+    ok, msg = ratchet.check_count("x", 5, tmp_path)
+    assert not ok and "burn_down_by" in msg
+
+
+def test_expired_burn_down_fails(tmp_path):
+    ratchet.write_baseline("x", 5, tmp_path, owner="teji",
+                           burn_down_by="2020-01-01")
+    ok, msg = ratchet.check_count("x", 5, tmp_path)
+    assert not ok and "burn" in msg.lower()
+    # zero findings never expires
+    ratchet.write_baseline("x", 0, tmp_path)
+    assert ratchet.check_count("x", 0, tmp_path)[0]
+
+
+def test_cli_write_lowers_and_refuses_raise(tmp_path):
+    base = [sys.executable, "-I", str(SCRIPT), "count", "x"]
+    r = subprocess.run(base + ["5", "--dir", str(tmp_path), "--write",
+                               "--owner", "teji", "--burn-down-by", "2999-01-01"],
+                       capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = subprocess.run(base + ["6", "--dir", str(tmp_path), "--write"],
+                       capture_output=True, text=True, check=False)
+    assert r.returncode == 1
+    r = subprocess.run(base + ["4", "--dir", str(tmp_path)],
+                       capture_output=True, text=True, check=False)
+    assert r.returncode == 1  # decrease not yet written = FAIL
+    r = subprocess.run(base + ["4", "--dir", str(tmp_path), "--write"],
+                       capture_output=True, text=True, check=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    r = subprocess.run(base + ["4", "--dir", str(tmp_path)],
+                       capture_output=True, text=True, check=False)
+    assert r.returncode == 0

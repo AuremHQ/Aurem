@@ -8,6 +8,7 @@ OWASP/a11y review are enforced by the arch/qa agent roles, not by this script.
 """
 from __future__ import annotations
 
+import datetime
 import re
 import sys
 import tomllib
@@ -87,6 +88,45 @@ def _check_index_links(root: Path, files: list[str]) -> list[str]:
     return out
 
 
+
+_IGNORE_META = re.compile(
+    r"#\s*ratchet-ignore:\s*reason=\S+\s+owner=(\S+)\s+expiry=(\d{4}-\d{2}-\d{2})")
+
+
+def _check_per_file_ignores(root: Path) -> list[str]:
+    """Every ruff per-file-ignores entry needs a reason/owner/expiry note.
+
+    One `# ratchet-ignore: reason=<why> owner=<who> expiry=<YYYY-MM-DD>`
+    comment per entry, expiry not passed — an ignore without an owner and
+    a death date is a permanent hole in the ratchet.
+    """
+    out: list[str] = []
+    today = datetime.date.today()
+    for pat in ("**/pyproject.toml", "**/ruff.toml", "**/.ruff.toml"):
+        for f in sorted(root.glob(pat)):
+            if SKIP_DIRS & set(f.relative_to(root).parts):
+                continue
+            text = _read(f)
+            if not text or "per-file-ignores" not in text:
+                continue
+            rel = f.relative_to(root).as_posix()
+            entries = len(re.findall(r'^\s*"[^"]+"\s*=', text, re.MULTILINE))
+            metas = _IGNORE_META.findall(text)
+            if len(metas) < entries:
+                out.append(f"per-file-ignores in {rel}: {entries} entr"
+                           f"{'y' if entries == 1 else 'ies'}, {len(metas)} "
+                           f"ratchet-ignore reason/owner/expiry note(s)")
+            for _owner, expiry in metas:
+                try:
+                    expired = datetime.date.fromisoformat(expiry) < today
+                except ValueError:
+                    expired = True
+                if expired:
+                    out.append(f"per-file-ignores in {rel}: ratchet-ignore "
+                               f"expiry {expiry} passed")
+    return out
+
+
 def run(root: Path) -> list[str]:
     root = Path(root)
     cfg = tomllib.loads((root / "standards.config").read_text())
@@ -161,6 +201,7 @@ def run(root: Path) -> list[str]:
                     out.append(f"a11y: {rel} <img> without alt")
                     break
     out += _check_index_links(root, cfg.get("index_links", {}).get("files", []))
+    out += _check_per_file_ignores(root)
     return out
 
 
