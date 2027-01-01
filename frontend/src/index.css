@@ -1459,3 +1459,10 @@ table { max-width: 100%; }
   .chip-row { max-width: 100%; }
   .chip-row.chip-row-status { flex-basis: 100%; width: 100%; }
 }
+
+/* 100vh on iOS Safari is taller than what is visible, which pushed the bottom
+   tab bar behind the browser toolbar. 100vh stays as the old-browser fallback. */
+.ds2-root.aurem-dashboard-root {
+  height: 100vh;
+  height: 100dvh;
+}
