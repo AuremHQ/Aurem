@@ -3,7 +3,7 @@
 Branch: fix/critical-reliability-2027-01
 PR: #549 (must remain draft; no merge/deploy)
 Main: untouched
-Last application commit observed: 84c0149b981f45ae9057d2d7a0ebfaafa113993d
+Last application commit observed: 6d92762afad90d1d1f06fbaac91bac762483aeda
 Last CI merge ref: 899c786f9d4674c6852f92571df57ec7473605cb (CI merge ref before latest allowlist cleanup; new run pending)
 Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regression 53330974866.
 
@@ -11,7 +11,7 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 - W1 Backend failure delta triage: IN-PROGRESS — historical 628 failed/15 errors vs 516/16 baseline; latest run 53330980635 backend pytest still running at last observation; no latest artifact report yet.
 - W2 Coverage ratchet: PENDING — NOT MEASURED on current commit.
 - W3 Regression baseline lock: IN-PROGRESS — baseline must not increase; regression library run 53330974866 passed, but full baseline evidence pending.
-- W4 Founder identity source of truth + cross-account denial test: IN-PROGRESS — prior code change d9b040808c295174bc66da3b72f440e45d50b46e; latest tests not yet measured.
+- W4 Founder identity source of truth + cross-account denial test: IN-PROGRESS — `services.usage.is_founder_email` is now the shared identity policy for auth/loop/quota plus feature-window access, user deletion protection, and admin deletion protection. Removed 3 duplicate env-only checks; added 3 consistency tests in `test_regression_founder_identity_source_of_truth.py` (commit 6d92762a). Cross-account legacy-admin denial regression exists in `test_regression_iter2026_45_part2b_r5_fail_closed_ownership.py::TestFixPipelineJobOwnershipFailClosed::test_summary_endpoint_legacy_admin_flag_does_not_bypass_ownership`. Await CI proof.
 - W5 RBAC route audit: IN-PROGRESS — 39 missing routes registered owner-only in 5b72e6f; complete 399-entry route-by-route verification NOT MEASURED.
 - W6 Feature flags + fixed-findings cache review: PENDING — NOT MEASURED.
 - W7 rerunfailures subset twice + plugin crash root cause: PENDING — NOT MEASURED.
@@ -33,6 +33,6 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 - None confirmed yet. No item may be marked BLOCKED without three attempts or an external/upstream blocker diagnosis.
 
 ## Last commit / next action
-- Last branch commit SHA: 84c0149b981f45ae9057d2d7a0ebfaafa113993d
-- Last observed CI run: 53332042311, job 165164639783; mypy 434 vs old baseline 464. CI for baseline update is pending.
-- Next concrete action: fetch latest runs for 84c0149b981f45ae9057d2d7a0ebfaafa113993d; confirm mypy 434 == baseline 434 and obtain backend pytest artifact. Then continue W1 delta triage.
+- Last branch commit SHA: 6d92762afad90d1d1f06fbaac91bac762483aeda
+- Last observed CI: 53332135132 scaffold gates PASS on SHA 076f576 (mypy 434 == baseline 434); CI run 53332127641 backend pytest still running at snapshot, G15 artifact confirms 3 allowlist entries.
+- Next concrete action: fetch latest runs for 6d92762afad90d1d1f06fbaac91bac762483aeda; verify the three founder identity tests, cross-account denial test, backend report, and all gates.
