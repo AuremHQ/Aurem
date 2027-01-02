@@ -3,12 +3,12 @@
 Branch: fix/critical-reliability-2027-01
 PR: #549 (must remain draft; no merge/deploy)
 Main: untouched
-Last application commit observed: 521cca61c556bb60c4372544f71b7791a61136a5
+Last application commit observed: e3bbd5820e03632ac1d9ed86e2ec7f1b34a339b7
 Last CI merge ref: 899c786f9d4674c6852f92571df57ec7473605cb (CI merge ref before latest allowlist cleanup; new run pending)
 Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regression 53330974866.
 
 ## Checklist
-- W1 Backend failure delta triage: IN-PROGRESS — historical 628 failed/15 errors vs 516/16 baseline; latest run 53330980635 backend pytest still running at last observation; no latest artifact report yet.
+- W1 Backend failure delta triage: IN-PROGRESS — baseline artifact run 53294108942 / artifact pytest-results-baseline.zip / pytest_output.txt: 628 failed, 15 errors vs 516/16 baseline. One verified cluster of 39 failures in test_aurem_deploy_admin_2026_12_06.py is category (b): functional tests used legacy adm@x.test + is_admin/tier claims, but policy commit 8aa59e3d0adc15eb7e76df5f69fd7c998305279f intentionally normalizes these claims and requires FOUNDER_EMAILS. Updated that file's non-real_admin_gate fixture to configure adm@x.test as founder; strict gate tests remain unmodified. Evidence in artifact lines 4938-4941 and subsequent failures through this file. Fix/test commit e3bbd5820e03632ac1d9ed86e2ec7f1b34a339b7; await latest pytest artifact for before/after.
 - W2 Coverage ratchet: PENDING — NOT MEASURED on current commit.
 - W3 Regression baseline lock: IN-PROGRESS — baseline must not increase; regression library run 53330974866 passed, but full baseline evidence pending.
 - W4 Founder identity source of truth + cross-account denial test: IN-PROGRESS — `services.usage.is_founder_email` is now the shared identity policy for auth/loop/quota plus feature-window access, user deletion protection, and admin deletion protection. Removed 3 duplicate env-only checks; added 3 consistency tests in `test_regression_founder_identity_source_of_truth.py` (commit 6d92762a). Cross-account legacy-admin denial regression exists in `test_regression_iter2026_45_part2b_r5_fail_closed_ownership.py::TestFixPipelineJobOwnershipFailClosed::test_summary_endpoint_legacy_admin_flag_does_not_bypass_ownership`. Await CI proof.
@@ -34,5 +34,5 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 
 ## Last commit / next action
 - Last branch commit SHA: 6d92762afad90d1d1f06fbaac91bac762483aeda
-- Last observed CI: 53332576377 scaffold gates PASS on SHA a55a7b8; G15 artifact 18479746113 / run 53332127641 confirms exactly 3 entries. Backend pytest run 53332576317 still in progress at snapshot.
-- Next concrete action: fetch latest runs for 521cca61c556bb60c4372544f71b7791a61136a5; verify G15 still passes with tracking issue references, then fetch backend pytest report and triage every delta.
+- Last observed CI: 53332576377 scaffold gates PASS on SHA a55a7b8; G15 artifact 18479746113 / run 53332127641 confirms exactly 3 entries. Backend pytest run 53332576317 was still in progress at last observation.
+- Next concrete action: fetch latest runs for e3bbd5820e03632ac1d9ed86e2ec7f1b34a339b7; verify the 39-test category-(b) cluster moves to green, then obtain full pytest report and continue delta triage.
