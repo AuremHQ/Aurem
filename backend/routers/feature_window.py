@@ -24,11 +24,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/feature-window", tags=["Feature Window"])
 
 
-def _founder_emails() -> set[str]:
-    raw = os.environ.get("FOUNDER_EMAILS", "")
-    return {e.strip().lower() for e in raw.split(",") if e.strip()}
-
-
 async def _safe_count(db, name: str):
     """Return an int count or the string 'UNSURE' on failure — keeps
     the UI honest per founder's rule."""
@@ -44,8 +39,8 @@ async def feature_window_status(
     authorization: Optional[str] = Header(None),
 ) -> dict:
     user = await current_dev(authorization)
-    email = (user.get("email") or "").lower()
-    if email not in _founder_emails():
+    from services.usage import is_founder_email
+    if not is_founder_email(user.get("email")):
         raise HTTPException(403, "Founder-only")
 
     db = get_db()
