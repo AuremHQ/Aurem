@@ -1,8 +1,7 @@
 """Admin settings routes for Aurem Deploy + the user-facing availability check.
 
-Real: FastAPI routing, current_dev (JWT), the admin gate (legacy-compat fixture for most tests,
-the real Admin Team gate for the ones marked real_admin_gate), the settings service, the deploy
-routes and the client. Faked: the deployer (httpx.MockTransport) and Mongo (mongomock).
+Real: FastAPI routing, current_dev (JWT), the configured-founder/Admin Team gate,
+the settings service, deploy routes and client. Faked: deployer and Mongo.
 """
 from __future__ import annotations
 
@@ -30,6 +29,21 @@ SECRET = "admin-test-jwt-secret-xxxxxxxxxxxxxxxxxx"
 KEY = "adk_ADMIN_TYPED_KEY_9876543210abcdef"
 ENV_KEY = "adk_ENV_ONLY_KEY_aaaaaaaaaaaaaaaaaaaa"
 BASE = "/api/aurem-dev/admin/aurem-deploy"
+
+
+@pytest.fixture(autouse=True)
+def _configured_founder_for_functional_tests(request, monkeypatch):
+    # Admin Team S2 policy (commit 8aa59e3d0adc15eb7e76df5f69fd7c998305279f)
+    # intentionally stopped trusting legacy is_admin/tier claims and normalizes
+    # them before the gate. These tests exercise deploy-settings behavior, not
+    # legacy authorization, so give their fixture actor a real configured identity.
+    # Tests marked real_admin_gate deliberately bypass this fixture and retain
+    # their strict checks for is_admin-only denial and configured-founder access.
+    if request.node.get_closest_marker("real_admin_gate"):
+        yield
+        return
+    monkeypatch.setenv("FOUNDER_EMAILS", "adm@x.test")
+    yield
 
 
 def _tok(uid: str, **claims) -> dict:
