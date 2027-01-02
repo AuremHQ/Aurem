@@ -61,8 +61,7 @@ async def export_candidates(authorization: str | None = Header(None)) -> dict:
     founder to review before manually approving anything into
     backend/knowledge/. This endpoint never writes to that directory
     — it only returns the draft."""
-    me = await current_dev(authorization)
-    _require_admin(me)
+    await require_admin(authorization)
     db = require_db()
     draft = await export_anonymized_global_draft(db)
     return {"draft": draft}
