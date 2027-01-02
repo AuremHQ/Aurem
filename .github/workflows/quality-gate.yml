@@ -390,9 +390,9 @@ jobs:
           asyncio.run(reset())
           PY
           # Restore only the deterministic CI fixtures that existed before pass 1.
-          curl -sS -o /dev/null -w "seed signup -> %{http_code}\\n" \\
-            -X POST http://localhost:8001/api/aurem-dev/auth/signup \\
-            -H "Content-Type: application/json" \\
+          curl -sS -o /dev/null -w "seed signup -> %{http_code}\n" \
+            -X POST http://localhost:8001/api/aurem-dev/auth/signup \
+            -H "Content-Type: application/json" \
             -d '{"email":"test@aurem.dev","password":"AuremTest2026!","name":"CI Founder"}' || true
           python scripts/seed_regression_patterns.py
       - name: Rerun-safety audit — previously retried subset, pass 2 (plugin disabled)
