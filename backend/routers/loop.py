@@ -1336,7 +1336,7 @@ async def force_release_lock(
     row as aborted. Returns the deleted lock's `loop_id` (if any) so
     the caller has audit trail."""
     from cto_services.auth import require_admin
-    await require_admin(authorization)
+    user = await require_admin(authorization)
     db = get_db()
     if db is None:
         raise HTTPException(503, "DB unavailable")
