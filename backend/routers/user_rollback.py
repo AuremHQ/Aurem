@@ -66,7 +66,7 @@ async def _gate(authorization: Optional[str], level: str):
             {"user_id": owner_id}, {"_id": 0, "tier": 1, "email": 1},
         ) or {}
         from services.usage import is_founder_email
-        tier = "founder" if is_founder_email(owner_doc.get("email")) else owner_doc.get("tier")
+        tier = "founder" if is_founder_email(owner_doc.get("email")) else (owner_doc.get("tier") or "free")
         if tier == "founder" and not is_founder_email(owner_doc.get("email")):
             tier = "free"
     if not _tier_allowed(tier):
