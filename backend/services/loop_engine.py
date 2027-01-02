@@ -1897,6 +1897,30 @@ class LoopEngine:
                     self.loop_id, e,
                 )
 
+            # EXEC_PATH_RECHECK (roadmap P5, default off) — judge the FINAL
+            # paths Execute will write (traversal / protected paths), after
+            # file_selector has had its say. Only "enforce" pauses the loop.
+            try:
+                from services.exec_path_recheck import decide as _path_decide
+                _pact, _pres = _path_decide(paths)
+            except Exception:                                 # noqa: BLE001
+                _pact, _pres = "off", None
+            if _pact in ("warn", "block"):
+                logger.warning("[loop %s] exec path recheck %s: %s",
+                               self.loop_id, _pact, _pres)
+            if _pact == "block":
+                self.state = LoopState.PAUSED_FOR_USER
+                await _persist_session(self.db, self._doc())
+                await self._emit(
+                    LoopState.PAUSED_FOR_USER, "execute",
+                    step=2, total_steps=5,
+                    message=("Unsafe or protected path in the file list; "
+                             "review the plan before Execute writes."),
+                    data={"kind": "path_recheck", **(_pres or {})},
+                    requires_user_action=True,
+                )
+                return
+
             if not paths:
                 logger.warning(
                     "[loop %s] EXECUTE — plan has no files_to_change",
