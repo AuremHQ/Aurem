@@ -346,7 +346,6 @@ jobs:
           # fails on a genuinely fresh checkout here. Still runs (and
           # is enforced) in ci.yml where its precondition is real.
       - name: Rerun-safety audit — previously retried subset, pass 1 (plugin disabled)
-        if: steps.key.outputs.available == 'true'
         working-directory: backend
         env:
           MONGO_URL: mongodb://localhost:27017
@@ -368,7 +367,6 @@ jobs:
           echo "$?" > /tmp/rerun-subset-pass1.exit
           exit 0
       - name: Rerun-safety audit — previously retried subset, pass 2 (plugin disabled)
-        if: steps.key.outputs.available == 'true'
         working-directory: backend
         env:
           MONGO_URL: mongodb://localhost:27017
@@ -390,7 +388,7 @@ jobs:
           echo "$?" > /tmp/rerun-subset-pass2.exit
           exit 0
       - name: Compare rerun-safety audit outcomes
-        if: always() && steps.key.outputs.available == 'true'
+        if: always()
         working-directory: backend
         run: |
           python - <<'PY'
@@ -434,7 +432,7 @@ jobs:
           print("No status flips; every selected test passed both times (skips stable).")
           PY
       - name: Upload rerun-safety double-run evidence
-        if: always() && steps.key.outputs.available == 'true'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rerun-subset-double-run
