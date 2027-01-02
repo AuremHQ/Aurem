@@ -661,26 +661,32 @@ def _ora_ip_allowed(ip: str) -> bool:
     return ip in allowed
 
 
+async def _resolve_ora_pin_target(db, identifier: Optional[str] = None) -> Optional[dict]:
+    """Resolve PIN login exclusively through the configured Owner allowlist.
+
+    Legacy is_admin/is_founder database flags are not identity proof. An
+    optional identifier narrows the lookup but can never expand the allowlist.
+    """
+    from services.usage import founder_emails, normalize_email
+
+    trusted = founder_emails()
+    if identifier:
+        candidate = normalize_email(identifier)
+        if candidate not in trusted:
+            return None
+        trusted = {candidate}
+    if not trusted:
+        return None
+    return await db.dev_users.find_one(
+        {"email": {"$in": sorted(trusted)}},
+        {"user_id": 1, "email": 1, "is_admin": 1, "is_founder": 1,
+         "ora_pin_hash": 1, "_id": 0},
+    )
+
+
 async def _resolve_ora_founder(db) -> Optional[dict]:
-    """Legacy default identity — trusted-email-first, is_founder-flag
-    fallback (Iter 212m-248). Unchanged behavior for the no-`identifier`
-    request path."""
-    from services.usage import founder_emails as _founder_emails_set
-    trusted = list(_founder_emails_set())
-    founder = None
-    if trusted:
-        founder = await db.dev_users.find_one(
-            {"email": {"$in": trusted}},
-            {"user_id": 1, "email": 1, "is_admin": 1, "is_founder": 1,
-             "ora_pin_hash": 1, "_id": 0},
-        )
-    if not founder:
-        founder = await db.dev_users.find_one(
-            {"is_founder": True},
-            {"user_id": 1, "email": 1, "is_admin": 1, "is_founder": 1,
-             "ora_pin_hash": 1, "_id": 0},
-        )
-    return founder
+    """Backward-compatible name for the configured-owner resolver."""
+    return await _resolve_ora_pin_target(db)
 
 
 @router.post("/pin-login")
@@ -699,21 +705,10 @@ async def pin_login(body: PinLoginBody,
     if db is None:
         raise HTTPException(503, "Database unavailable")
 
-    # R3 P1-1 (overnight round) — resolve the SPECIFIC target account
-    # when an `identifier` (email) is supplied, restricted to
-    # admin/founder rows only (never a customer account — this is a
-    # privileged shortcut, not a general login). No identifier =
-    # exact legacy behavior (always resolves to the one founder row).
-    target = None
-    if body.identifier:
-        target = await db.dev_users.find_one(
-            {"email": body.identifier.strip().lower(),
-             "$or": [{"is_admin": True}, {"is_founder": True}]},
-            {"user_id": 1, "email": 1, "is_admin": 1, "is_founder": 1,
-             "ora_pin_hash": 1, "_id": 0},
-        )
-    else:
-        target = await _resolve_ora_founder(db)
+    # PIN login is an Owner-only shortcut. The optional identifier
+    # narrows the configured FOUNDER_EMAILS allowlist; legacy DB flags
+    # cannot nominate an arbitrary admin/founder account.
+    target = await _resolve_ora_pin_target(db, body.identifier)
     account_key = (target or {}).get("user_id") or "unresolved"
 
     # Overnight T6/P1a (2026-08-28) — per-ACCOUNT lockout, additive to

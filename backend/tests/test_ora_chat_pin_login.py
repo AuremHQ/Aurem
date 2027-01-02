@@ -1,70 +1,70 @@
-"""
-tests/test_ora_chat_pin_login.py — Iter 212m-248 regression
+"""Behavioral tests for the configured-founder ORA PIN resolver."""
+import pytest
 
-Production bug: PIN login was returning
-    HTTP 503 "Founder identity not configured"
-because the endpoint only trusted the `is_founder=True` DB flag,
-which isn't reliably backfilled on prod Mongo. The authoritative
-signal is `FOUNDER_EMAILS` env + hardcoded default in
-`services.usage.founder_emails()`.
-
-Fix (routers/ora_chat.py::pin_login):
-  1. Look up any `dev_users` row whose email is in the trusted set.
-  2. Fall back to the legacy `is_founder=True` flag.
-  3. Backfill the flag idempotently once resolved.
-
-These tests are STATIC — they inspect the source, not a live server,
-so they run in the fast pytest suite alongside the rest of ora_chat.
-"""
-from __future__ import annotations
-
-from pathlib import Path
+from routers.ora_chat import _resolve_ora_founder, _resolve_ora_pin_target
 
 
-_ROUTER_SRC = Path("/app/backend/routers/ora_chat.py").read_text()
+class FakeUsers:
+    def __init__(self, row=None):
+        self.row = row
+        self.queries = []
+
+    async def find_one(self, query, projection):
+        self.queries.append((query, projection))
+        return self.row
 
 
-class TestFounderResolution:
-    def test_uses_founder_emails_helper(self):
-        assert "founder_emails" in _ROUTER_SRC, (
-            "pin_login MUST resolve via services.usage.founder_emails() so "
-            "prod Mongo without a backfilled `is_founder` flag still works."
-        )
-
-    def test_falls_back_to_is_founder_flag(self):
-        # The legacy code-path is still present so users who WERE
-        # migrated with the flag continue to work.
-        assert 'find_one(\n            {"is_founder": True}' in _ROUTER_SRC or \
-               '{"is_founder": True}' in _ROUTER_SRC
-
-    def test_backfills_is_founder_flag(self):
-        # Idempotent self-heal: once we know who the founder is, we
-        # keep the DB flag in sync so downstream code stays consistent.
-        assert '"is_founder": True, "is_admin": True' in _ROUTER_SRC
-
-    def test_still_refuses_when_no_founder_row_found(self):
-        # NEVER auto-privilege-escalate to a random admin.
-        assert 'Founder identity not configured' in _ROUTER_SRC
+class FakeDB:
+    def __init__(self, row=None):
+        self.dev_users = FakeUsers(row)
 
 
-class TestPinRateLimitStillActive:
-    """PIN rate-limit (5 wrong / hour) must NOT be affected by the fix."""
+@pytest.mark.asyncio
+async def test_default_pin_resolution_uses_only_configured_founder_email(monkeypatch):
+    from services import usage
 
-    def test_rate_limit_check_present(self):
-        # Overnight T6/P1a (2026-08-28) — extended with an ADDITIVE
-        # per-account counter (n_fail_account) alongside the original
-        # per-IP one (n_fail); either tripping still 429s. The 5-per-
-        # hour threshold itself is unchanged.
-        assert "if n_fail >= 5 or n_fail_account >= 5:" in _ROUTER_SRC
-        assert '"too_many_attempts"' in _ROUTER_SRC
+    monkeypatch.setattr(usage, "founder_emails", lambda: {"owner@example.invalid"})
+    db = FakeDB({"user_id": "owner", "email": "owner@example.invalid"})
 
-    def test_per_account_lockout_key_present(self):
-        assert "n_fail_account" in _ROUTER_SRC
-        assert "account_key" in _ROUTER_SRC
+    result = await _resolve_ora_founder(db)
 
-    def test_hmac_compare_used(self):
-        # Timing-safe compare — critical for the PIN.
-        assert "hmac.compare_digest(body.pin.strip(), expected)" in _ROUTER_SRC
+    assert result == db.dev_users.row
+    assert len(db.dev_users.queries) == 1
+    assert db.dev_users.queries[0][0] == {"email": {"$in": ["owner@example.invalid"]}}
 
-    def test_missing_env_var_returns_503(self):
-        assert '"PIN login not configured"' in _ROUTER_SRC
+
+@pytest.mark.asyncio
+async def test_pin_resolution_fails_closed_when_allowlist_is_empty(monkeypatch):
+    from services import usage
+
+    monkeypatch.setattr(usage, "founder_emails", lambda: set())
+    db = FakeDB({"user_id": "stale", "email": "legacy@example.invalid"})
+
+    assert await _resolve_ora_founder(db) is None
+    assert db.dev_users.queries == []
+
+
+@pytest.mark.asyncio
+async def test_identifier_cannot_select_non_allowlisted_legacy_admin(monkeypatch):
+    from services import usage
+
+    monkeypatch.setattr(usage, "founder_emails", lambda: {"owner@example.invalid"})
+    db = FakeDB({"user_id": "stale", "email": "legacy@example.invalid"})
+
+    result = await _resolve_ora_pin_target(db, "legacy@example.invalid")
+
+    assert result is None
+    assert db.dev_users.queries == []
+
+
+@pytest.mark.asyncio
+async def test_identifier_is_normalized_and_must_be_allowlisted(monkeypatch):
+    from services import usage
+
+    monkeypatch.setattr(usage, "founder_emails", lambda: {"owner@example.invalid"})
+    db = FakeDB({"user_id": "owner", "email": "owner@example.invalid"})
+
+    result = await _resolve_ora_pin_target(db, " OWNER@EXAMPLE.INVALID ")
+
+    assert result == db.dev_users.row
+    assert db.dev_users.queries[0][0] == {"email": {"$in": ["owner@example.invalid"]}}
