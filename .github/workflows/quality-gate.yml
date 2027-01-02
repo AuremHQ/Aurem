@@ -366,6 +366,35 @@ jobs:
             --deselect=tests/test_regression_iter289_track1_lane_a.py::test_backend_coverage_json_written
           echo "$?" > /tmp/rerun-subset-pass1.exit
           exit 0
+      # Keep the two proof runs independent. The suite intentionally touches
+      # the CI Mongo database; reusing pass 1's writes makes global invariants
+      # depend on test order and creates false pass-1/pass-2 flips.
+      - name: Reset CI database before rerun-safety pass 2
+        working-directory: backend
+        env:
+          MONGO_URL: mongodb://localhost:27017
+          DB_NAME: aurem_ci_smoke
+          JWT_SECRET: ci-test-secret-32-chars-minimum!!
+          REACT_APP_BACKEND_URL: http://localhost:8001
+          AUREM_MASTER_KEY: ci-vault-master-key-32-chars-min!!
+          AUREM_CTO_MASTER_KEY: ci-cto-vault-master-key-32-chars!!
+          FOUNDER_EMAILS: test@aurem.dev
+        run: |
+          python - <<'PY'
+          import asyncio, os
+          from motor.motor_asyncio import AsyncIOMotorClient
+          async def reset():
+              client = AsyncIOMotorClient(os.environ["MONGO_URL"])
+              await client.drop_database(os.environ["DB_NAME"])
+              client.close()
+          asyncio.run(reset())
+          PY
+          # Restore only the deterministic CI fixtures that existed before pass 1.
+          curl -sS -o /dev/null -w "seed signup -> %{http_code}\\n" \\
+            -X POST http://localhost:8001/api/aurem-dev/auth/signup \\
+            -H "Content-Type: application/json" \\
+            -d '{"email":"test@aurem.dev","password":"AuremTest2026!","name":"CI Founder"}' || true
+          python scripts/seed_regression_patterns.py
       - name: Rerun-safety audit — previously retried subset, pass 2 (plugin disabled)
         working-directory: backend
         env:
