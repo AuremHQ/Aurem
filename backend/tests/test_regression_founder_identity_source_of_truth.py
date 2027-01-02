@@ -7,7 +7,7 @@ FOUNDER = "teji.ss1986@gmail.com"
 
 @pytest.mark.asyncio
 async def test_user_deletion_uses_shared_founder_identity(monkeypatch):
-    monkeypatch.setenv("FOUNDER_EMAILS", "secondary@example.com")
+    monkeypatch.setenv("FOUNDER_EMAILS", f"{FOUNDER},secondary@example.com")
     from services.usage import is_founder_email
     from services.user_deletion import is_founder
 
@@ -19,7 +19,7 @@ async def test_user_deletion_uses_shared_founder_identity(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_feature_window_uses_shared_default_founder_identity(monkeypatch):
+async def test_feature_window_uses_configured_founder_identity(monkeypatch):
     monkeypatch.setenv("FOUNDER_EMAILS", "secondary@example.com")
     from routers import feature_window
 
@@ -37,7 +37,7 @@ async def test_feature_window_uses_shared_default_founder_identity(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_admin_delete_protects_default_founder_with_shared_identity(monkeypatch):
+async def test_admin_delete_protects_configured_founder_with_shared_identity(monkeypatch):
     monkeypatch.setenv("FOUNDER_EMAILS", "secondary@example.com")
     from routers import admin_users
     from services import user_deletion
@@ -61,4 +61,28 @@ async def test_admin_delete_protects_default_founder_with_shared_identity(monkey
 
     with pytest.raises(HTTPException) as exc:
         await admin_users.admin_delete_user("founder-user", authorization="Bearer test")
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.real_admin_gate
+async def test_stale_founder_flags_cannot_grant_another_account_admin_access(monkeypatch):
+    """A non-allowlisted account cannot inherit owner access from stale DB flags."""
+    from cto_services import auth
+    from services import admin_team
+
+    async def no_active_membership(_user_id):
+        return None
+
+    monkeypatch.setattr(admin_team, "get_active_member", no_active_membership)
+    attacker = {
+        "user_id": "attacker-account",
+        "email": "attacker@example.com",
+        "is_admin": True,
+        "is_founder": True,
+        "tier": "founder",
+        "_row_lookup": "found",
+    }
+    with pytest.raises(HTTPException) as exc:
+        await auth._finish_admin_check(attacker)
     assert exc.value.status_code == 403
