@@ -73,14 +73,14 @@ def test_default_free_models_are_actually_free() -> None:
 
 
 def test_env_override_parses() -> None:
-    """OPENROUTER_FREE_MODELS env var must override the default chain
-    with a comma-separated list."""
+    """OPENROUTER_FREE_MODELS adds models AFTER free Nemotron, which
+    is always first (2027-01-01) even with a stale env list."""
     mod = _load_llm_module()
     old = os.environ.get("OPENROUTER_FREE_MODELS")
     try:
         os.environ["OPENROUTER_FREE_MODELS"] = "a/b:free, c/d:free ,e/f:free"
         chain = mod._free_fallback_models()
-        assert chain == ["a/b:free", "c/d:free", "e/f:free"]
+        assert chain == [mod._NEMOTRON_FREE_MODEL_DEFAULT, "a/b:free", "c/d:free", "e/f:free"]
     finally:
         if old is None:
             os.environ.pop("OPENROUTER_FREE_MODELS", None)

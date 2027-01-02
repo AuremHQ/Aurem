@@ -87,10 +87,22 @@ _FALLBACK_STATUSES = {400, 401, 402, 403, 404, 408, 425, 429, 500, 502, 503, 504
 # chain (a genuinely malformed request that no other model will
 # accept either). Worst case the chain is walked exactly as it
 # already is for any other fallback-worthy error (429/5xx).
+# 2027-01-01 — Teji order: free Nemotron is THE first fallback.
+# Nemotron 3 Ultra free variant on OpenRouter (tool calling, 1M
+# context). Env may swap the slug, but only to another `:free` slug —
+# a paid slug here would silently bill the account on every fallback.
+_NEMOTRON_FREE_MODEL_DEFAULT = "nvidia/nemotron-3-ultra-550b-a55b:free"
+
+
+def _nemotron_free_model() -> str:
+    slug = os.getenv("NEMOTRON_FREE_MODEL", "").strip()
+    return slug if slug.endswith(":free") else _NEMOTRON_FREE_MODEL_DEFAULT
+
+
 _DEFAULT_FREE_MODELS = [
-    # Verified-live slugs via GET /api/v1/models (Feb 2026). Order:
-    # best quality → smallest. The chain stops at the first model that
-    # produces non-empty content.
+    # Order: Nemotron free first, then best quality → smallest. The
+    # chain stops at the first model that produces non-empty content.
+    _NEMOTRON_FREE_MODEL_DEFAULT,
     "openai/gpt-oss-120b:free",
     "qwen/qwen3-coder:free",
     "meta-llama/llama-3.3-70b-instruct:free",
@@ -102,10 +114,19 @@ _DEFAULT_FREE_MODELS = [
 # ─── Pure helpers ────────────────────────────────────────────────────────
 
 def _free_fallback_models() -> list[str]:
+    """Free fallback chain, Nemotron first — always.
+
+    OPENROUTER_FREE_MODELS may add/reorder the models AFTER Nemotron,
+    but a stale env list must not remove the ordered free Nemotron
+    fallback. Duplicates are dropped, order preserved."""
     raw = os.getenv("OPENROUTER_FREE_MODELS", "").strip()
-    if not raw:
-        return list(_DEFAULT_FREE_MODELS)
-    return [m.strip() for m in raw.split(",") if m.strip()]
+    rest = ([m.strip() for m in raw.split(",") if m.strip()]
+            if raw else list(_DEFAULT_FREE_MODELS))
+    chain: list[str] = []
+    for slug in [_nemotron_free_model(), *rest]:
+        if slug not in chain:
+            chain.append(slug)
+    return chain
 
 
 def _is_fallback_worthy(exc: Exception) -> bool:
@@ -519,6 +540,17 @@ async def call_openrouter_model(
                     "[silent-catch] call_openrouter_model — "
                     "loop_token_ledger.log_real_usage failed: %r", _e,
                 )
+            if not content:
+                # 2027-01-01 — an empty 200 is a failure, not a reply.
+                # Returning "" here stopped the chain before the free
+                # Nemotron fallback ever ran (longcat empty incident).
+                logger.warning(
+                    "call_openrouter_model: %r returned empty — "
+                    "walking to next fallback", candidate)
+                if _dl is not None:
+                    _fbp.BREAKER.record_fail(candidate)
+                last_exc = RuntimeError(f"{candidate} returned empty content")
+                continue
             if _dl is not None:
                 _fbp.BREAKER.record_ok(candidate)
             if i > 0:
@@ -560,11 +592,9 @@ async def call_openrouter_model(
                 "call_openrouter_model(%s) fallback-worthy failure (%d/%d): %r",
                 candidate, i + 1, len(candidates), e,
             )
-            # 2026-12-31 — account-level block (workspace daily budget
-            # / auth / credits): every remaining OpenRouter candidate
-            # hits the SAME wall. Skip them, go straight to the
-            # direct providers (DeepSeek-direct, then Groq below),
-            # and record the clear reason for the user-facing error.
+            # Account-level block: auth blocks every OpenRouter model;
+            # credits/budget only block PAID models, so the free
+            # Nemotron chain still walks (2027-01-01).
             _block = _parse_openrouter_account_block(e)
             if _block is not None:
                 _account_block = _block
@@ -574,28 +604,26 @@ async def call_openrouter_model(
                     status=_block.get("status"))
                 logger.warning(
                     "call_openrouter_model: OpenRouter %s block (HTTP %s, "
-                    "limit_source=%s, reset_at=%s) — skipping %d remaining "
-                    "OR candidate(s), going direct",
+                    "limit_source=%s, reset_at=%s) — %d OR candidate(s) "
+                    "remain in chain",
                     _block["kind"], _block.get("status"),
                     _block.get("limit_source") or "-", _block.get("reset_at") or "-",
                     len(candidates) - i - 1)
-                ds_content, _abort = await _try_deepseek_direct()
-                if ds_content:
-                    return ds_content
-                if _abort:
-                    return ""
-                break
-            # Iter 212m-51 — after the PRIMARY OpenRouter model fails
-            # (and before walking the OpenRouter :free chain), try
-            # DeepSeek direct. Same priority order as `_call_deepseek`
-            # so all paths (chat / agents / Vanguard / Mode D) share
-            # the same vendor-independent failover.
-            if i == 0:
-                ds_content, _abort = await _try_deepseek_direct()
-                if ds_content:
-                    return ds_content
-                if _abort:
-                    return ""
+                if _block["kind"] == "auth":
+                    # Bad key blocks every OpenRouter model, free ones
+                    # included — go straight to the direct providers.
+                    break
+                # Credits/budget exhausted on PAID models: the free
+                # chain (Nemotron first) costs nothing, so walk it
+                # before any paid direct hop.
+                continue
+    # Free chain exhausted (or auth-blocked): DeepSeek direct, then
+    # Groq. Free Nemotron always gets its turn before paid hops.
+    ds_content, _abort = await _try_deepseek_direct()
+    if ds_content:
+        return ds_content
+    if _abort:
+        return ""
     # Iter 212m-49 — All OpenRouter candidates exhausted. Try the Groq
     # emergency net before giving up. Vendor-independent infra so an
     # OpenRouter-wide outage / global-free-tier 429 storm still gets
