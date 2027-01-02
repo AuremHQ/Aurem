@@ -43,3 +43,25 @@ Latest CI run IDs for head 981dce79836254d3a31da75fa3f0e9ca63c092cf: push 533354
 - Backend suite: run 53335474516, job 165175640005, step 14 still in progress at ledger refresh. Backend failure count, coverage, and baseline result are NOT MEASURED for this run until the report artifact is uploaded.
 - Latest known successful gates on the same PR merge ref 4264ff64e310f0408767088198c1cdb057e249c6: scaffold typecheck + standards (run 53335474415); regression library (run 53335468461); frontend build, G15, secret-scan job, delete gate and copy lint (run 53335474516); Lighthouse, Vitest, visual regression, viewport, stable-first-paint and guardrail suite (run 53335474324). Secret-scan "fail on verified secrets" step was skipped, promptfoo QA steps were skipped, and interaction reliability was cancelled: those results are NOT MEASURED / not green.
 - Latest PR remains open and draft, unmerged (PR info fetched 2027-01-02; head SHA above; base main). No deployment was performed by this repair pass.
+
+
+## 2027-01-02 live sync — commit a0c853ee36726a118c36df07f07e747b92ece80c
+
+- Branch head confirmed: a0c853ee36726a118c36df07f07e747b92ece80c.
+- Backend CI run 53337690849 / job 165183007923: IN_PROGRESS; test step 14 still running. Pytest results artifact: NOT YET UPLOADED. Backend failure/error counts and coverage ratchet: NOT MEASURED. Maxx 50-concurrent-calls regression test: NOT VERIFIED in this CI run.
+- Second backend CI run 53337683993 / job 165182992520: IN_PROGRESS; pytest results artifact: NOT YET UPLOADED. Counts and ratchet: NOT MEASURED.
+- Quality gate run 53337690872: static-grep job 165182813021 FAILED; fitness-function invariants job 165182813331 IN_PROGRESS. Other reported jobs in this run completed successfully.
+- Downloaded run 53337690849 artifacts: G15 CVE report artifact 18481832569 and Trufflehog JSONL artifact 18482425222. G15 report: 0 unhandled HIGH/CRITICAL, 3 allowlisted advisories. Trufflehog: 0 verified secrets, 4 unverified findings.
+- Downloaded run 53337683993 artifacts: G15 report 18481832487 and Trufflehog JSONL 18481677981. Same scan result: 0 unhandled HIGH/CRITICAL, 3 allowlisted advisories; 0 verified secrets, 4 unverified findings.
+- W1 current backend delta inventory: NOT MEASURED for a0c853ee because the latest pytest artifact is not yet available. Do not substitute the older 628/15 run as current.
+- W2 coverage ratchet: NOT MEASURED for a0c853ee; coverage artifact not yet uploaded.
+- W3 regression baseline lock: NOT MEASURED for a0c853ee.
+- W4 founder identity: code changes exist; latest CI behavioral proof NOT MEASURED.
+- W5 RBAC audit: 39 routes registered owner-only; complete 399-entry behavioral verification NOT MEASURED.
+- W6 feature-flag/fixed-findings cache review: NOT MEASURED.
+- W7 flaky double-run: previous evidence remains 8 status flips; current SHA re-run proof NOT MEASURED.
+- W8 advisory expiry/upstream: 3 active time-limited entries, expiry 2027-01-31, tracking issue #552; latest G15 artifact confirms 3 allowlisted, 0 unhandled.
+- W9 same-SHA final sweep: NOT READY; backend and quality-gate workflows are still running and static-grep job failed.
+- Failure inventory delta categories a/b/c: NOT MEASURED for current SHA; do not invent individual tests or counts.
+- BLOCKED: none confirmed.
+- Single next concrete action: poll run 53337690849 and job 165183007923 until completion; download its pytest XML/text and coverage artifact, extract exact failure/error counts and ratchet result, and verify test_fifty_concurrent_calls_overage_count_exactly_matches_formula in the downloaded report before any application-code change.
