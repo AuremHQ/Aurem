@@ -76,6 +76,7 @@ from services.scan_fix_quota import (
     record_scan_fixes,
 )
 from services.team_permissions import check_permission
+from services.usage import is_founder_email
 
 logger = logging.getLogger("aurem-dev.fix_pipeline")
 router = APIRouter(prefix="/fix-pipeline", tags=["Fix Pipeline"])
@@ -1363,7 +1364,7 @@ async def get_job_summary(job_id: str,
     job = fjm._JOBS.get(job_id) or {}
     # Part 2b R5 — fail CLOSED (see the identical note above).
     if job.get("user_id") != effective["user_id"] \
-            and not user.get("is_admin"):
+            and not is_founder_email(user.get("email")):
         raise HTTPException(404, "Job not found")
     return {"ok": True, **s}
 
@@ -1384,7 +1385,7 @@ async def get_fix_before_after_proof_meta(job_id: str,
     user, effective = await _gate(authorization, "read")
     db = get_db()
     doc = await db.fix_before_after_proof.find_one({"_id": job_id}, {"_id": 0})
-    if not doc or (doc.get("user_id") != effective["user_id"] and not user.get("is_admin")):
+    if not doc or (doc.get("user_id") != effective["user_id"] and not is_founder_email(user.get("email"))):
         return {"ok": True, "attempted": False}
     devices = doc.get("devices") or {}
     out = {}
@@ -1416,7 +1417,7 @@ async def get_fix_before_after_proof(job_id: str,
     user, effective = await _gate(authorization, "read")
     db = get_db()
     doc = await db.fix_before_after_proof.find_one({"_id": job_id}, {"_id": 0})
-    if not doc or doc.get("user_id") != effective["user_id"] and not user.get("is_admin"):
+    if not doc or doc.get("user_id") != effective["user_id"] and not is_founder_email(user.get("email")):
         raise HTTPException(404, "No before/after proof for this job")
     device_entry = (doc.get("devices") or {}).get(device) or {}
     key = {"before": device_entry.get("before_key"), "after": device_entry.get("after_key"),
@@ -1443,7 +1444,7 @@ async def retry_verify_commit(job_id: str, finding_id: str,
     if not s:
         raise HTTPException(404, "Job not found")
     # Part 2b R5 — fail CLOSED (see the identical note above).
-    if s.get("user_id") != effective["user_id"] and not user.get("is_admin"):
+    if s.get("user_id") != effective["user_id"] and not is_founder_email(user.get("email")):
         raise HTTPException(404, "Job not found")
     project_id = s.get("project_id")
     row = next((r for r in (s.get("results") or [])
