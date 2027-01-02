@@ -131,3 +131,13 @@ Latest CI run IDs for head 981dce79836254d3a31da75fa3f0e9ca63c092cf: push 533354
 - W9 same-SHA final sweep: not ready; all required CI reports still pending.
 - BLOCKED: none confirmed.
 - Single next concrete action: poll run 53340375600 and PR run 53340381992 until completion; retrieve pytest XML/text, coverage report, G15 and secret-scan JSON artifacts, verify NOW-1 + W4 tests, and capture backend failures/errors, coverage-ratchet result, and Maxx 50-call test result for this exact SHA.
+
+
+## 2027-01-02 founder identity follow-up — head bf0e905e4c4fe65a437d1de5e4afef964228c58f
+
+- Additional founder-identity bypass found in `backend/routers/ora_chat.py`: PIN-login resolver accepted any `is_founder=True` row as fallback, and identifier mode selected any persisted `is_admin/is_founder` row. This contradicted the configured Owner identity policy.
+- Fixed in commit `bf0e905e4c4fe65a437d1de5e4afef964228c58f`: both default and identifier PIN resolution now query only normalized `FOUNDER_EMAILS`; identifier narrows the allowlist and cannot expand it.
+- Replaced the static-only `backend/tests/test_ora_chat_pin_login.py` with behavioral async tests of the actual resolver: configured owner lookup, empty allowlist denial, stale legacy-account denial, and normalized configured identifier.
+- W4 source-audited production call sites: founder identity uses `is_founder_email` / `founder_emails`; legacy DB flags remain only as derived metadata or internal-account analytics, not as Owner identity selection. CI still required.
+- W7 workflow proof contract confirmed in `.github/workflows/quality-gate.yml` lines 348-444: same previously-retried test subset runs twice with `-p no:rerunfailures`, compares JUnit XML status flips, and uploads `rerun-subset-double-run`. Current-SHA artifact not yet available.
+- Next concrete action: poll current-SHA backend and Quality Gate runs, inspect pytest/coverage/G15/secret-scan and double-run artifacts, then triage exact outcomes. Local execution remains unavailable because the working container has no Aurem checkout or dependencies.
