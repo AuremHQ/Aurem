@@ -40,6 +40,14 @@ from pymongo.errors import OperationFailure
 logger = logging.getLogger("aurem.db_indexes")
 
 
+def _index_keys_match(actual, expected) -> bool:
+    """Mongo index key order is semantic; dict equality is insufficient."""
+    try:
+        return list(actual.items()) == list(dict(expected).items())
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 async def ensure_dedup_indexes(db) -> List[dict]:
     """Return a list of {collection, index_name, created: bool} rows so
     the caller can log which ones actually got made vs already existed."""
@@ -68,7 +76,7 @@ async def ensure_dedup_indexes(db) -> List[dict]:
                                    if idx.get("name") == name), None)
                     compatible = bool(
                         actual
-                        and dict(actual.get("key", {})) == dict(keys)
+                        and _index_keys_match(actual.get("key", {}), keys)
                         and bool(actual.get("unique", False)) == unique
                         and actual.get("partialFilterExpression") == partial
                     )
