@@ -133,12 +133,11 @@ async def scan(
     # collection stays small. Returns 429 with `retry_after_seconds`
     # on the first denied category so the client can wait the right
     # amount.
-    is_admin = bool(
-        user.get("is_admin")
-        or user.get("is_unlimited")
-        or (user.get("tier") == "founder")
+    from services.usage import is_founder_email
+    is_unlimited_user = bool(
+        user.get("is_unlimited") or is_founder_email(user.get("email"))
     )
-    if not is_admin:
+    if not is_unlimited_user:
         denied_cat, retry_secs, remaining = await _check_scan_rate_limit(
             db, user_id, categories,
         )
@@ -161,7 +160,7 @@ async def scan(
     # after that is blocked with an honest message once the user's
     # real lifetime $ spend (any surface, not just this one) reaches
     # FREE_LIFETIME_BUDGET_USD. Founders/other tiers are no-ops here.
-    if not is_admin:
+    if not is_unlimited_user:
         from services.usage import assert_scan_budget, assert_daily_spend_cap
         _is_account_first_scan = await db.codebase_health_scans.count_documents(
             {"user_id": user_id}) == 0
@@ -271,7 +270,10 @@ async def scan(
     # branches) must not resurrect on rescan: split them out, score
     # and count ACTIVE findings only.
     from services.fixed_findings import get_fixed_map, split_findings
-    fixed_map = await get_fixed_map(db, user_id=user_id, project_id=project_id)
+    try:
+        fixed_map = await get_fixed_map(db, user_id=user_id, project_id=project_id)
+    except RuntimeError as exc:
+        raise HTTPException(503, "Fixed-findings ledger unavailable; retry the scan") from exc
     total_fixed = 0
     if "dependencies" in categories:
         # Ticket B (2026-02) — pre-warm the live OSV.dev CVE cache
@@ -822,10 +824,9 @@ async def request_fix(
     ctx = await check_permission(user, "projects", "write", db=db)
     user_id = ctx["effective_account_id"]
     effective_user = {**user, "user_id": user_id}
+    from services.usage import is_founder_email
     is_unlimited_user = bool(
-        user.get("is_admin")
-        or user.get("is_unlimited")
-        or (user.get("tier") == "founder")
+        user.get("is_unlimited") or is_founder_email(user.get("email"))
     )
     # Gate BEFORE any work: tool access + 1 task remaining. Raises
     # 403 fix_not_available_on_tier / 402 insufficient_tasks.

@@ -106,10 +106,10 @@ async def _founder_token() -> tuple[str, str]:
     if db is None:
         raise RuntimeError("db_unavailable")
     proj = {"user_id": 1, "email": 1, "_id": 0}
+    # Founder identity is exclusively the configured FOUNDER_EMAILS
+    # allow-list. A legacy persisted is_founder flag is not identity proof.
     founder = await db.dev_users.find_one(
         {"email": {"$in": list(founder_emails())}}, proj)
-    if not founder:
-        founder = await db.dev_users.find_one({"is_founder": True}, proj)
     if not founder:
         raise RuntimeError("founder_not_configured")
     token = create_token(user_id=founder["user_id"],

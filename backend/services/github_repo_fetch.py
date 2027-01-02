@@ -177,18 +177,48 @@ async def _list_repo_tree_with_sha(
 async def _fetch_file(
     client: httpx.AsyncClient, owner: str, repo: str, path: str, pat: str,
 ) -> str:
-    """Fetch raw content via contents API. Returns "" on failure so the
-    scan keeps going for the rest of the repo."""
+    """Fetch UTF-8 text via the Contents API.
+
+    A genuine 404 is the only empty/missing result. Auth, rate-limit,
+    server, transport, malformed JSON/base64, and non-text responses
+    raise typed errors so scanners and repo-context builders cannot
+    silently report a partial scan as complete.
+    """
+    from core.errors import (
+        BinaryFileError, GitHubFileReadError, UnsupportedEncodingError,
+    )
+
     try:
-        r = await client.get(
+        response = await client.get(
             github_contents_url(owner, repo, path),
             headers=_gh_headers(pat), timeout=_GH_TIMEOUT,
         )
-        if r.status_code != 200:
-            return ""
-        body = r.json()
-        if body.get("encoding") == "base64" and body.get("content"):
-            return base64.b64decode(body["content"]).decode("utf-8", errors="ignore")
-    except Exception as e:
-        logger.debug("fetch failed %s: %r", path, e)
-    return ""
+    except Exception as exc:
+        logger.warning("GitHub file transport failed for %s: %s",
+                       path, type(exc).__name__)
+        raise GitHubFileReadError(path) from exc
+
+    if response.status_code == 404:
+        return ""
+    if response.status_code != 200:
+        logger.warning("GitHub file read failed for %s: HTTP %s",
+                       path, response.status_code)
+        raise GitHubFileReadError(path)
+
+    try:
+        body = response.json()
+        if not isinstance(body, dict) or body.get("encoding") != "base64":
+            raise ValueError("unexpected GitHub Contents response encoding")
+        encoded = body.get("content")
+        if not isinstance(encoded, str):
+            raise ValueError("GitHub Contents response has no base64 content")
+        raw = base64.b64decode("".join(encoded.split()), validate=True)
+    except Exception as exc:
+        raise GitHubFileReadError(path) from exc
+
+    if b"\x00" in raw[:8192]:
+        raise BinaryFileError(path)
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise UnsupportedEncodingError(path) from exc

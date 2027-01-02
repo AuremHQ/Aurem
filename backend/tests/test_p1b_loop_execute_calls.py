@@ -69,7 +69,7 @@ class _StubLLM:
 
 
 async def _run(llm, *, current=CURRENT, user_message):
-    async def fetch_file(owner, repo, path, branch, token):
+    async def fetch_file(owner, repo, path, branch, token, **kwargs):
         return current
 
     return await _generate_one_inner(
@@ -129,3 +129,22 @@ async def test_surgical_provider_failure_still_localizes():
     out = await _run(llm, user_message=TRIVIAL_MSG)
     assert llm.kinds() == [600, 300, 4000], f"localize must run after a failed surgical call, got {llm.calls}"
     assert out == {"path": "README.md", "content": REWRITE_BODY}
+
+
+async def test_transient_github_read_failure_never_becomes_new_file():
+    from core.errors import GitHubFileReadError
+
+    llm = _StubLLM()
+
+    async def failed_fetch(owner, repo, path, branch, token, **kwargs):
+        assert kwargs.get("strict") is True
+        raise GitHubFileReadError(path)
+
+    with pytest.raises(GitHubFileReadError):
+        await _generate_one_inner(
+            client=None, idx=1, total=1, path="README.md",
+            plan=PLAN, user_message=TRIVIAL_MSG,
+            owner="o", repo="r", branch="main", token="t", user_id="u1",
+            fetch_file=failed_fetch, call_llm_with_meta=llm,
+        )
+    assert llm.calls == []

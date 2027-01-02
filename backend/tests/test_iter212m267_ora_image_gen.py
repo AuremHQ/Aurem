@@ -64,8 +64,8 @@ class TestRouterWiring:
     def test_founder_only_gate(self):
         idx = _ROUTER_SRC.find('@router.post("/image-generate")')
         body = _ROUTER_SRC[idx:idx + 5000]
-        # Must gate on founder / is_admin / tier == "founder"
-        assert 'is_founder = bool(user.get("is_founder") or user.get("is_admin")' in body
+        # Founder-only image generation must use the canonical allowlist helper.
+        assert "is_admin_or_founder(user)" in body
         assert 'raise HTTPException(402' in body
         assert '"feature": "image_generation"' in body
 
@@ -180,3 +180,12 @@ class TestReservationGates:
         with pytest.raises(G.ImageGenError) as exc:
             asyncio.run(G.generate(""))
         assert exc.value.kind == "empty_prompt"
+
+
+def test_legacy_admin_flags_do_not_grant_founder_image_access():
+    from cto_services.auth import is_admin_or_founder
+
+    assert is_admin_or_founder({"email": "teji.ss1986@gmail.com"}) is True
+    assert is_admin_or_founder({"is_admin": True, "email": "not-founder@example.com"}) is False
+    assert is_admin_or_founder({"is_founder": True, "email": "not-founder@example.com"}) is False
+    assert is_admin_or_founder({"tier": "founder", "email": "not-founder@example.com"}) is False

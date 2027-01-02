@@ -30,7 +30,7 @@ import jwt
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from cto_services.auth import JWT_ALGORITHM, JWT_SECRET, current_dev
+from cto_services.auth import JWT_ALGORITHM, JWT_SECRET, current_dev, require_admin
 from cto_services.db import get_db
 
 logger = logging.getLogger(__name__)
@@ -235,9 +235,7 @@ async def funnel_stats(
     last `days` window. Also computes conversion% between adjacent
     stages so the drop-off point is one glance away.
     """
-    user = await current_dev(authorization)
-    if not user.get("is_admin"):
-        raise HTTPException(403, "Admin only")
+    await require_admin(authorization)
     db = get_db()
     if db is None:
         raise HTTPException(503, "Database not connected")

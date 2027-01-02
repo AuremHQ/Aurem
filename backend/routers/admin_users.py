@@ -928,13 +928,10 @@ async def admin_delete_user(
         raise HTTPException(404, "User not found")
 
     target_email = (target.get("email") or "").strip().lower()
-    # Refuse to delete a founder. Founders are baked into FOUNDER_EMAILS
-    # at deploy time; wiping one would brick login + billing.
-    founder_list = [
-        e.strip().lower() for e in
-        (os.environ.get("FOUNDER_EMAILS") or "").split(",") if e.strip()
-    ]
-    if target_email and target_email in founder_list:
+    # Refuse to delete a founder using the same identity policy as login,
+    # admin authorization, quota, and loop access.
+    from services.usage import is_founder_email
+    if is_founder_email(target_email):
         raise HTTPException(403, f"Refusing to delete founder account ({target_email})")
     # Belt + suspenders — never let an admin delete themselves either.
     if user_id == actor.get("user_id"):

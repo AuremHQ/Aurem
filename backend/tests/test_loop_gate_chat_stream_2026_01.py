@@ -80,14 +80,23 @@ class TestIsUserAllowedUnit:
         assert allowed is True
         assert reason == ""
 
-    def test_founder_tier_allowed(self):
-        allowed, _ = loop_beta.is_user_allowed({"tier": "founder"})
+    def test_legacy_founder_tier_does_not_grant_loop_access(self):
+        allowed, reason = loop_beta.is_user_allowed({"tier": "founder"})
+        assert allowed is False
+        assert reason == "tier_locked"
+
+    def test_allowlisted_founder_can_use_loop(self):
+        allowed, _ = loop_beta.is_user_allowed({"email": "teji.ss1986@gmail.com"})
         assert allowed is True
 
-    def test_admin_flag_bypasses(self):
-        allowed, _ = loop_beta.is_user_allowed(
+    def test_legacy_admin_flag_does_not_bypass(self):
+        # Admin Team S2 policy (commit 8aa59e3d0adc15eb7e76df5f69fd7c998305279f)
+        # deliberately removed is_admin-only authorization; only the configured
+        # founder identity or a paid tier may pass this Loop gate.
+        allowed, reason = loop_beta.is_user_allowed(
             {"is_admin": True, "tier": "free"})
-        assert allowed is True
+        assert allowed is False
+        assert reason == "tier_locked"
 
     def test_unlimited_flag_bypasses(self):
         allowed, _ = loop_beta.is_user_allowed(

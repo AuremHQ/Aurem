@@ -40,6 +40,14 @@ from pymongo.errors import OperationFailure
 logger = logging.getLogger("aurem.db_indexes")
 
 
+def _index_keys_match(actual, expected) -> bool:
+    """Mongo index key order is semantic; dict equality is insufficient."""
+    try:
+        return list(actual.items()) == list(dict(expected).items())
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 async def ensure_dedup_indexes(db) -> List[dict]:
     """Return a list of {collection, index_name, created: bool} rows so
     the caller can log which ones actually got made vs already existed."""
@@ -58,12 +66,49 @@ async def ensure_dedup_indexes(db) -> List[dict]:
             results.append({"collection": coll, "name": name, "ok": True})
             logger.info("[G6] ensured index %s on %s", name, coll)
         except OperationFailure as e:
-            # 85 = IndexOptionsConflict (already exists w/ different opts),
-            # 86 = IndexKeySpecsConflict, 68 = IndexAlreadyExists. All fine.
-            results.append({"collection": coll, "name": name, "ok": True,
-                             "existed": True, "note": str(e.details or e)[:120]})
-            logger.debug("[G6] index %s on %s already exists: %s",
-                         name, coll, e)
+            # An index conflict is only success when the live index is
+            # demonstrably equivalent. Codes 68/85/86 alone do not prove
+            # that the requested uniqueness/partial filter is installed.
+            if getattr(e, "code", None) in (68, 85, 86):
+                try:
+                    existing = await db[coll].list_indexes().to_list(length=None)
+                    actual = next((idx for idx in existing
+                                   if idx.get("name") == name), None)
+                    compatible = bool(
+                        actual
+                        and _index_keys_match(actual.get("key", {}), keys)
+                        and bool(actual.get("unique", False)) == unique
+                        and actual.get("partialFilterExpression") == partial
+                    )
+                    if compatible:
+                        results.append({"collection": coll, "name": name,
+                                        "ok": True, "existed": True})
+                        logger.debug("[G6] verified existing index %s on %s",
+                                     name, coll)
+                    else:
+                        results.append({
+                            "collection": coll, "name": name, "ok": False,
+                            "error": "existing index does not match requested keys/options",
+                        })
+                        logger.error(
+                            "[G6] existing index %s on %s is incompatible",
+                            name, coll,
+                        )
+                except Exception as verify_error:  # noqa: BLE001
+                    results.append({
+                        "collection": coll, "name": name, "ok": False,
+                        "error": "could not verify conflicting index: "
+                                 + str(verify_error)[:160],
+                    })
+                    logger.warning(
+                        "[G6] could not verify index %s on %s: %r",
+                        name, coll, verify_error,
+                    )
+            else:
+                results.append({"collection": coll, "name": name, "ok": False,
+                                "error": str(e.details or e)[:200]})
+                logger.warning("[G6] index creation failed for %s on %s: %r",
+                               name, coll, e)
         except Exception as e:                          # noqa: BLE001
             results.append({"collection": coll, "name": name, "ok": False,
                              "error": str(e)[:200]})
@@ -303,6 +348,18 @@ async def ensure_dedup_indexes(db) -> List[dict]:
               "uniq_discovery_task", unique=True,
               partial={"task_id": {"$exists": True, "$type": "string"}})
 
+    # 17) Maxx monthly usage is one counter per user/month. Atomic
+    # pipeline increments alone do not prevent concurrent first-use
+    # upserts from inserting two documents when the collection lacks a
+    # unique key; callers then read one partial counter (observed 49/50
+    # under concurrency). No historical rows are deleted here: if old
+    # duplicates exist, index creation reports failure for manual review.
+    await _mk("cto_maxx_usage",
+              [("user_id", ASCENDING), ("month", ASCENDING)],
+              "uniq_user_month", unique=True,
+              partial={"user_id": {"$exists": True, "$type": "string"},
+                       "month": {"$exists": True, "$type": "string"}})
+
     return results
 
 
@@ -333,6 +390,7 @@ async def get_dedup_index_report(db) -> dict:
         "cto_open_findings": ["uniq_user_project_finding"],
         "project_versions": ["uniq_project_merged_sha", "uniq_project_version_n"],
         "aurem_deploys": ["uniq_deploy_id"],
+        "cto_maxx_usage": ["uniq_user_month"],
     }
     present: dict[str, bool] = {}
     dup_counts: dict[str, int] = {}
@@ -350,6 +408,21 @@ async def get_dedup_index_report(db) -> dict:
         ]
         async for row in db.dev_users.aggregate(pipeline):
             dup_counts["dev_users.email"] = int(row.get("dups", 0))
+    except Exception:
+        pass
+    # Report pre-existing Maxx monthly-counter duplicates without
+    # mutating or deleting any user data.
+    try:
+        pipeline = [
+            {"$match": {"user_id": {"$type": "string"},
+                        "month": {"$type": "string"}}},
+            {"$group": {"_id": {"user_id": "$user_id", "month": "$month"},
+                        "n": {"$sum": 1}}},
+            {"$match": {"n": {"$gt": 1}}},
+            {"$count": "dups"},
+        ]
+        async for row in db.cto_maxx_usage.aggregate(pipeline):
+            dup_counts["cto_maxx_usage.user_id_month"] = int(row.get("dups", 0))
     except Exception:
         pass
     return {

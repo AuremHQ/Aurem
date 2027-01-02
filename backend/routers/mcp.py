@@ -1204,20 +1204,19 @@ async def _tool_get_project_info(user_id: str, args: dict) -> dict:
 # owned by a founder work identically to a JWT-authenticated founder
 # session (the key inherits the user's tier).
 async def _require_founder(user_id: str) -> None:
-    """Raise RuntimeError (mapped to _RPC_TOOL_FAILED) when the caller
-    is not the founder / admin. QA tools are read-only, but the matrix
-    can reveal test gaps that are internal-only intel."""
+    """Raise when the caller is not the configured founder account.
+
+    Legacy is_admin/is_founder/tier fields are display/quota metadata,
+    never authorization evidence for internal QA data.
+    """
     db = get_db()
     if db is None:
         raise RuntimeError("Database unavailable")
     row = await db.dev_users.find_one(
-        {"user_id": user_id},
-        {"_id": 0, "tier": 1, "is_admin": 1, "is_founder": 1},
+        {"user_id": user_id}, {"_id": 0, "email": 1},
     )
-    if not row:
-        raise RuntimeError("QA tools require founder access")
-    if row.get("is_admin") or row.get("is_founder") \
-       or (str(row.get("tier") or "").lower() == "founder"):
+    from services.usage import is_founder_email
+    if row and is_founder_email(row.get("email")):
         return
     raise RuntimeError("QA tools require founder access")
 

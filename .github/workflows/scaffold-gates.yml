@@ -37,4 +37,15 @@ jobs:
       - run: pip install mypy==2.4.1
       - name: mypy (ratchet vs .ci-baselines/mypy.txt)
         working-directory: backend
-        run: mypy services core routers --ignore-missing-imports --follow-imports=silent --no-error-summary | python -I ../scripts/scaffold/ratchet.py mypy --dir ../.ci-baselines
+        shell: bash
+        run: |
+          set +e
+          mypy services core routers --ignore-missing-imports --follow-imports=silent --no-error-summary > /tmp/mypy-findings.txt
+          python -I ../scripts/scaffold/ratchet.py mypy --dir ../.ci-baselines < /tmp/mypy-findings.txt
+          ratchet_status=$?
+          if [ "$ratchet_status" -ne 0 ]; then
+            echo "::group::mypy findings for diagnosis"
+            cat /tmp/mypy-findings.txt
+            echo "::endgroup::"
+          fi
+          exit "$ratchet_status"

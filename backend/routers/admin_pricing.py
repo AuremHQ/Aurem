@@ -425,7 +425,7 @@ async def get_plan_transition_dry_run(authorization: str | None = Header(None)) 
     # a plain-text email. Any admin can reach this endpoint (router-
     # level `require_admin_dep`), but only the founder needs the real
     # address to act on a row; everyone else sees it masked.
-    is_founder = (admin_user or {}).get("tier") == "founder" or is_founder_email((admin_user or {}).get("email"))
+    is_founder = is_founder_email((admin_user or {}).get("email"))
     if not is_founder:
         for row in report.get("rows", []):
             if "email" in row:

@@ -41,6 +41,7 @@ import os
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError
 
 from cto_services.db import require_db
 
@@ -96,13 +97,9 @@ MAXX_MONTHLY_LIMITS = {
 
 
 
-# Founder allow-list: addresses here auto-promote to tier="founder" +
-# is_admin=true on next login. Stored in env so we can hot-rotate without
-# a deploy. Hardcoded fallback for the company founder so the system always
-# recognises them even if env was forgotten in a redeploy.
-_DEFAULT_FOUNDERS = {"teji.ss1986@gmail.com"}
-
-
+# Founder identity has exactly one source of truth: FOUNDER_EMAILS.
+# The deployment contract requires this variable in both preview and prod;
+# a missing value must fail closed rather than silently grant Owner access.
 def normalize_email(email: str | None) -> str:
     """Canonical form of an email identity, used EVERYWHERE an email
     is stored or compared. Plain strip().lower() let Unicode
@@ -123,7 +120,7 @@ def normalize_email(email: str | None) -> str:
 def founder_emails() -> set[str]:
     raw = os.environ.get("FOUNDER_EMAILS", "")
     extra = {normalize_email(e) for e in raw.split(",") if e.strip()}
-    return _DEFAULT_FOUNDERS | extra
+    return extra
 
 
 def is_founder_email(email: str | None) -> bool:
@@ -150,8 +147,11 @@ async def get_usage(user_id: str, db=None) -> dict:
     email = user.get("email")
     tier = user.get("tier", "free")
     # Defensive: email-based founder check wins over a stale tier value
-    if is_founder_email(email) or tier == "founder" or user.get("is_unlimited"):
+    if is_founder_email(email) or user.get("is_unlimited"):
         tier = "founder"
+    elif tier == "founder":
+        # A legacy tier label is not proof of founder identity.
+        tier = "free"
 
     granted = int(user.get("tokens_granted") or 0)
     plan_limit = PLAN_LIMITS.get(tier, PLAN_LIMITS["free"])
@@ -482,10 +482,10 @@ async def get_maxx_usage(user_id: str) -> dict:
         tier = "free"
     else:
         tier = user.get("tier", "free")
-        if (is_founder_email(user.get("email"))
-            or user.get("is_unlimited")
-            or tier == "founder"):
+        if is_founder_email(user.get("email")) or user.get("is_unlimited"):
             tier = "founder"
+        elif tier == "founder":
+            tier = "free"
 
     cap = MAXX_MONTHLY_LIMITS.get(tier)
     # Unlimited (Team / Founder)
@@ -525,9 +525,10 @@ async def _maxx_cap_for_user(user_id: str) -> int | None:
         tier = "free"
     else:
         tier = user.get("tier", "free")
-        if (is_founder_email(user.get("email"))
-                or user.get("is_unlimited") or tier == "founder"):
+        if is_founder_email(user.get("email")) or user.get("is_unlimited"):
             tier = "founder"
+        elif tier == "founder":
+            tier = "free"
     return MAXX_MONTHLY_LIMITS.get(tier)
 
 
@@ -551,15 +552,24 @@ async def incr_maxx_usage(user_id: str) -> int:
     cap = await _maxx_cap_for_user(user_id)
     created_at = datetime.now(UTC).isoformat()
 
+    counter_key = {"user_id": user_id, "month": bucket}
     if cap is None:
         # Unlimited tier — no overage concept applies, plain increment.
-        res = await db.cto_maxx_usage.find_one_and_update(
-            {"user_id": user_id, "month": bucket},
-            {"$inc": {"count": 1},
-             "$setOnInsert": {"created_at": created_at}},
-            upsert=True,
-            return_document=True,
-        )
+        update = {"$inc": {"count": 1},
+                  "$setOnInsert": {"created_at": created_at}}
+        try:
+            res = await db.cto_maxx_usage.find_one_and_update(
+                counter_key, update, upsert=True, return_document=True,
+            )
+        except DuplicateKeyError:
+            # Concurrent first writers can race the upsert. The unique
+            # (user_id, month) index elects one insert winner; retry the
+            # loser as an update so its increment is not lost.
+            res = await db.cto_maxx_usage.find_one_and_update(
+                counter_key, update, upsert=False, return_document=True,
+            )
+            if res is None:
+                raise
         return int((res or {}).get("count") or 1)
 
     pipeline = [
@@ -576,11 +586,17 @@ async def incr_maxx_usage(user_id: str) -> int:
             ],
         }}},
     ]
-    res = await db.cto_maxx_usage.find_one_and_update(
-        {"user_id": user_id, "month": bucket},
-        pipeline,
-        upsert=True,
-        return_document=True,
-    )
+    try:
+        res = await db.cto_maxx_usage.find_one_and_update(
+            counter_key, pipeline, upsert=True, return_document=True,
+        )
+    except DuplicateKeyError:
+        # The unique monthly key makes simultaneous first-use upserts
+        # safe; the loser retries against the winner's row.
+        res = await db.cto_maxx_usage.find_one_and_update(
+            counter_key, pipeline, upsert=False, return_document=True,
+        )
+        if res is None:
+            raise
     return int((res or {}).get("count") or 1)
 

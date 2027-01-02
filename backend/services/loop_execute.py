@@ -225,10 +225,14 @@ async def _generate_one_inner(
     logger.info("[execute] %d/%d fetching %s", idx, total, path)
     current = ""
     try:
-        current = await fetch_file(owner, repo, path, branch, token) or ""
+        current = await fetch_file(owner, repo, path, branch, token, strict=True) or ""
     except Exception as e:                              # noqa: BLE001
-        from core.errors import BinaryFileError, UnsupportedEncodingError
-        if isinstance(e, (BinaryFileError, UnsupportedEncodingError)):
+        from core.errors import (
+            BinaryFileError, GitHubFileReadError, UnsupportedEncodingError,
+        )
+        if isinstance(e, (
+            BinaryFileError, GitHubFileReadError, UnsupportedEncodingError,
+        )):
             # Part B · W3 · 2026-08 — never treat a binary/legacy-
             # encoded file as "new" (that would overwrite it with
             # LLM-generated text on commit). Propagate so the caller's
@@ -239,8 +243,8 @@ async def _generate_one_inner(
                 "attempted).", idx, total, type(e).__name__, path,
             )
             raise
-        logger.warning("[execute] fetch_file failed for %s: %r (treating as new file)", path, e)
-        current = ""
+        logger.exception("[execute] refusing unsafe generation after GitHub read failure for %s", path)
+        raise
 
     # Session 6 · Item 3 (2026-07-31) — MINIMAL-EDIT FAST PATH.
     # Real-user QA: "add a one-line comment at the top of README.md"

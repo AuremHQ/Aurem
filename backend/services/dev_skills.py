@@ -145,8 +145,12 @@ async def find_usages(ctx: dict, args: dict) -> dict:
                 if it.get("type") == "blob"
                 and it["path"].endswith((".py", ".js", ".jsx", ".ts", ".tsx"))
             ][:80]   # cap so we don't blow rate-limit
-        except Exception:
-            files = []
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": f"GitHub repository tree read failed: {type(exc).__name__}",
+                "gate": "read_failed",
+            }
 
         # branch already resolved above from BINContext (Iter 212m-172).
 

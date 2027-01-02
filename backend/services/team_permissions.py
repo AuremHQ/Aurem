@@ -101,12 +101,16 @@ async def team_feature_enabled(db, owner_user_id: str) -> bool:
     member should see the same answer as their owner) is on a tier
     that includes team management, or is staff (admin/founder)."""
     owner = await db.dev_users.find_one(
-        {"user_id": owner_user_id}, {"_id": 0, "tier": 1, "is_admin": 1, "is_founder": 1})
+        {"user_id": owner_user_id},
+        {"_id": 0, "tier": 1, "email": 1},
+    )
     if not owner:
         return False
-    if owner.get("is_admin") or owner.get("is_founder"):
+    from services.usage import is_founder_email
+    if is_founder_email(owner.get("email")):
         return True
-    return (owner.get("tier") or "").lower() in TEAM_FEATURE_TIERS
+    tier = (owner.get("tier") or "").lower()
+    return tier in TEAM_FEATURE_TIERS
 
 
 def _satisfies(have: str, required: str) -> bool:

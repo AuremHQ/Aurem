@@ -28,6 +28,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Header, HTTPException
 
 from cto_services.db import require_db
+from cto_services.auth import require_admin
 from routers.auth import current_dev
 from services.brain_gateway import (
     delete_own_brain_calls,
@@ -39,7 +40,6 @@ from services.project_memory import (
     delete_all_project_memory_for_user,
     delete_project_memory,
 )
-from services.usage import is_founder_email
 
 admin_router = APIRouter(prefix="/api/admin/brain", tags=["brain-admin"])
 user_router = APIRouter(prefix="/api/brain", tags=["brain-user"])
@@ -47,20 +47,9 @@ user_router = APIRouter(prefix="/api/brain", tags=["brain-user"])
 router = admin_router
 
 
-def _require_admin(me: dict) -> None:
-    is_admin = bool(
-        me.get("is_admin")
-        or me.get("tier") == "founder"
-        or is_founder_email(me.get("email"))
-    )
-    if not is_admin:
-        raise HTTPException(status_code=403, detail="Admin only")
-
-
 @admin_router.get("/scoreboard")
 async def model_scoreboard(authorization: str | None = Header(None)) -> dict:
-    me = await current_dev(authorization)
-    _require_admin(me)
+    await require_admin(authorization)
     db = require_db()
     rows = await get_model_scoreboard(db)
     return {"scoreboard": rows}
@@ -72,8 +61,7 @@ async def export_candidates(authorization: str | None = Header(None)) -> dict:
     founder to review before manually approving anything into
     backend/knowledge/. This endpoint never writes to that directory
     — it only returns the draft."""
-    me = await current_dev(authorization)
-    _require_admin(me)
+    await require_admin(authorization)
     db = require_db()
     draft = await export_anonymized_global_draft(db)
     return {"draft": draft}
@@ -87,8 +75,7 @@ async def brain_health(authorization: str | None = Header(None)) -> dict:
     24h, how many rows have been promoted to candidate, and the
     current ORA_KNOWLEDGE_MODE value. Read-only — never changes
     anything."""
-    me = await current_dev(authorization)
-    _require_admin(me)
+    await require_admin(authorization)
     db = require_db()
     snapshot = await get_health_snapshot(db)
     return snapshot

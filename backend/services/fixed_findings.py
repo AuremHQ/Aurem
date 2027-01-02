@@ -93,8 +93,16 @@ async def get_fixed_map(db, *, user_id: str, project_id: str) -> dict:
                 "html_url":   row.get("html_url") or "",
                 "fixed_at":   row.get("fixed_at") or "",
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        # A failed ledger read must never be represented as an empty ledger:
+        # doing so reclassifies previously-fixed findings as active and can
+        # produce misleading health scores. Fail the scan closed instead.
+        logger.exception(
+            "get_fixed_map failed user=%s project=%s; refusing to return "
+            "an incomplete fixed-findings ledger",
+            user_id, project_id,
+        )
+        raise RuntimeError("fixed findings ledger unavailable") from exc
     return out
 
 

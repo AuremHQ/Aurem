@@ -59,15 +59,18 @@ async def get_user_tier(db, user_id: str) -> str:
     """Reads dev_users.tier — falls back to 'free' if row missing."""
     row = await db.dev_users.find_one(
         {"user_id": user_id},
-        {"tier": 1, "is_founder": 1, "_id": 0},
+        {"tier": 1, "email": 1, "_id": 0},
     ) or {}
-    if row.get("is_founder"):
+    from services.usage import is_founder_email
+    if is_founder_email(row.get("email")):
         return "founder"
-    return row.get("tier") or "free"
+    tier = row.get("tier") or "free"
+    return "free" if tier == "founder" else tier
 
 
 def is_founder(user: dict) -> bool:
-    return bool(user.get("is_founder") or user.get("is_admin"))
+    from services.usage import is_founder_email
+    return is_founder_email((user or {}).get("email"))
 
 
 def check_feature_allowed(tier: str, feature: str) -> bool:

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, validator
 
 from cto_services.auth import current_dev
 from cto_services.db import get_db
+from services.usage import is_founder_email
 from services.orchestrator import chat_with_tools
 from services.llm import call_emergent_watchdog
 from services.repo_context import get_repo_context
@@ -239,10 +240,7 @@ async def _chat_send_resolve_project_context(body, user):
             user_id=user["user_id"],
             project_id=pid,
             db=_db,
-            is_founder=bool(
-                user.get("is_admin") or user.get("is_unlimited")
-                or (user.get("tier") == "founder")
-            ),
+            is_founder=is_founder_email(user.get("email")),
         )
         try:
             repo_ctx = await asyncio.wait_for(
@@ -845,11 +843,7 @@ async def chat_send(
     # Iter 212m-168 — surface founder/admin role to the orchestrator so
     # only these accounts see `execute_bash` (local pod filesystem).
     from services.usage import is_founder_email as _is_fnd_email
-    _is_fnd = bool(
-        user.get("is_admin") or user.get("is_unlimited")
-        or (user.get("tier") == "founder")
-        or _is_fnd_email(user.get("email"))
-    )
+    _is_fnd = _is_fnd_email(user.get("email"))
     # 2026-09-06 · Phase 1 chat.py refactor (the "load-bearing dedup") —
     # this ONE call replaces what used to be 5 independently
     # hand-copied pre-LLM checks (confirm-boundary / intent-classify /

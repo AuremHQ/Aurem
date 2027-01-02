@@ -166,7 +166,7 @@ def client(fake_db):
             raise _HE(401, "Authorization header missing")
         token = auth.split(" ", 1)[1]
         return {"user_id": token, "is_admin": token == "admin-user",
-                "is_unlimited": False, "tier": "pro"}
+                "is_unlimited": token == "admin-user", "tier": "pro"}
 
     async def _fake_require_admin(auth):
         user = await _fake_current_dev(auth)

@@ -54,6 +54,10 @@ if _env_file.is_file():
 # import/collection; it does not change any assertion or auth behavior.
 os.environ.setdefault("JWT_SECRET", "ci-test-secret-32-chars-minimum!!")
 
+# The CI test identity is configured through the same allow-list consumed by
+# production code; this is test-only configuration, not a runtime fallback.
+os.environ.setdefault("FOUNDER_EMAILS", "teji.ss1986@gmail.com")
+
 
 # ── 2026-08-28 · P0-4/P2-A fix — export REACT_APP_BACKEND_URL for tests ──
 # Backend .env doesn't have this key (it's a frontend-only var), but

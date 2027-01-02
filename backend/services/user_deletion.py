@@ -185,12 +185,5 @@ async def is_founder(email: Optional[str]) -> bool:
     """True iff `email` is on the FOUNDER_EMAILS deploy-time list.
     Founders MUST NOT be deletable via self-serve (would brick login
     + billing infrastructure); they must contact support instead."""
-    import os
-    if not email:
-        return False
-    e_lower = email.strip().lower()
-    founder_list = [
-        e.strip().lower() for e in
-        (os.environ.get("FOUNDER_EMAILS") or "").split(",") if e.strip()
-    ]
-    return e_lower in founder_list
+    from services.usage import is_founder_email
+    return is_founder_email(email)

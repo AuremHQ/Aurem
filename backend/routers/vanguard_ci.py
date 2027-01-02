@@ -38,7 +38,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException
 
-from cto_services.auth import current_dev
+from cto_services.auth import current_dev, require_admin
 from cto_services.db import get_db
 from services.team_permissions import check_permission
 
@@ -271,12 +271,12 @@ async def list_ci_findings(
 
     query: dict = {}
     if repo:
-        if repo not in own_repos and not user.get("is_admin"):
+        if repo not in own_repos:
             raise HTTPException(403, "Not your repo")
         query["repo"] = repo
     elif own_repos:
         query["repo"] = {"$in": list(own_repos)}
-    elif not user.get("is_admin"):
+    elif not own_repos:
         return {"ok": True, "runs": []}
 
     runs: list[dict] = []
@@ -322,11 +322,7 @@ async def ci_ingest_status(authorization: str = Header(None)) -> dict:
       last_run:   dict|None — most-recent run summary, if any
       setup_steps: list of strings — actionable next steps when not ready
     """
-    user = await current_dev(authorization)
-    if not (user.get("is_admin")
-            or user.get("is_unlimited")
-            or (user.get("tier") or "").lower() == "founder"):
-        raise HTTPException(403, "founder access required")
+    await require_admin(authorization)
 
     token_set = bool(_shared_secret())
     db = get_db()

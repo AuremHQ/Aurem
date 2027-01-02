@@ -290,8 +290,7 @@ async def _call_llm_with_meta_impl(system: str, user: str,
                 None
                 if _u is None
                 else bool(
-                    _u.get("tier") == "founder"
-                    or _u.get("is_unlimited")
+                    _u.get("is_unlimited")
                     or _is_founder_email(_u.get("email"))
                 )
             )

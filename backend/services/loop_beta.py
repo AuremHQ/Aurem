@@ -125,10 +125,10 @@ def is_user_allowed(user_doc: dict) -> tuple[bool, str]:
     """
     if not user_doc:
         return False, "no_user"
+    from services.usage import is_founder_email
     is_founder = bool(
-        user_doc.get("is_admin")
-        or user_doc.get("is_unlimited")
-        or user_doc.get("tier") == "founder"
+        user_doc.get("is_unlimited")
+        or is_founder_email(user_doc.get("email"))
     )
     if is_founder:
         return True, ""
@@ -312,10 +312,10 @@ async def assert_maxx_daily_budget(db, user_id: str) -> None:
     try:
         u = await db.dev_users.find_one(
             {"user_id": user_id},
-            {"_id": 0, "is_admin": 1, "is_unlimited": 1, "tier": 1},
+            {"_id": 0, "is_unlimited": 1, "email": 1},
         )
-        if u and (u.get("is_admin") or u.get("is_unlimited")
-                  or u.get("tier") == "founder"):
+        from services.usage import is_founder_email
+        if u and (u.get("is_unlimited") or is_founder_email(u.get("email"))):
             return
     except Exception:
         pass
@@ -403,8 +403,8 @@ async def auto_trip_kill_switch_if_stuck(db) -> Optional[dict]:
         pass
     # Best-effort incident log entry so it also shows up in Guard-20 UI.
     try:
-        from services.incident_log import upsert_incident
-        await upsert_incident(
+        from services.incident_log import open_incident
+        await open_incident(
             db,
             guard="loop_beta",
             severity="critical",
