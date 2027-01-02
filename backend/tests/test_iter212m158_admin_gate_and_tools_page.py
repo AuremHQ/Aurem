@@ -107,28 +107,32 @@ def test_tools_page_exists_and_has_all_four_cards():
     # the pattern lives in the JSX once and the suffix is per-tool at
     # render time.
     assert 'data-testid={`tools-card-${tool.id}`}' in src
-    # No links to the protected routes — per spec "DO NOT link this
-    # page to actual tool routes".
-    for route in ("/codebase-health", "/admin/vanguard"):
-        assert route not in src, f"unexpected link to {route}"
+    # UI-fix C1 (commit 81a908f3f8359ed4dc6e8c57bce1a60b418600f2)
+    # deliberately changed the cards from previews to real links for the
+    # two live pages; embedded tools still have no standalone route.
+    assert 'route: "/bug-hunt"' in src
+    assert 'route: "/codebase-health"' in src
+    assert 'kind: "embedded"' in src
+    assert 'route: "/admin/vanguard"' not in src
 
 
-def test_tools_page_uses_real_repos_hook():
+def test_tools_page_does_not_duplicate_the_dashboard_repo_picker():
+    # UI-fix C1 (commit 81a908f3f8359ed4dc6e8c57bce1a60b418600f2)
+    # removed the duplicate repo picker; this page now only links to
+    # existing tools and must not make a second project-list request.
     src = (_FRONTEND / "pages" / "ToolsPage.jsx").read_text()
-    # The mock useRepos() with hard-coded "your-org/*" repos is gone.
     assert '"your-org/frontend"' not in src
-    # And the real /cto/projects/list fetch is wired.
-    assert '/cto/projects/list' in src
-    # Hook name preserved per founder spec.
-    assert "function useRepos" in src
+    assert '/cto/projects/list' not in src
+    assert "function useRepos" not in src
 
 
-def test_tools_page_notify_form_posts_to_notify_interest():
+def test_tools_page_has_no_stale_notify_form_for_live_or_embedded_tools():
+    # UI-fix C1 (commit 81a908f3f8359ed4dc6e8c57bce1a60b418600f2)
+    # replaced "Coming soon" cards + notify form with real links for live
+    # tools and honest embedded-tool descriptions.
     src = (_FRONTEND / "pages" / "ToolsPage.jsx").read_text()
-    # The notify-me form fires the POST that the new backend handles.
-    assert 'api.post("/notify-interest"' in src
-    # Payload shape matches the contract.
-    assert "{ tool: tool.id, email, repo:" in src
+    assert 'api.post("/notify-interest"' not in src
+    assert "notify-interest" not in src
 
 
 def test_tools_route_registered_in_app_jsx():
@@ -159,10 +163,13 @@ def test_dashboard_routes_tools_id_to_slash_tools():
 
 # ─── /notify-interest backend endpoint ──────────────────────────────
 
-def test_notify_interest_router_registered():
+def test_notify_interest_router_is_not_exposed_without_a_client_form():
+    # UI-fix C1 (commit 81a908f3f8359ed4dc6e8c57bce1a60b418600f2)
+    # removed the notify form, so the unused persistence endpoint must not
+    # be mounted as a public API route.
     main = (_BACKEND / "main.py").read_text()
-    assert "from routers.notify_interest import router" in main
-    assert "notify_interest_router" in main
+    assert "from routers.notify_interest import router" not in main
+    assert "notify_interest_router" not in main
 
 
 def test_notify_interest_validates_input():
