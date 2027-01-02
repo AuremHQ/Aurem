@@ -403,8 +403,8 @@ async def auto_trip_kill_switch_if_stuck(db) -> Optional[dict]:
         pass
     # Best-effort incident log entry so it also shows up in Guard-20 UI.
     try:
-        from services.incident_log import upsert_incident
-        await upsert_incident(
+        from services.incident_log import open_incident
+        await open_incident(
             db,
             guard="loop_beta",
             severity="critical",
