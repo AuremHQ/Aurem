@@ -469,12 +469,6 @@ ADMIN_ROUTE_REGISTRY: list[tuple[str, str, str, object]] = [
     ("POST", "/api/aurem-dev/admin/harness/releases", "harness.releases", MANAGE),
     ("POST", "/api/aurem-dev/admin/harness/releases/{release_id}/publish", "harness.releases", MANAGE),
     ("GET",  "/api/aurem-dev/admin/harness/downloads", "harness.downloads", VIEW),
-]
-
-    # Admin Team S1 audit follow-up: routes discovered by the live-route
-    # fitness test but not yet assigned a screen-level policy. Keep each
-    # explicitly Owner-only (same effective behaviour as an absent entry)
-    # until product/security review assigns a least-privilege screen key.
     ("DELETE", "/api/aurem-dev/admin/pricing/fixed-costs/{*}", None, OWNER_ONLY),
     ("GET", "/api/_diag/memory", None, OWNER_ONLY),
     ("GET", "/api/admin/brain/export-candidates", None, OWNER_ONLY),
@@ -514,7 +508,7 @@ ADMIN_ROUTE_REGISTRY: list[tuple[str, str, str, object]] = [
     ("POST", "/api/aurem-dev/loop/force-release-lock", None, OWNER_ONLY),
     ("POST", "/api/aurem-dev/ora-chat/sessions/{*}/project", None, OWNER_ONLY),
     ("POST", "/api/deploy/share", None, OWNER_ONLY),
-
+]
 import re as _re
 
 _PARAM_RE = _re.compile(r"\{[^{}]+\}")
