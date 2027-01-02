@@ -15,6 +15,10 @@
 #     runners) and enforced in the preview environment.
 name: Auto-QA — Regression Library Gate
 
+concurrency:
+  group: auto-qa-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: ['**']
