@@ -3,7 +3,7 @@
 Branch: fix/critical-reliability-2027-01
 PR: #549 (must remain draft; no merge/deploy)
 Main: untouched
-Last application commit observed: cc60165559fbdcb9d1243b34f4f69421012e510b
+Last application commit observed: 84c0149b981f45ae9057d2d7a0ebfaafa113993d
 Last CI merge ref: 899c786f9d4674c6852f92571df57ec7473605cb (CI merge ref before latest allowlist cleanup; new run pending)
 Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regression 53330974866.
 
@@ -33,6 +33,6 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 - None confirmed yet. No item may be marked BLOCKED without three attempts or an external/upstream blocker diagnosis.
 
 ## Last commit / next action
-- Last branch commit SHA: cc60165559fbdcb9d1243b34f4f69421012e510b
-- Last observed CI run: 53330980673 (scaffold failure); backend run 53330980635 still in progress at snapshot. Commit c5f8a1f... triggers re-verification.
-- Next concrete action: fetch final backend pytest job status and artifact list for run 53330980635; obtain pytest failure report, then compare all failures against the 516/16 baseline. Separately inspect mypy configuration/ratchet and prior baseline artifact before changing typed code.
+- Last branch commit SHA: 84c0149b981f45ae9057d2d7a0ebfaafa113993d
+- Last observed CI run: 53332042311, job 165164639783; mypy 434 vs old baseline 464. CI for baseline update is pending.
+- Next concrete action: fetch latest runs for 84c0149b981f45ae9057d2d7a0ebfaafa113993d; confirm mypy 434 == baseline 434 and obtain backend pytest artifact. Then continue W1 delta triage.
