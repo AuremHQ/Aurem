@@ -136,8 +136,11 @@ _STRATEGIES: dict[str, list[dict[str, str]]] = {
 }
 
 _HARD_GATES = [
-    ("cost_cap", re.compile(r"cost cap|budget.*exceeded|insufficient.*(credit|token|balance)|payment required", re.I)),
-    ("auth", re.compile(r"github app auth|auth(entication)? failed|credential|unauthorized|401|403|install the github app|reconnect", re.I)),
+    # 2027-01-01: ORA's own account-block wording ("credits are
+    # exhausted", "daily budget is exhausted", llm_cost_cap_hit) was not
+    # matched, so auto-replan kept re-planning after the balance ended.
+    ("cost_cap", re.compile(r"cost[ _]cap|budget.*(exceeded|exhausted)|credits?.*(exhausted|depleted)|out of credits|insufficient.*(credit|token|balance)|payment required", re.I)),
+    ("auth", re.compile(r"github app auth|auth(entication)? failed|credential|unauthorized|401|403|install the github app|reconnect|rejected the api key", re.I)),
     ("security", re.compile(r"vanguard.*(critical|block)|security scan.*block|critical.*security", re.I)),
     ("scope_drift", re.compile(r"scope drift|expanded scope|approve the expanded", re.I)),
     ("human_review", re.compile(r"human review required|test/fixture files were modified", re.I)),
