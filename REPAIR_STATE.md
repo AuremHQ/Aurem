@@ -3,7 +3,7 @@
 Branch: fix/critical-reliability-2027-01
 PR: #549 (must remain draft; no merge/deploy)
 Main: untouched
-Last application commit observed: c08e05e847ddcae1d95bc9568ce0f40ea1fa007d
+Last application commit observed: 6757407082cb170c9cffa80859255d6a80db0bbf
 Last CI merge ref: 899c786f9d4674c6852f92571df57ec7473605cb (CI merge ref before latest allowlist cleanup; new run pending)
 Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regression 53330974866.
 
@@ -14,7 +14,7 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 - W4 Founder identity source of truth + cross-account denial test: IN-PROGRESS — `services.usage.is_founder_email` is now the shared identity policy for auth/loop/quota plus feature-window access, user deletion protection, and admin deletion protection. Removed 3 duplicate env-only checks; added 3 consistency tests in `test_regression_founder_identity_source_of_truth.py` (commit 6d92762a). Cross-account legacy-admin denial regression exists in `test_regression_iter2026_45_part2b_r5_fail_closed_ownership.py::TestFixPipelineJobOwnershipFailClosed::test_summary_endpoint_legacy_admin_flag_does_not_bypass_ownership`. Await CI proof.
 - W5 RBAC route audit: IN-PROGRESS — 39 missing routes registered owner-only in 5b72e6f; complete 399-entry route-by-route verification NOT MEASURED.
 - W6 Feature flags + fixed-findings cache review: PENDING — NOT MEASURED.
-- W7 rerunfailures subset twice + plugin crash root cause: PENDING — NOT MEASURED.
+- W7 rerunfailures subset twice + plugin crash root cause: IN-PROGRESS — pinned pytest-rerunfailures upgraded 16.6 -> 16.7 (PyPI release 2026-09-17); 16.7 uses pytest_runtest_makereport wrapper hook instead of the old 16.6 hookwrapper path. Re-enabled plugin in main backend pytest job. Added two plugin-disabled runs of the exact previously retried quality-gate subset and a JUnit comparison/artifact; any status flip or deterministic failure makes the gate red. Fix commit 6757407082cb170c9cffa80859255d6a80db0bbf. CI evidence pending.
 - W8 3 advisory allowlist expiry/tracking/upstream check: IN-PROGRESS — exactly 3 entries remain (2 extract-zip + 1 zod), each expires 2027-01-31 and now references tracking issue #552. G15 artifact 18479746113 / run 53332127641 reports exactly 3 allowlisted findings and 0 unhandled. Upstream re-check 2027-01-02: extract-zip still has no published patched npm version; zod is locked at 3.25.76 via chromium-bidi@14.0.0 -> zod ^3.24.1, with no compatible 3.x fix. Re-check due 2027-01-31. Withdrawn braces CVE-2026-93687 entry removed in cc60165559fbdcb9d1243b34f4f69421012e510b (GitHub Advisory Database withdrawal 2026-10-23).
 - W9 final same-SHA gate sweep: PENDING.
 
@@ -35,4 +35,4 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 ## Last commit / next action
 - Last branch commit SHA: 6d92762afad90d1d1f06fbaac91bac762483aeda
 - Last observed CI: 53332576377 scaffold gates PASS on SHA a55a7b8; G15 artifact 18479746113 / run 53332127641 confirms exactly 3 entries. Backend pytest run 53332576317 was still in progress at last observation.
-- Next concrete action: fetch latest runs for c08e05e847ddcae1d95bc9568ce0f40ea1fa007d; verify the 39-test deploy-admin cluster and Loop legacy-admin policy tests are green, then obtain full pytest report and continue delta triage.
+- Next concrete action: fetch latest runs for 6757407082cb170c9cffa80859255d6a80db0bbf; verify plugin 16.7 no longer crashes, inspect the double-run JUnit artifact for status flips, and obtain full pytest report.
