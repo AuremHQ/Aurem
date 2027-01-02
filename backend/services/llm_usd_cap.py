@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 logger = logging.getLogger("aurem.llm_usd_cap")
 
@@ -54,8 +54,10 @@ def _current_month_key(ts: Optional[float] = None) -> str:
 
 
 async def get_usd_caps(db) -> dict:
-    caps = {"per_plan": dict(DEFAULT_PER_PLAN_CAPS_USD),
-            "global_kill_switch_usd": DEFAULT_GLOBAL_KILL_SWITCH_USD}
+    caps: dict[str, Any] = {
+        "per_plan": dict(DEFAULT_PER_PLAN_CAPS_USD),
+        "global_kill_switch_usd": DEFAULT_GLOBAL_KILL_SWITCH_USD,
+    }
     if db is None:
         return caps
     try:
