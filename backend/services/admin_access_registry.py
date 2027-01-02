@@ -37,7 +37,7 @@ OWNER_ONLY = "owner_only"   # never satisfied by any role level — only Owner
 # (method, path_template, screen_key, level)
 # path_template is the FULL path as Starlette's matched route exposes it,
 # i.e. WITH the "/api/aurem-dev" (or "/ora-chat") app-level prefix.
-ADMIN_ROUTE_REGISTRY: list[tuple[str, str, str, object]] = [
+ADMIN_ROUTE_REGISTRY: list[tuple[str, str, str | None, object]] = [
     # ───────────────────────── home.home ─────────────────────────
     ("GET", "/api/aurem-dev/admin/dashboard", "home.home", VIEW),
     ("GET", "/api/aurem-dev/admin/presence/summary", "home.home", VIEW),
