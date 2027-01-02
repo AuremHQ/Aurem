@@ -41,6 +41,7 @@ import os
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
+from pymongo.errors import DuplicateKeyError
 
 from cto_services.db import require_db
 
@@ -555,15 +556,24 @@ async def incr_maxx_usage(user_id: str) -> int:
     cap = await _maxx_cap_for_user(user_id)
     created_at = datetime.now(UTC).isoformat()
 
+    counter_key = {"user_id": user_id, "month": bucket}
     if cap is None:
         # Unlimited tier — no overage concept applies, plain increment.
-        res = await db.cto_maxx_usage.find_one_and_update(
-            {"user_id": user_id, "month": bucket},
-            {"$inc": {"count": 1},
-             "$setOnInsert": {"created_at": created_at}},
-            upsert=True,
-            return_document=True,
-        )
+        update = {"$inc": {"count": 1},
+                  "$setOnInsert": {"created_at": created_at}}
+        try:
+            res = await db.cto_maxx_usage.find_one_and_update(
+                counter_key, update, upsert=True, return_document=True,
+            )
+        except DuplicateKeyError:
+            # Concurrent first writers can race the upsert. The unique
+            # (user_id, month) index elects one insert winner; retry the
+            # loser as an update so its increment is not lost.
+            res = await db.cto_maxx_usage.find_one_and_update(
+                counter_key, update, upsert=False, return_document=True,
+            )
+            if res is None:
+                raise
         return int((res or {}).get("count") or 1)
 
     pipeline = [
@@ -580,11 +590,17 @@ async def incr_maxx_usage(user_id: str) -> int:
             ],
         }}},
     ]
-    res = await db.cto_maxx_usage.find_one_and_update(
-        {"user_id": user_id, "month": bucket},
-        pipeline,
-        upsert=True,
-        return_document=True,
-    )
+    try:
+        res = await db.cto_maxx_usage.find_one_and_update(
+            counter_key, pipeline, upsert=True, return_document=True,
+        )
+    except DuplicateKeyError:
+        # The unique monthly key makes simultaneous first-use upserts
+        # safe; the loser retries against the winner's row.
+        res = await db.cto_maxx_usage.find_one_and_update(
+            counter_key, pipeline, upsert=False, return_document=True,
+        )
+        if res is None:
+            raise
     return int((res or {}).get("count") or 1)
 

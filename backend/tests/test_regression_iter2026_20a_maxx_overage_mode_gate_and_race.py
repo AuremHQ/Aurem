@@ -189,8 +189,20 @@ class TestIncrMaxxUsageAtomicOverageDecision:
         cap=20. Expected overage_count == max(0, 50 - 20) == 30,
         EXACTLY — any race-induced drift fails this."""
         from services import usage
+        from services.db_indexes import ensure_dedup_indexes
         monkeypatch.setenv("TOKEN_BILLING_MODE", "on")
         monkeypatch.setitem(usage.MAXX_MONTHLY_LIMITS, "pro", 20)
+        index_results = await ensure_dedup_indexes(db)
+        maxx_index = next(
+            (r for r in index_results
+             if r.get("collection") == "cto_maxx_usage"
+             and r.get("name") == "uniq_user_month"),
+            None,
+        )
+        assert maxx_index and maxx_index.get("ok") is True, (
+            "Maxx concurrency requires the unique (user_id, month) index; "
+            f"bootstrap result was {maxx_index!r}"
+        )
         u = _uid("raceincr")
         await db.dev_users.insert_one({"user_id": u, "tier": "pro"})
         monkeypatch.setattr(usage, "require_db", lambda: db)
@@ -200,6 +212,9 @@ class TestIncrMaxxUsageAtomicOverageDecision:
         bucket = _current_ym()
         row = await db.cto_maxx_usage.find_one({"user_id": u, "month": bucket})
         assert row["count"] == 50
+        assert await db.cto_maxx_usage.count_documents(
+            {"user_id": u, "month": bucket}
+        ) == 1, "concurrent upserts must converge on one monthly counter row"
         assert row["overage_count"] == 30, (
             f"expected exactly max(0, 50-20)=30, got {row['overage_count']} — "
             f"a TOCTOU race between the capped-check read and the increment"

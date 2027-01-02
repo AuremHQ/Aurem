@@ -348,6 +348,18 @@ async def ensure_dedup_indexes(db) -> List[dict]:
               "uniq_discovery_task", unique=True,
               partial={"task_id": {"$exists": True, "$type": "string"}})
 
+    # 17) Maxx monthly usage is one counter per user/month. Atomic
+    # pipeline increments alone do not prevent concurrent first-use
+    # upserts from inserting two documents when the collection lacks a
+    # unique key; callers then read one partial counter (observed 49/50
+    # under concurrency). No historical rows are deleted here: if old
+    # duplicates exist, index creation reports failure for manual review.
+    await _mk("cto_maxx_usage",
+              [("user_id", ASCENDING), ("month", ASCENDING)],
+              "uniq_user_month", unique=True,
+              partial={"user_id": {"$exists": True, "$type": "string"},
+                       "month": {"$exists": True, "$type": "string"}})
+
     return results
 
 
@@ -378,6 +390,7 @@ async def get_dedup_index_report(db) -> dict:
         "cto_open_findings": ["uniq_user_project_finding"],
         "project_versions": ["uniq_project_merged_sha", "uniq_project_version_n"],
         "aurem_deploys": ["uniq_deploy_id"],
+        "cto_maxx_usage": ["uniq_user_month"],
     }
     present: dict[str, bool] = {}
     dup_counts: dict[str, int] = {}
@@ -395,6 +408,21 @@ async def get_dedup_index_report(db) -> dict:
         ]
         async for row in db.dev_users.aggregate(pipeline):
             dup_counts["dev_users.email"] = int(row.get("dups", 0))
+    except Exception:
+        pass
+    # Report pre-existing Maxx monthly-counter duplicates without
+    # mutating or deleting any user data.
+    try:
+        pipeline = [
+            {"$match": {"user_id": {"$type": "string"},
+                        "month": {"$type": "string"}}},
+            {"$group": {"_id": {"user_id": "$user_id", "month": "$month"},
+                        "n": {"$sum": 1}}},
+            {"$match": {"n": {"$gt": 1}}},
+            {"$count": "dups"},
+        ]
+        async for row in db.cto_maxx_usage.aggregate(pipeline):
+            dup_counts["cto_maxx_usage.user_id_month"] = int(row.get("dups", 0))
     except Exception:
         pass
     return {
