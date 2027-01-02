@@ -327,3 +327,21 @@ def test_r4_team_member_disable_2fa_requires_mfa_claim(team_member_factory):
     with TestClient(app) as client:
         resp = _post(client, "/api/aurem-dev/admin/2fa/disable", token, json={"code": "000000"})
     assert resp.status_code == 403, "R4: disable must require an already-mfa-verified session"
+
+
+def test_d1_founder_identity_uses_configured_allowlist_only(legacy_admin_user, monkeypatch):
+    """An account with legacy admin/founder flags cannot inherit a
+    hardcoded founder identity; only the configured FOUNDER_EMAILS entry
+    is an Owner. Exercise the real mounted admin route as well."""
+    from services.usage import is_founder_email
+
+    monkeypatch.setenv("FOUNDER_EMAILS", "configured-owner@example.invalid")
+    assert is_founder_email("CONFIGURED-OWNER@example.invalid")
+    assert not is_founder_email(legacy_admin_user["email"])
+
+    token = create_token(
+        legacy_admin_user["user_id"], legacy_admin_user["email"], is_admin=True,
+    )
+    with TestClient(app) as client:
+        response = _get(client, "/api/aurem-dev/admin/users", token)
+    assert response.status_code == 403

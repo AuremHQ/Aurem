@@ -97,13 +97,9 @@ MAXX_MONTHLY_LIMITS = {
 
 
 
-# Founder allow-list: addresses here auto-promote to tier="founder" +
-# is_admin=true on next login. Stored in env so we can hot-rotate without
-# a deploy. Hardcoded fallback for the company founder so the system always
-# recognises them even if env was forgotten in a redeploy.
-_DEFAULT_FOUNDERS = {"teji.ss1986@gmail.com"}
-
-
+# Founder identity has exactly one source of truth: FOUNDER_EMAILS.
+# The deployment contract requires this variable in both preview and prod;
+# a missing value must fail closed rather than silently grant Owner access.
 def normalize_email(email: str | None) -> str:
     """Canonical form of an email identity, used EVERYWHERE an email
     is stored or compared. Plain strip().lower() let Unicode
@@ -124,7 +120,7 @@ def normalize_email(email: str | None) -> str:
 def founder_emails() -> set[str]:
     raw = os.environ.get("FOUNDER_EMAILS", "")
     extra = {normalize_email(e) for e in raw.split(",") if e.strip()}
-    return _DEFAULT_FOUNDERS | extra
+    return extra
 
 
 def is_founder_email(email: str | None) -> bool:
