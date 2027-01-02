@@ -471,6 +471,50 @@ ADMIN_ROUTE_REGISTRY: list[tuple[str, str, str, object]] = [
     ("GET",  "/api/aurem-dev/admin/harness/downloads", "harness.downloads", VIEW),
 ]
 
+    # Admin Team S1 audit follow-up: routes discovered by the live-route
+    # fitness test but not yet assigned a screen-level policy. Keep each
+    # explicitly Owner-only (same effective behaviour as an absent entry)
+    # until product/security review assigns a least-privilege screen key.
+    ("DELETE", "/api/aurem-dev/admin/pricing/fixed-costs/{*}", None, OWNER_ONLY),
+    ("GET", "/api/_diag/memory", None, OWNER_ONLY),
+    ("GET", "/api/admin/brain/export-candidates", None, OWNER_ONLY),
+    ("GET", "/api/admin/brain/health", None, OWNER_ONLY),
+    ("GET", "/api/admin/brain/scoreboard", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/data-integrity/unsanitized-names-dry-run", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/harness/signups", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/harness/telemetry-status", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/jev-health", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/llm-perf", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/llm/prompt-cache", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/pricing/audit-log", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/pricing/billing-flags", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/pricing/dashboard", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/pricing/fixed-costs", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/pricing/plan-transition-dry-run", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/pricing/stale-fix-entitlement-preflight", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/pricing/version", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/quota/exhausted-users-dry-run", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/rea/jobs/{*}", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/admin/rea/jobs/{*}/file/{*}", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/funnel/github/stats", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/health/echo-ip", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/health/ora", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/loop/intent-stats", None, OWNER_ONLY),
+    ("GET", "/api/aurem-dev/vanguard/ci-ingest-status", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/harness/releases/{*}/exe", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/onboarding/send-connect-nudge", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/pricing/billing-flags/{*}/resolve", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/pricing/fixed-costs", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/pricing/margin/confirm", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/pricing/margin/preview", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/admin/rea/analyze", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/auth/context-bridge-token", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/auth/revoke-all-sessions", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/integrations/vercel/execute", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/loop/force-release-lock", None, OWNER_ONLY),
+    ("POST", "/api/aurem-dev/ora-chat/sessions/{*}/project", None, OWNER_ONLY),
+    ("POST", "/api/deploy/share", None, OWNER_ONLY),
+
 import re as _re
 
 _PARAM_RE = _re.compile(r"\{[^{}]+\}")
