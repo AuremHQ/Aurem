@@ -97,3 +97,37 @@ Latest CI run IDs for head 981dce79836254d3a31da75fa3f0e9ca63c092cf: push 533354
 - Defect found: `_DEFAULT_FOUNDERS` adds a hardcoded email outside the configured source of truth (usage.py lines 100-130). This can silently grant founder status when deployment configuration is absent.
 - Existing cross-account denial regression: `backend/tests/test_regression_iter_adminteam_s2_enforcement.py::test_d1_legacy_is_admin_tier_founder_is_founder_grants_nothing` exercises the real gate and asserts a non-allowlisted account with legacy founder/admin flags is denied.
 - Single next concrete action: remove the hardcoded fallback so only configured `FOUNDER_EMAILS` grants founder identity, add focused helper tests proving configured normalization and non-allowlisted denial, commit as a separate W4 root-cause change; then poll NOW-1 CI and test it.
+
+
+## 2027-01-02 follow-on execution — head 3740ac729effae237512f1995562531d3489c5ca
+
+### W4 — configured founder identity root causes fixed
+- Removed the hardcoded `_DEFAULT_FOUNDERS` fallback from `backend/services/usage.py`; `FOUNDER_EMAILS` is now the sole configured identity source. Missing configuration returns an empty allowlist and fails closed.
+- Removed `backend/services/ora_chat/canary.py::_founder_token` fallback that selected any `dev_users.is_founder == True` account when no configured founder was found.
+- Added `backend/tests/test_founder_identity_source.py`: configured allowlist normalization, missing-config fail-closed behavior, and canary denial of stale `is_founder` DB rows.
+- Added a real-gate cross-account denial test to `backend/tests/test_regression_iter_adminteam_s2_enforcement.py`: non-allowlisted legacy admin/founder account still receives 403.
+- Commits: `b9d3ae0226888c312d2e3d3ccc1b96b580a8d2b1`, `62e43c3ab38a29ed88a7d16e03ed74fb89749f58`, `3740ac729effae237512f1995562531d3489c5ca`.
+- Remaining founder-related uses audited: `services/user_deletion.py` delegates to `is_founder_email`; `routers/advisor_context.py`, `services/plan_transition.py`, `routers/admin_bin.py`, `routers/admin_team.py`, `routers/auth.py`, and `routers/google_oauth.py` use the configured helper for founder identity. `admin_users.py` flag checks are cohort analytics exclusions, not authorization. `auth.py` retains legacy is_admin claims in session metadata/refresh, but the production admin gate ignores those claims and requires configured owner identity or accepted team membership.
+- W4 CI proof pending on head `3740ac729effae237512f1995562531d3489c5ca`.
+
+### CI synchronization
+- Latest SHA: `3740ac729effae237512f1995562531d3489c5ca`.
+- Push CI run 53340375600 (AUREM CI — Build + Test Guard): queued; no pytest or coverage artifact yet.
+- Push Auto-QA run 53340375566: in progress.
+- PR Quality Gate run 53340381911: pending.
+- PR Build + Test Guard run 53340381992: queued.
+- Previous backend run 53337690849 remains in progress at the time of last poll; it is for older SHA `a0c853ee36726a118c36df07f07e747b92ece80c` and must not be represented as evidence for current commits.
+- NOW-1 tests are committed but not locally executed; remote CI is the verification path in this environment. Keep status unverified until the exact current-SHA run uploads reports and the tests are shown passing.
+
+### W1–W9 status update
+- W1 backend delta + static-grep remediation: NOW-1 code committed; CI pending; full delta inventory still awaits pytest artifact.
+- W2 coverage ratchet: current-SHA report pending.
+- W3 regression lock: current-SHA double-run pending.
+- W4 founder identity: source-of-truth and canary fallback fixes committed; CI pending.
+- W5 RBAC: 399 entries, 399 unique keys, 0 duplicate method/path keys; 39/39 newly added entries OWNER_ONLY; unregistered default fail-closed test committed; CI pending.
+- W6 feature flags/fixed findings: no defect identified in cited source review; runtime CI verification pending.
+- W7 flaky double-run: not yet proven on current SHA.
+- W8 advisory upstream check: complete for 2027-01-02; all 3 exceptions have expiry 2027-01-31 and issue #552; no compatible upstream fix for the two extract-zip advisories or zod 3.x dependency.
+- W9 same-SHA final sweep: not ready; all required CI reports still pending.
+- BLOCKED: none confirmed.
+- Single next concrete action: poll run 53340375600 and PR run 53340381992 until completion; retrieve pytest XML/text, coverage report, G15 and secret-scan JSON artifacts, verify NOW-1 + W4 tests, and capture backend failures/errors, coverage-ratchet result, and Maxx 50-call test result for this exact SHA.
