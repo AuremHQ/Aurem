@@ -80,43 +80,60 @@ def _dirs_of(paths: set[str]) -> set[str]:
     return out
 
 
+def _plan_lists(plan: Any) -> tuple[list, str]:
+    files = plan.get("files_to_change") if isinstance(plan, dict) else None
+    bullets = plan.get("bullets") if isinstance(plan, dict) else None
+    text = " ".join(str(b) for b in bullets).lower() \
+        if isinstance(bullets, list) else ""
+    return (files if isinstance(files, list) else []), text
+
+
+def _check_known(p: str, known: set[str], known_dirs: set[str]) -> tuple[str | None, str | None]:
+    """(error, warning) for a safe, normalized path against the repo map."""
+    if not known or p in known:
+        return None, None
+    parent = p.rsplit("/", 1)[0] if "/" in p else ""
+    if parent and parent not in known_dirs:
+        return f"path not in repo (directory does not exist): {_show(p)}", None
+    return None, f"new file: {_show(p)}"
+
+
+def _check_bullets(p: str, bullet_text: str) -> str | None:
+    base = p.rsplit("/", 1)[-1].lower()
+    if bullet_text and base not in bullet_text and p.lower() not in bullet_text:
+        return f"file not mentioned in any bullet: {_show(p)}"
+    return None
+
+
+def _lint_one(raw: Any, seen: set[str], known: set[str], known_dirs: set[str],
+              bullet_text: str) -> tuple[list[str], list[str]]:
+    bad = _unsafe(raw)
+    if bad:
+        return [bad], []
+    p = normalize(raw)
+    if p in seen:
+        return [], [f"duplicate path: {_show(p)}"]
+    seen.add(p)
+    err, warn = _check_known(p, known, known_dirs)
+    orphan = _check_bullets(p, bullet_text)
+    return ([err] if err else []), [w for w in (warn, orphan) if w]
+
+
 def lint_plan(plan: Any, known_paths: Any | None = None,
               max_files: int | None = None) -> dict:
     errors: list[str] = []
     warnings: list[str] = []
-    files = plan.get("files_to_change") if isinstance(plan, dict) else None
-    bullets = plan.get("bullets") if isinstance(plan, dict) else None
-    if not isinstance(files, list):
-        files = []
-    bullet_text = " ".join(str(b) for b in bullets).lower() \
-        if isinstance(bullets, list) else ""
+    files, bullet_text = _plan_lists(plan)
     limit = max_files if max_files else _max_files()
     if len(files) > limit:
         errors.append(f"too many files: {len(files)} > {limit}; split the task")
-    known: set[str] = set()
-    if known_paths:
-        known = {normalize(p) for p in known_paths if isinstance(p, str)}
+    known = {normalize(p) for p in (known_paths or []) if isinstance(p, str)}
     known_dirs = _dirs_of(known)
     seen: set[str] = set()
     for raw in files[:500]:
-        bad = _unsafe(raw)
-        if bad:
-            errors.append(bad)
-            continue
-        p = normalize(raw)
-        if p in seen:
-            warnings.append(f"duplicate path: {_show(p)}")
-            continue
-        seen.add(p)
-        if known and p not in known:
-            parent = p.rsplit("/", 1)[0] if "/" in p else ""
-            if parent and parent not in known_dirs:
-                errors.append(f"path not in repo (directory does not exist): {_show(p)}")
-            else:
-                warnings.append(f"new file: {_show(p)}")
-        base = p.rsplit("/", 1)[-1].lower()
-        if bullet_text and base not in bullet_text and p.lower() not in bullet_text:
-            warnings.append(f"file not mentioned in any bullet: {_show(p)}")
+        e, w = _lint_one(raw, seen, known, known_dirs, bullet_text)
+        errors += e
+        warnings += w
     errors = [e[:300] for e in errors[:_MAX_ERRORS]]
     warnings = [w[:300] for w in warnings[:_MAX_ERRORS]]
     return {"ok": not errors, "errors": errors, "warnings": warnings}
