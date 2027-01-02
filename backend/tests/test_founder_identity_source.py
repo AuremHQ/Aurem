@@ -1,4 +1,5 @@
 """Founder identity has one configured source of truth."""
+import pytest
 from services.usage import founder_emails, is_founder_email, normalize_email
 
 
