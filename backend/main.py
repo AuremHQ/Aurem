@@ -3754,11 +3754,8 @@ async def healthz():
 # we don't want anonymous callers burning tokens.
 @app.get("/api/aurem-dev/health/ora")
 async def health_ora(authorization: Optional[str] = Header(None)):
-    from cto_services.auth import current_dev
-    user = await current_dev(authorization)
-    if not (bool(user.get("is_admin")) or bool(user.get("is_unlimited"))
-            or user.get("tier") == "founder"):
-        raise HTTPException(403, "ORA health probe is admin-only")
+    from cto_services.auth import require_admin
+    await require_admin(authorization)
     # Session 4 · P0 — short-circuit if the breaker is already open.
     # No point wasting an LLM call & 8s wait if we already KNOW upstream
     # is fatally broken. Daily digest + /api/health/ora-breaker surface
@@ -3911,11 +3908,8 @@ async def health_rate_limiter():
 async def health_echo_ip(request: Request, authorization: Optional[str] = Header(None)):
     """Echo back the IP the rate-limiter would key on for this request,
     the hop-counted trusted alternative, and the full raw chain."""
-    from cto_services.auth import current_dev
-    user = await current_dev(authorization)
-    if not (bool(user.get("is_admin")) or bool(user.get("is_unlimited"))
-            or user.get("tier") == "founder"):
-        raise HTTPException(403, "IP echo diagnostic is admin-only")
+    from cto_services.auth import require_admin
+    await require_admin(authorization, request=request)
     from services.rate_limiter import client_ip_from_request, client_ip_trusted_from_request
     h = request.headers
     fwd_raw = h.get("x-forwarded-for") or ""
@@ -3988,11 +3982,8 @@ except Exception:
 
 @app.get("/api/_diag/memory")
 async def diag_memory(authorization: str | None = Header(None)):
-    # Reuse the existing admin auth check from cto_services.auth
-    from cto_services.auth import current_dev
-    user = await current_dev(authorization)
-    if not (user.get("is_admin") or user.get("tier") == "founder"):
-        raise HTTPException(403, "admin only")
+    from cto_services.auth import require_admin
+    await require_admin(authorization)
 
     # RSS in MB (best-effort; /proc may not exist in some runtimes)
     rss_mb = None

@@ -30,7 +30,7 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from cto_services.auth import current_dev
+from cto_services.auth import current_dev, require_admin
 from cto_services.db import get_db
 from services.onboarding_email import (
     CAMPAIGN, eligible_users, run_nudge_batch,
@@ -60,9 +60,7 @@ async def send_connect_nudge(
     `dry_run=true` returns the would-be recipients and a preview of
     the rendered body without calling Resend or writing to Mongo (no
     audit row, no email)."""
-    me = await current_dev(authorization)
-    if not (me.get("is_admin") or me.get("tier") == "founder"):
-        raise HTTPException(403, "Admin access required")
+    me = await require_admin(authorization)
 
     db = get_db()
     if db is None:

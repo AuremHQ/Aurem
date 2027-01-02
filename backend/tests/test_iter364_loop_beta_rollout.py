@@ -148,8 +148,9 @@ async def test_total_budget_exceeded_stamps_resume_reason():
 # ── Phase 2 · Tiered gate matrix ─────────────────────────────────────
 
 @pytest.mark.parametrize("user_doc,expected_ok,expected_reason", [
-    ({"tier": "founder"},                 True,  ""),
-    ({"is_admin": True, "tier": "free"},  True,  ""),
+    ({"tier": "founder"},                 False, "tier_locked"),
+    ({"email": "teji.ss1986@gmail.com"},  True,  ""),
+    ({"is_admin": True, "tier": "free"},  False, "tier_locked"),
     ({"is_unlimited": True},              True,  ""),
     # 2026-08-21 — founder decision (after checking Admin QA Dashboard
     # Loop Beta panel: healthy kill-switch, 0 stuck loops): Pro/Team

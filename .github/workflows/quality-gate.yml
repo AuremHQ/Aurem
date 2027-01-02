@@ -1,8 +1,8 @@
 name: Quality Gate — Bug-fix Discipline
 
 # Enforces AGENTS.md's bug-fix discipline mechanically:
-# any PR that touches backend/routers/, backend/services/, or
-# frontend/src/components/ MUST also touch at least one test file,
+# any PR that touches backend production modules (including core/cto_services
+# and root-level backend modules), or frontend production code MUST also touch a test file,
 # OR carry an explicit override label. No exceptions, no silent
 # opt-outs.
 #
@@ -81,7 +81,7 @@ jobs:
 
           # A PR is "fix-shaped" if it touches production code paths.
           FIX_SHAPED=$(echo "$CHANGED" | grep -E \
-            '^(backend/(routers|services|models)/|frontend/src/(components|pages|hooks|lib)/)' \
+            '^(backend/(routers|services|models|core|cto_services)/|backend/[^/]+\.py$|frontend/src/(components|pages|hooks|lib)/)' \
             || true)
 
           if [ -z "$FIX_SHAPED" ]; then

@@ -88,11 +88,7 @@ async def get_advisor_context(
     # Council-status and deploy-sync are infra fingerprints; only
     # founders see them.  Same rule the admin gate + advisor LLM
     # prompt use elsewhere so we stay consistent.
-    is_founder = bool(
-        me.get("is_admin")
-        or me.get("tier") == "founder"
-        or is_founder_email(me.get("email"))
-    )
+    is_founder = is_founder_email(me.get("email"))
 
     # ── Project ownership + name ────────────────────────────────
     proj = await db["cto_projects"].find_one(

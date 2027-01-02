@@ -58,12 +58,49 @@ async def ensure_dedup_indexes(db) -> List[dict]:
             results.append({"collection": coll, "name": name, "ok": True})
             logger.info("[G6] ensured index %s on %s", name, coll)
         except OperationFailure as e:
-            # 85 = IndexOptionsConflict (already exists w/ different opts),
-            # 86 = IndexKeySpecsConflict, 68 = IndexAlreadyExists. All fine.
-            results.append({"collection": coll, "name": name, "ok": True,
-                             "existed": True, "note": str(e.details or e)[:120]})
-            logger.debug("[G6] index %s on %s already exists: %s",
-                         name, coll, e)
+            # An index conflict is only success when the live index is
+            # demonstrably equivalent. Codes 68/85/86 alone do not prove
+            # that the requested uniqueness/partial filter is installed.
+            if getattr(e, "code", None) in (68, 85, 86):
+                try:
+                    existing = await db[coll].list_indexes().to_list(length=None)
+                    actual = next((idx for idx in existing
+                                   if idx.get("name") == name), None)
+                    compatible = bool(
+                        actual
+                        and dict(actual.get("key", {})) == dict(keys)
+                        and bool(actual.get("unique", False)) == unique
+                        and actual.get("partialFilterExpression") == partial
+                    )
+                    if compatible:
+                        results.append({"collection": coll, "name": name,
+                                        "ok": True, "existed": True})
+                        logger.debug("[G6] verified existing index %s on %s",
+                                     name, coll)
+                    else:
+                        results.append({
+                            "collection": coll, "name": name, "ok": False,
+                            "error": "existing index does not match requested keys/options",
+                        })
+                        logger.error(
+                            "[G6] existing index %s on %s is incompatible",
+                            name, coll,
+                        )
+                except Exception as verify_error:  # noqa: BLE001
+                    results.append({
+                        "collection": coll, "name": name, "ok": False,
+                        "error": "could not verify conflicting index: "
+                                 + str(verify_error)[:160],
+                    })
+                    logger.warning(
+                        "[G6] could not verify index %s on %s: %r",
+                        name, coll, verify_error,
+                    )
+            else:
+                results.append({"collection": coll, "name": name, "ok": False,
+                                "error": str(e.details or e)[:200]})
+                logger.warning("[G6] index creation failed for %s on %s: %r",
+                               name, coll, e)
         except Exception as e:                          # noqa: BLE001
             results.append({"collection": coll, "name": name, "ok": False,
                              "error": str(e)[:200]})

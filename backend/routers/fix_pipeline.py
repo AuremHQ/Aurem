@@ -1317,7 +1317,7 @@ async def stream_fix(job_id: str,
     # generator stream the hydrated payload.
     if not summary:
         persisted = await fjm.get_persisted(db, job_id, effective["user_id"])
-        if persisted is None and not user.get("is_admin"):
+        if persisted is None:
             # Don't 403 — the user might be the legitimate owner but
             # we lost the row entirely.  Let the generator emit
             # `gone` so the drawer can render "expired".
@@ -1336,8 +1336,7 @@ async def stream_fix(job_id: str,
         job = fjm._JOBS.get(job_id) or {}
         # Part 2b R5 — fail CLOSED: a job with no recorded owner is
         # denied to everyone, never implicitly granted.
-        if job.get("user_id") != effective["user_id"] \
-                and not user.get("is_admin"):
+        if job.get("user_id") != effective["user_id"]:
             raise HTTPException(404, "Job not found")
 
     async def _event_stream():

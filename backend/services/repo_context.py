@@ -27,6 +27,7 @@ short note instead of crashing the chat.
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import time
 from datetime import datetime, timezone
@@ -171,50 +172,68 @@ async def _fetch_tree(owner: str, repo: str, branch: str,
 
 async def _fetch_file(owner: str, repo: str, path: str, branch: str,
                        token: Optional[str]) -> Optional[str]:
-    """Return the decoded text content of a file, or None on any failure.
+    """Return decoded text, None only when GitHub confirms HTTP 404.
 
-    Iter 212m-13 — short-TTL in-memory cache. The LLM frequently
-    re-reads the same file across tool-call iterations within a
-    single chat turn (scope → patch → verify). Caching for 90 s
-    eliminates 60-90% of the duplicate GitHub round-trips that were
-    inflating turn latency on production.
+    Transport, authorization, rate-limit, upstream, malformed-content,
+    binary, and unsupported-encoding failures are typed exceptions. They
+    must never be converted to a missing-file result because callers may
+    otherwise generate or commit an empty replacement.
     """
     from .github_cache import file_key, get_file, set_file
+    from core.errors import (
+        BinaryFileError, GitHubFileReadError, UnsupportedEncodingError,
+    )
+
     ck = file_key(owner, repo, path, branch, token)
     cached = get_file(ck)
     if cached is not None:
         return cached
 
-
     try:
-        # Fix #11: a bad owner/repo/branch/path fails closed here (None)
-        # instead of being interpolated into a GitHub API URL.
         url = github_contents_url(owner, repo, path, branch)
         async with ext_client(
             "github",
             allowed_hosts={GITHUB_API_HOST},
             timeout=httpx.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0),
         ) as client:
-            r = await client.get(url, headers=_gh_headers(token))
-            _reject_redirect(r)
-            r.raise_for_status()
-            data = r.json()
-            # GitHub returns content base64-encoded
-            if data.get("encoding") != "base64":
-                return None
-            import base64
-            raw = base64.b64decode(data.get("content", "") or "")
-            decoded = raw.decode("utf-8", errors="replace")
-            set_file(ck, decoded)
-            return decoded
-    except httpx.HTTPStatusError as e:
-        if e.response.status_code in (401, 403):
-            raise GithubAuthError(e.response.status_code)
-        logger.debug(f"fetch_file failed for {path}: {e!r}")
+            response = await client.get(url, headers=_gh_headers(token))
+            _reject_redirect(response)
+    except GithubAuthError:
+        raise
+    except Exception as exc:
+        logger.warning("GitHub file transport failed for %s: %s",
+                       path, type(exc).__name__)
+        raise GitHubFileReadError(path) from exc
+
+    if response.status_code == 404:
         return None
-    except Exception as e:
-        logger.debug(f"fetch_file failed for {path}: {e!r}")
-        return None
+    if response.status_code in (401, 403):
+        raise GithubAuthError(response.status_code)
+    if response.status_code != 200:
+        logger.warning("GitHub file read failed for %s: HTTP %s",
+                       path, response.status_code)
+        raise GitHubFileReadError(path)
+
+    try:
+        data = response.json()
+        if not isinstance(data, dict) or data.get("encoding") != "base64":
+            raise ValueError("unexpected GitHub Contents response encoding")
+        encoded = data.get("content")
+        if not isinstance(encoded, str):
+            raise ValueError("GitHub Contents response has no base64 content")
+        raw = base64.b64decode("".join(encoded.split()), validate=True)
+    except Exception as exc:
+        raise GitHubFileReadError(path) from exc
+
+    if b"\x00" in raw[:8192]:
+        raise BinaryFileError(path)
+    try:
+        decoded = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise UnsupportedEncodingError(path) from exc
+
+    set_file(ck, decoded)
+    return decoded
 
 
 def _format_tree(tree: list[dict]) -> str:

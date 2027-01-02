@@ -78,7 +78,7 @@ def _floor_for(repo_path: str) -> float:
 
 def _touched_py_files(base_sha: str, head_sha: str) -> list[str]:
     """Files ADDED or MODIFIED (not deleted) in this diff, restricted
-    to the tracked backend source prefixes and .py extension."""
+    to tracked backend source packages plus root-level backend modules."""
     try:
         raw = subprocess.check_output(
             ["git", "diff", "--name-only", "--diff-filter=AM",
@@ -88,9 +88,15 @@ def _touched_py_files(base_sha: str, head_sha: str) -> list[str]:
     except subprocess.CalledProcessError as e:
         print(f"::error::git diff failed: {e}", file=sys.stderr)
         sys.exit(2)
+    paths = [p.strip() for p in raw.splitlines() if p.strip()]
     return [
-        p.strip() for p in raw.splitlines()
-        if p.strip().startswith(_TRACKED_PREFIXES) and p.strip().endswith(".py")
+        p for p in paths
+        if p.endswith(".py") and (
+            p.startswith(_TRACKED_PREFIXES)
+            # Include backend/<module>.py without sweeping in tests,
+            # scripts, migrations, or other nested non-production paths.
+            or (p.startswith("backend/") and p.count("/") == 1)
+        )
     ]
 
 

@@ -61,7 +61,7 @@ from services.loop_engine_helpers import (
     rollback, new_loop_id,  # noqa: F401 — public facade (tests/callers use loop_engine.rollback / new_loop_id)
 )
 from core.boundaries import coerce
-from core.errors import ContractError
+from core.errors import ContractError, GitHubFileReadError
 
 # P1H extraction (2026-11-25) — plan-phase LLM adapter moved verbatim
 # to services/loop_engine_plan.py; re-exported here so every existing
@@ -2013,7 +2013,7 @@ class LoopEngine:
                         )
                         try:
                             current = await fetch_file(
-                                owner, repo, path, read_branch, token,
+                                owner, repo, path, read_branch, token, strict=True,
                             ) or ""
                         except (BinaryFileError, UnsupportedEncodingError) as e:
                             # Part B · W3 · 2026-08 · R2 graceful
@@ -2069,12 +2069,22 @@ class LoopEngine:
                                 correlation_id=f"execute:{path}",
                             )
                             return None
+                        except GitHubFileReadError:
+                            # A non-404 read failure is NOT evidence that
+                            # the file is new. Abort rather than risk
+                            # overwriting existing content from an empty prompt.
+                            logger.exception(
+                                "[parliament] refusing to generate %s after "
+                                "an unsuccessful GitHub read", path,
+                            )
+                            raise
                         except Exception as e:                # noqa: BLE001
                             logger.warning(
-                                "[parliament] fetch_file failed for %s: "
-                                "%r (treating as new file)", path, e,
+                                "[parliament] unexpected fetch_file failure "
+                                "for %s; refusing unsafe empty-file fallback: %r",
+                                path, e,
                             )
-                            current = ""
+                            raise
                         # ── Iter 318 · Bug 1b — capture repo bytes ──
                         # _do_ship + _do_verify use this to enforce the
                         # size-delta rule without a second GitHub fetch.

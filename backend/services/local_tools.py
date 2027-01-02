@@ -704,6 +704,13 @@ async def read_repo_file(ctx: dict, args: dict) -> dict:
         content = await _gh_fetch_file(owner, repo, path, branch, token)
     except GithubAuthError as e:
         return _github_access_revoked_error(owner, repo, e.status_code)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "path": path,
+            "error": f"GitHub file read failed: {type(exc).__name__}",
+            "gate": "read_failed",
+        }
     if content is None:
         # Iter 37: LOUD failure with concrete next-step. Previously the AI
         # would see this 404 and IGNORE it, plowing ahead with fabricated

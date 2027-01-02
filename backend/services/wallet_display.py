@@ -28,10 +28,11 @@ from services.wallet import billing_mode, get_balance
 
 async def get_user_meter(db, user_id: str) -> dict:
     user = await db.dev_users.find_one(
-        {"user_id": user_id}, {"tier": 1, "is_unlimited": 1},
+        {"user_id": user_id}, {"_id": 0, "tier": 1, "is_unlimited": 1, "email": 1},
     ) or {}
     tier = user.get("tier", "free")
-    is_unlimited = bool(user.get("is_unlimited")) or tier == "founder"
+    from services.usage import is_founder_email
+    is_unlimited = bool(user.get("is_unlimited")) or is_founder_email(user.get("email"))
 
     if billing_mode() == "off" or tier == "free" or is_unlimited:
         return {

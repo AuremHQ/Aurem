@@ -457,33 +457,25 @@ async def login(body: LoginBody, request: Request) -> dict:
     # Iter 212m-48 — password check passed. Clear the lockout state for
     # this IP / user so a stale string of failures doesn't carry over.
     await _clear_login_failures(db, client_ip, email)
-    # Auto-promote whoever matches ADMIN_EMAIL or ADMIN_EMAILS env var
-    # (cheap, idempotent). ADMIN_EMAIL kept for backward compat — single
-    # address. Iter 181 — ADMIN_EMAILS added as a comma-separated list so
-    # we can grant multiple QA / staff accounts admin without rotating
-    # the legacy var and breaking existing setups.
-    admin_email  = os.environ.get("ADMIN_EMAIL", "").lower().strip()
-    admin_emails = {
-        e.strip().lower()
-        for e in os.environ.get("ADMIN_EMAILS", "").split(",")
-        if e.strip()
-    }
-    user_email_lc = user["email"].lower()
-    # Founder allow-list takes precedence over admin email — founder implies
-    # admin + unlimited tokens. Idempotent: writes only when the DB row is
-    # missing the founder bits.
+    # The configured founder allowlist is the sole Owner identity
+    # source. Legacy ADMIN_EMAIL/ADMIN_EMAILS and persisted is_admin
+    # flags must not mint privileged claims during login.
     is_founder = is_founder_email(user["email"])
-    is_admin = bool(user.get("is_admin")) or is_founder or (
-        admin_email and user_email_lc == admin_email
-    ) or (user_email_lc in admin_emails)
+    is_admin = is_founder
     promote: dict = {}
-    if is_admin and not user.get("is_admin"):
-        promote["is_admin"] = True
     if is_founder:
         if user.get("tier") != "founder":
             promote["tier"] = "founder"
         if not user.get("is_unlimited"):
             promote["is_unlimited"] = True
+    else:
+        # One-time self-heal for legacy privilege fields on sign-in.
+        if user.get("is_admin"):
+            promote["is_admin"] = False
+        if user.get("is_founder"):
+            promote["is_founder"] = False
+        if user.get("tier") == "founder":
+            promote["tier"] = "free"
     if promote:
         await db.dev_users.update_one(
             {"user_id": user["user_id"]}, {"$set": promote},
@@ -1165,10 +1157,12 @@ async def revoke_all_sessions(
     target = body.user_id.strip()
     if not target:
         raise HTTPException(400, "user_id required")
-    is_self  = caller.get("user_id") == target
-    is_admin = caller.get("is_admin") or caller.get("tier") == "founder"
-    if not (is_self or is_admin):
-        raise HTTPException(403, "Only the account owner or an admin can revoke sessions")
+    is_self = caller.get("user_id") == target
+    if not is_self:
+        # Never trust legacy JWT/DB is_admin or founder-tier flags for
+        # cross-account session revocation. The canonical gate rechecks
+        # the live owner allowlist and any explicitly granted admin role.
+        await require_admin(authorization)
     db = get_db()
     if db is None:
         raise HTTPException(503, "Database not connected")

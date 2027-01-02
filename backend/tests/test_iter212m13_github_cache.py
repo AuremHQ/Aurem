@@ -143,6 +143,7 @@ async def test_fetch_file_uses_cache_on_second_call():
 
     # Mock the httpx.AsyncClient so we can count GitHub calls.
     mock_response = MagicMock()
+    mock_response.status_code = 200
     mock_response.raise_for_status = MagicMock()
     mock_response.json = MagicMock(return_value={
         "encoding": "base64",
@@ -195,6 +196,7 @@ async def test_fetch_file_failure_does_not_poison_cache():
 
     # First call: explodes. Second call: succeeds.
     mock_response_ok = MagicMock()
+    mock_response_ok.status_code = 200
     mock_response_ok.raise_for_status = MagicMock()
     mock_response_ok.json = MagicMock(return_value={
         "encoding": "base64",
@@ -209,10 +211,11 @@ async def test_fetch_file_failure_does_not_poison_cache():
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
+    from core.errors import GitHubFileReadError
     with patch("httpx.AsyncClient", return_value=mock_client):
-        first = await repo_context._fetch_file("o", "r", "a.py", "main", "tok")
+        with pytest.raises(GitHubFileReadError):
+            await repo_context._fetch_file("o", "r", "a.py", "main", "tok")
         second = await repo_context._fetch_file("o", "r", "a.py", "main", "tok")
-    assert first is None
     assert second == "hello"
     assert mock_get.call_count == 2
 
@@ -228,3 +231,51 @@ def test_stats_shape():
     assert "max_entries" in s
     assert isinstance(s["file_entries"], int)
     assert isinstance(s["ttl_seconds"], (int, float))
+
+
+@pytest.mark.asyncio
+async def test_fetch_file_404_is_the_only_missing_file_result():
+    github_cache.clear()
+    response = MagicMock()
+    response.status_code = 404
+    client = MagicMock()
+    client.get = AsyncMock(return_value=response)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=client):
+        assert await repo_context._fetch_file("o", "r", "missing.py", "main", "tok") is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_file_403_is_auth_error_not_missing():
+    from services.repo_context import GithubAuthError
+
+    github_cache.clear()
+    response = MagicMock()
+    response.status_code = 403
+    client = MagicMock()
+    client.get = AsyncMock(return_value=response)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=client):
+        with pytest.raises(GithubAuthError):
+            await repo_context._fetch_file("o", "r", "private.py", "main", "tok")
+
+
+@pytest.mark.asyncio
+async def test_fetch_file_500_is_typed_read_error_not_missing():
+    from core.errors import GitHubFileReadError
+
+    github_cache.clear()
+    response = MagicMock()
+    response.status_code = 500
+    client = MagicMock()
+    client.get = AsyncMock(return_value=response)
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=None)
+
+    with patch("httpx.AsyncClient", return_value=client):
+        with pytest.raises(GitHubFileReadError):
+            await repo_context._fetch_file("o", "r", "app.py", "main", "tok")

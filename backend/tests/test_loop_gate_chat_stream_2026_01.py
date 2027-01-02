@@ -80,8 +80,13 @@ class TestIsUserAllowedUnit:
         assert allowed is True
         assert reason == ""
 
-    def test_founder_tier_allowed(self):
-        allowed, _ = loop_beta.is_user_allowed({"tier": "founder"})
+    def test_legacy_founder_tier_does_not_grant_loop_access(self):
+        allowed, reason = loop_beta.is_user_allowed({"tier": "founder"})
+        assert allowed is False
+        assert reason == "tier_locked"
+
+    def test_allowlisted_founder_can_use_loop(self):
+        allowed, _ = loop_beta.is_user_allowed({"email": "teji.ss1986@gmail.com"})
         assert allowed is True
 
     def test_admin_flag_bypasses(self):

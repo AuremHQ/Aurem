@@ -265,11 +265,7 @@ async def submit_task(
     # the projection below) but only AFTER ownership is proven.
     # Iter 212m-169/170 — Build ORAContext at task entry.
     from services.ora_context import build_ora_context
-    _is_fnd_task = bool(
-        me.get("is_admin") or me.get("is_unlimited")
-        or (me.get("tier") == "founder")
-        or is_founder_email(me.get("email"))
-    )
+    _is_fnd_task = is_founder_email(me.get("email"))
     bin_ctx = await build_ora_context(
         user_id=me["user_id"],
         project_id=body.project_id,

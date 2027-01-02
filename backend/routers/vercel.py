@@ -31,7 +31,8 @@ from fastapi import APIRouter, HTTPException, Header
 from pydantic import BaseModel
 
 from cto_services.db import get_db
-from cto_services.auth import current_dev
+from cto_services.auth import current_dev, require_admin
+from services.usage import is_founder_email
 from services.vercel_skills import (
     VERCEL_TOOLS, VERCEL_TOOL_SPECS, vercel_account_info,
 )
@@ -100,7 +101,7 @@ async def audit_log(authorization: Optional[str] = Header(None),
     db = get_db()
     limit = max(1, min(int(limit or 25), 100))
     # admins see all; others see their own
-    flt: dict = {} if user.get("is_admin") else {"user_id": user["user_id"]}
+    flt: dict = {} if is_founder_email(user.get("email")) else {"user_id": user["user_id"]}
     cursor = db.vercel_tool_audit.find(flt, {"_id": 0}).sort(
         "created_at", -1).limit(limit)
     entries = await cursor.to_list(length=limit)
@@ -131,9 +132,8 @@ async def execute_tool(payload: _ExecuteIn,
     fn = VERCEL_TOOLS.get(payload.tool)
     if not fn:
         raise HTTPException(404, f"Unknown vercel tool '{payload.tool}'")
-    if payload.tool in _WRITE_TOOLS and not user.get("is_admin"):
-        raise HTTPException(403,
-            "Write tools require admin (founder) role for safety")
+    if payload.tool in _WRITE_TOOLS:
+        await require_admin(authorization)
     ctx = {"user_id": user["user_id"]}
     out = await fn(ctx, payload.args or {})
     return {

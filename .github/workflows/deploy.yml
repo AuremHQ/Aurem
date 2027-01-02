@@ -52,14 +52,14 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Run backend tests
+      - name: Run backend tests (deployment gate)
         run: |
           cd backend
           # Iter 306 — emergentintegrations is on Emergent's private
           # index (not public PyPI); GH runner needs --extra-index-url.
           pip install -r requirements.txt -q \
             --extra-index-url https://d33sy5i8bnduwe.cloudfront.net/simple/
-          python -m pytest tests/ -x -q --tb=no 2>/dev/null || true
+          python -m pytest tests/ -x -q --tb=short
 
       - name: Trigger Vercel deploy
         env:

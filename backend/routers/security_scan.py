@@ -212,9 +212,20 @@ async def run_security_scan(
             text_cache[blob["path"]] = text
             return _scan_text(blob["path"], text)
 
-        results = await asyncio.gather(
-            *[_scan_one(b) for b in candidates], return_exceptions=False,
+        from core.errors import (
+            BinaryFileError, GitHubFileReadError, UnsupportedEncodingError,
         )
+        try:
+            results = await asyncio.gather(
+                *[_scan_one(b) for b in candidates], return_exceptions=False,
+            )
+        except (BinaryFileError, GitHubFileReadError, UnsupportedEncodingError) as exc:
+            logger.warning("security scan incomplete for %s/%s: %s",
+                           owner, repo, type(exc).__name__)
+            raise HTTPException(
+                503,
+                "GitHub file read failed; scan is incomplete. Retry before relying on findings.",
+            ) from exc
 
     findings: list[dict] = [f for sub in results for f in sub]
 
@@ -279,7 +290,10 @@ async def run_security_scan(
     # Iter 212m-193 — split out findings already fixed (draft-PR
     # commits) so a re-run doesn't resurrect them.
     from services.fixed_findings import get_fixed_map, split_findings
-    _fixed_map = await get_fixed_map(db, user_id=user_id, project_id=project_id)
+    try:
+        _fixed_map = await get_fixed_map(db, user_id=user_id, project_id=project_id)
+    except RuntimeError as exc:
+        raise HTTPException(503, "Fixed-findings ledger unavailable; retry the scan") from exc
     findings, fixed_findings = split_findings(findings, _fixed_map)
 
     # 4. Summary counts per vuln class for the UI.
@@ -899,10 +913,9 @@ async def apply_security_fix(
     user_id = ctx["effective_account_id"]
     effective_me = {**me, "user_id": user_id}
 
+    from services.usage import is_founder_email
     is_unlimited_user = bool(
-        me.get("is_admin")
-        or me.get("is_unlimited")
-        or (me.get("tier") == "founder")
+        me.get("is_unlimited") or is_founder_email(me.get("email"))
     )
 
     # Gate BEFORE any work: tool access + 1 task remaining.

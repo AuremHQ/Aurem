@@ -272,7 +272,7 @@ async def classify_user(db, user: dict, *, all_emails_lower: dict[str, int] | No
         base["exclude_reason"] = "has a refund flag on record — excluded, needs manual review"
         return base
 
-    if tier == "founder" or user.get("is_unlimited") or _is_founder_email(email):
+    if user.get("is_unlimited") or _is_founder_email(email):
         base["segment"] = "admin"
         base["excluded"] = True
         base["exclude_reason"] = "founder/admin/unlimited account — not part of any plan transition"

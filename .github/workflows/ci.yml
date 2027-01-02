@@ -18,7 +18,9 @@ on:
     branches: [main, master]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Keep push and pull_request validation in separate concurrency lanes.
+  # Otherwise one event can cancel the other for the same head branch.
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -43,28 +45,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: frontend
-        run: yarn install --frozen-lockfile || { echo "::warning::yarn.lock out of sync in repo - falling back to yarn install"; yarn install; }
-
-      - name: Build check
-        working-directory: frontend
-        env:
-          REACT_APP_BACKEND_URL: https://aurem.live
-          CI: "false"
-        run: |
-          yarn build 2>&1 | tee /tmp/build_output.txt
-          if grep -iE "error TS|SyntaxError|Module not found|Failed to compile|Parsing error" /tmp/build_output.txt; then
-            echo "❌ BUILD FAILED — broken code detected"
-            exit 1
-          fi
-          echo "✅ Build passed"
-
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-build-log
-          path: /tmp/build_output.txt
-          retention-days: 7
+        run: yarn install --frozen-lockfile
 
       # 2026-08-27 · Guard 4 — rendered-page secret scan (Iter 362).
       # Scans the ACTUAL build that's about to ship (via `yarn preview`,
@@ -241,16 +222,19 @@ jobs:
           # green, blocking the deploy gate). Turn -e off for the pytest
           # pipeline so its exit code is captured, not fatal.
           set +e
+          # pytest-rerunfailures 16.6 can crash in its makereport hook
+          # when a traceback entry has tb_lineno=None, aborting the session
+          # before pytest-cov writes coverage.json. Disable that plugin for
+          # this suite; transient network retries belong in explicit tests.
           python -m pytest \
-            --tb=short \
+            -p no:rerunfailures \
+            --tb=native \
             --timeout=30 \
             -q \
             --cov=. \
             --cov-report=term-missing \
             --cov-report=json:coverage.json \
             --continue-on-collection-errors \
-            --reruns 1 --reruns-delay 3 \
-            --only-rerun "ConnectionError|ConnectionRefusedError|TimeoutError|RemoteDisconnected|ConnectionResetError" \
             --ignore=tests/test_iter138_acceptance_seven.py \
             --ignore=tests/test_iter212m163_aggression_chat.py \
             2>&1 | tee /tmp/pytest_output.txt
@@ -630,11 +614,9 @@ jobs:
     # scripts/g15_dependency_scan.py (allowlist-aware, expiry-checked,
     # persists result to synthetic_checks) and the continue-on-error
     # flag removed — this job now actually gates the build.
-    # Nov 2026 (CI-unblock) — ADVISORY again: the scan is red on
-    # yarn-side CVEs (follow-redirects, vite, body-parser, extract-zip,
-    # zod) whose pins are a separate bump decision, and pip side is 0.
-    # The scan still runs on every push, its report is uploaded as an
-    # artifact, and the job no longer blocks merges.
+    # 2027-01 reliability audit — blocking again. Unallowlisted HIGH/
+    # CRITICAL findings must prevent a release; temporary exceptions
+    # belong in the expiry-checked G15 allowlist, not continue-on-error.
     name: Security — Dependency audit (G15)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -654,14 +636,13 @@ jobs:
 
       - name: Install frontend deps (for yarn audit)
         working-directory: frontend
-        run: yarn install --frozen-lockfile || yarn install
+        run: yarn install --frozen-lockfile
 
       - name: Install pip-audit
         run: pip install pip-audit --quiet
 
-      - name: Guard 15 — dependency CVE scan (advisory until pins bumped)
+      - name: Guard 15 — dependency CVE scan (blocking)
         working-directory: backend
-        continue-on-error: true
         run: |
           set -o pipefail
           python scripts/g15_dependency_scan.py 2>&1 | tee g15-cve-report.txt

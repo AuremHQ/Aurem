@@ -135,9 +135,8 @@ class TestFixPipelineJobOwnershipFailClosed:
         finally:
             fjm._JOBS.pop(job_id, None)
 
-    async def test_summary_endpoint_admin_bypass_still_works(self, monkeypatch):
-        """Fail-closed for ownership must NOT break the existing admin
-        override — an admin can still read any job's summary."""
+    async def test_summary_endpoint_legacy_admin_flag_does_not_bypass_ownership(self, monkeypatch):
+        """A legacy is_admin flag is not a cross-account data-access grant."""
         import routers.fix_pipeline as fp
         from services import fix_job_manager as fjm
 
@@ -154,9 +153,9 @@ class TestFixPipelineJobOwnershipFailClosed:
             monkeypatch.setattr(fp, "_gate", _fake_gate)
             monkeypatch.setattr(fp, "get_db", lambda: _FakeDB())
 
-            result = await fp.get_job_summary(job_id, authorization="Bearer x")
-            assert result["ok"] is True
-            assert result["job_id"] == job_id
+            with pytest.raises(HTTPException) as exc:
+                await fp.get_job_summary(job_id, authorization="Bearer x")
+            assert exc.value.status_code == 404
         finally:
             fjm._JOBS.pop(job_id, None)
 

@@ -87,14 +87,18 @@ async def _resolve_tier(db, user_id: str) -> str:
     (services/usage.py founder-email check, is_admin/is_unlimited)."""
     try:
         user = await db.dev_users.find_one(
-            {"user_id": user_id}, {"tier": 1, "is_unlimited": 1, "is_admin": 1})
+            {"user_id": user_id},
+            {"_id": 0, "tier": 1, "is_unlimited": 1, "email": 1},
+        )
     except Exception:                                          # noqa: BLE001
         user = None
     if not user:
         return "free"
-    if user.get("is_unlimited") or user.get("is_admin"):
+    from services.usage import is_founder_email
+    if user.get("is_unlimited") or is_founder_email(user.get("email")):
         return "founder"
-    return user.get("tier") or "free"
+    tier = user.get("tier") or "free"
+    return "free" if tier == "founder" else tier
 
 
 async def month_spend_usd(db, *, user_id: Optional[str] = None, ts: Optional[float] = None) -> float:

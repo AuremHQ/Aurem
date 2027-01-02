@@ -284,7 +284,8 @@ async def destroy(
     # is intentionally narrower than the shared `require_admin`
     # (which allows both admin AND founder). Kept inline for that
     # reason and marked so the pattern contract test tolerates it.
-    if not user.get("is_founder"):   # inline: founder-only, not admin
+    from services.usage import is_founder_email
+    if not is_founder_email(user.get("email")):   # inline: founder-only, not admin
         raise HTTPException(403, "Only the founder can force-delete a Supabase project.")
 
     row = await db[sp.PROJECTS_COLLECTION].find_one(
@@ -402,8 +403,6 @@ async def list_pending_downgrades_endpoint(
     pending / escalated downgrade state, sorted by soonest grace_until.
     Founder uses this to intervene on rows the sweeper couldn't
     finalise automatically."""
-    user = await current_dev(authorization)
-    # Iter 309 · Batch-2 Item 8 — deferred to require_admin below.
     from cto_services.auth import require_admin
     user = await require_admin(authorization)
     db = get_db()

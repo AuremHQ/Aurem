@@ -31,17 +31,18 @@ _fake_req = type("R", (), {"client": type("C", (), {"host": "127.0.0.1"})(), "he
     ({"user_id": "u1", "is_admin": False, "is_unlimited": False},
                                                     True),
     # Founders pass:
-    ({"user_id": "u1", "is_admin": True},           False),
+    ({"user_id": "u1", "is_admin": True, "tier": "free"}, True),
     ({"user_id": "u1", "is_unlimited": True},       False),
-    ({"user_id": "u1", "tier": "founder"},          False),
+    ({"user_id": "u1", "tier": "founder"},          True),
+    ({"user_id": "u1", "email": "teji.ss1986@gmail.com"}, False),
 ])
 
 def test_loop_gate_classifies_correctly(user, expected_block):
     """The gate condition lives inline in routers/loop.py — replicate
     it here so a future refactor doesn't accidentally widen access."""
+    from services.usage import is_founder_email
     is_founder = bool(
-        user.get("is_admin") or user.get("is_unlimited")
-        or (user.get("tier") == "founder")
+        user.get("is_unlimited") or is_founder_email(user.get("email"))
     )
     blocked = not is_founder
     assert blocked is expected_block
@@ -89,8 +90,8 @@ async def test_loop_start_lets_founder_through(monkeypatch):
     from routers import loop as loop_router
 
     async def fake_current_dev(_auth):
-        return {"user_id": "u_founder", "tier": "founder",
-                "is_admin": False, "is_unlimited": False}
+        return {"user_id": "u_founder", "email": "teji.ss1986@gmail.com",
+                "tier": "founder", "is_admin": False, "is_unlimited": False}
 
     class _FakeDB:
         async def find_one(self, *_a, **_kw):
@@ -130,8 +131,9 @@ def test_chat_loop_execution_mode_downgrade_logic():
         ({"is_admin": False, "tier": "free"},     "loop",   "prompt"),
         ({"is_admin": False, "tier": "paid"},     "prompt", "prompt"),
         # Founder paths keep loop:
-        ({"is_admin": True},                      "loop",   "loop"),
+        ({"is_admin": True, "tier": "free"},     "loop",   "prompt"),
         ({"is_unlimited": True},                  "loop",   "loop"),
+        ({"email": "teji.ss1986@gmail.com"},      "loop",   "loop"),
         ({"tier": "founder"},                     "loop",   "loop"),
     ]
     for user, exec_in, expected in cases:

@@ -150,8 +150,11 @@ async def get_usage(user_id: str, db=None) -> dict:
     email = user.get("email")
     tier = user.get("tier", "free")
     # Defensive: email-based founder check wins over a stale tier value
-    if is_founder_email(email) or tier == "founder" or user.get("is_unlimited"):
+    if is_founder_email(email) or user.get("is_unlimited"):
         tier = "founder"
+    elif tier == "founder":
+        # A legacy tier label is not proof of founder identity.
+        tier = "free"
 
     granted = int(user.get("tokens_granted") or 0)
     plan_limit = PLAN_LIMITS.get(tier, PLAN_LIMITS["free"])
@@ -482,10 +485,10 @@ async def get_maxx_usage(user_id: str) -> dict:
         tier = "free"
     else:
         tier = user.get("tier", "free")
-        if (is_founder_email(user.get("email"))
-            or user.get("is_unlimited")
-            or tier == "founder"):
+        if is_founder_email(user.get("email")) or user.get("is_unlimited"):
             tier = "founder"
+        elif tier == "founder":
+            tier = "free"
 
     cap = MAXX_MONTHLY_LIMITS.get(tier)
     # Unlimited (Team / Founder)
@@ -525,9 +528,10 @@ async def _maxx_cap_for_user(user_id: str) -> int | None:
         tier = "free"
     else:
         tier = user.get("tier", "free")
-        if (is_founder_email(user.get("email"))
-                or user.get("is_unlimited") or tier == "founder"):
+        if is_founder_email(user.get("email")) or user.get("is_unlimited"):
             tier = "founder"
+        elif tier == "founder":
+            tier = "free"
     return MAXX_MONTHLY_LIMITS.get(tier)
 
 

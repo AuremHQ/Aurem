@@ -61,6 +61,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from cto_services.auth import current_dev
 from cto_services.db import get_db
 from services.rate_limiter import check_rate_limit_async, client_ip_from_request
+from services.usage import is_founder_email
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["OAuth"])
@@ -314,8 +315,10 @@ async def verify_oauth_token_for_resource(raw_token: str, resource_path: str) ->
             return None
     if _resource_path(doc.get("resource", "")) != resource_path:
         return None
-    user = await db.dev_users.find_one({"user_id": doc["user_id"]}, {"is_admin": 1, "tier": 1})
-    if not user or not (user.get("is_admin") or user.get("tier") == "founder"):
+    user = await db.dev_users.find_one(
+        {"user_id": doc["user_id"]}, {"_id": 0, "email": 1},
+    )
+    if not user or not is_founder_email(user.get("email")):
         return None
     return {
         "key_id": f"oauth_{doc.get('client_id', 'unknown')}",
@@ -575,7 +578,7 @@ async def oauth_authorize_submit(
 
     user = await db.dev_users.find_one(
         {"email": (email or "").strip().lower()},
-        {"_id": 0, "user_id": 1, "email": 1, "password": 1, "is_admin": 1, "tier": 1},
+        {"_id": 0, "user_id": 1, "email": 1, "password": 1},
     )
     bad_creds = (
         not user
@@ -589,7 +592,7 @@ async def oauth_authorize_submit(
     # existing resource on this shared OAuth server (e.g. the general
     # MCP "Claude Directory" listing) stays open to any dev_user.
     if _resource_path(resource) == MCP_ORA_CHAT_RESOURCE_PATH:
-        if not (user.get("is_admin") or user.get("tier") == "founder"):
+        if not is_founder_email(user.get("email")):
             return _reshow("admin_required")
 
     # Issue one-time, 10-min auth code

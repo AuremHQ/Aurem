@@ -139,9 +139,9 @@ async def start_loop(body: StartBody,
     # locked (paid-tier differentiator + protects against the still-
     # open free-tier abuse hole in /chat/send).
     allowed, reject_reason = _lb.is_user_allowed(user)
+    from services.usage import is_founder_email
     is_founder = bool(
-        user.get("is_admin") or user.get("is_unlimited")
-        or (user.get("tier") == "founder")
+        user.get("is_unlimited") or is_founder_email(user.get("email"))
     )
     # Iter 212m-182 · Guard 21 — gate-parity telemetry (best-effort,
     # never blocks the request). See log_gate_decision docstring: this
@@ -527,12 +527,8 @@ async def loop_intent_stats(hours: int = 24,
     db = get_db()
     if db is None:
         raise HTTPException(503, "DB unavailable")
-    is_founder = bool(
-        user.get("is_admin") or user.get("is_unlimited")
-        or (user.get("tier") == "founder")
-    )
-    if not is_founder:
-        raise HTTPException(403, {"error": "founder_only"})
+    from cto_services.auth import require_admin
+    await require_admin(authorization)
     from services.loop_intent_stats import get_intent_stats
     return await get_intent_stats(db, hours=max(1, min(hours, 168)))
 
@@ -1339,11 +1335,8 @@ async def force_release_lock(
     caller's (project_id, user_id) and mark any associated session
     row as aborted. Returns the deleted lock's `loop_id` (if any) so
     the caller has audit trail."""
-    user = await current_dev(authorization)
-    if not (user.get("is_admin")
-            or user.get("is_unlimited")
-            or (user.get("tier") or "").lower() == "founder"):
-        raise HTTPException(403, "founder access required")
+    from cto_services.auth import require_admin
+    await require_admin(authorization)
     db = get_db()
     if db is None:
         raise HTTPException(503, "DB unavailable")

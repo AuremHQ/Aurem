@@ -2997,8 +2997,8 @@ async def loop_inspect(
     # Owner-scope: admin bypass only for founder tier; other admins
     # can inspect only their own loops. This mirrors /loop/{id}/status
     # scoping semantics for defence-in-depth.
-    is_founder = (user or {}).get("tier") == "founder" or \
-                 (user or {}).get("role") == "founder"
+    from services.usage import is_founder_email
+    is_founder = is_founder_email((user or {}).get("email"))
     if not is_founder and session.get("user_id") != (user or {}).get("user_id"):
         raise HTTPException(403, "Not your loop")
 

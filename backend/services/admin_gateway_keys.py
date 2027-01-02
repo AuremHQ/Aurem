@@ -101,9 +101,10 @@ async def verify_key(raw_key: Optional[str], scope: str) -> Optional[dict]:
         return None
     owner = await db.dev_users.find_one(
         {"user_id": doc["created_by_user_id"]},
-        {"is_admin": 1, "tier": 1},
+        {"_id": 0, "email": 1},
     )
-    if not owner or not (owner.get("is_admin") or owner.get("tier") == "founder"):
+    from services.usage import is_founder_email
+    if not owner or not is_founder_email(owner.get("email")):
         return None
     # Throttled last_used_at touch — same pattern as presence tracking,
     # avoids a write on every single tool call.

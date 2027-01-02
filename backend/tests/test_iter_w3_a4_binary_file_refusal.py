@@ -312,3 +312,149 @@ def test_a4_real_execute_path_skips_binary_generates_text(monkeypatch):
         assert "Traceback" not in (e["message"] or "")
         assert "BinaryFileError" not in (e["message"] or "")
         assert "UnsupportedEncodingError" not in (e["message"] or "")
+
+
+# ═══════════════════════════════════════════════════════════════════
+# Strict-read regression: only 404 means "new file"
+# ═══════════════════════════════════════════════════════════════════
+@pytest.mark.parametrize("status_code", [401, 403, 429, 500])
+def test_strict_fetch_file_raises_on_github_read_failure(monkeypatch, status_code):
+    from services import github_api_writer as gw
+    from core.errors import GitHubFileReadError
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(status_code, json={"message": "read failed"})
+    )
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda *a, **kw: orig(*a, **{**kw, "transport": transport}),
+    )
+
+    with pytest.raises(GitHubFileReadError) as exc:
+        asyncio.run(gw.fetch_file(
+            "acme", "repo", "app.py", "main", "tok", strict=True,
+        ))
+    assert exc.value.path == "app.py"
+
+
+def test_strict_fetch_file_treats_only_404_as_missing(monkeypatch):
+    from services import github_api_writer as gw
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(404, json={"message": "Not Found"})
+    )
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda *a, **kw: orig(*a, **{**kw, "transport": transport}),
+    )
+
+    assert asyncio.run(gw.fetch_file(
+        "acme", "repo", "new.py", "main", "tok", strict=True,
+    )) is None
+
+
+def test_strict_fetch_file_rejects_unexpected_content_encoding(monkeypatch):
+    from services import github_api_writer as gw
+    from core.errors import GitHubFileReadError
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={
+            "encoding": "none", "content": "",
+        })
+    )
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda *a, **kw: orig(*a, **{**kw, "transport": transport}),
+    )
+
+    with pytest.raises(GitHubFileReadError):
+        asyncio.run(gw.fetch_file(
+            "acme", "repo", "app.py", "main", "tok", strict=True,
+        ))
+
+
+def test_strict_fetch_file_rejects_malformed_base64_content(monkeypatch):
+    from services import github_api_writer as gw
+    from core.errors import GitHubFileReadError
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={
+            "encoding": "base64", "content": "%%%not-base64%%%",
+        })
+    )
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda *a, **kw: orig(*a, **{**kw, "transport": transport}),
+    )
+
+    with pytest.raises(GitHubFileReadError):
+        asyncio.run(gw.fetch_file(
+            "acme", "repo", "app.py", "main", "tok", strict=True,
+        ))
+
+
+def test_regression_iter2027_01_github_file_read_error_classification():
+    from core.errors import ErrorCode, GitHubFileReadError, classify_exception
+
+    exc = GitHubFileReadError("src/app.py")
+    assert exc.path == "src/app.py"
+    assert classify_exception(exc) == ErrorCode.GITHUB_FILE_READ_FAILED
+
+
+def test_regression_iter2027_01_execute_aborts_after_transient_github_read_failure(monkeypatch):
+    from services.loop_engine import LoopEngine, LoopState
+    from services import file_selector as _fs
+    from services import loop_task_specs as _lts
+
+    db = _StubDB()
+    engine = LoopEngine(
+        db=db, loop_id="loop-read-failure", user_id="u1", project_id="p1",
+        user_message="edit app.py", bin_ctx=_BinCtx(),
+    )
+    engine.context["plan"] = {
+        "title": "edit app",
+        "files_to_change": ["app.py"],
+    }
+
+    async def _fake_get(_db, _loop_id):
+        return None
+    monkeypatch.setattr(_lts, "get", _fake_get)
+
+    async def _fake_sel(**_kw):
+        return {"has_graph": False, "candidates": [], "skipped": []}
+    monkeypatch.setattr(_fs, "select_relevant_files", _fake_sel)
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(503, json={"message": "temporarily unavailable"})
+    )
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda *a, **kw: orig(*a, **{**kw, "transport": transport}),
+    )
+
+    asyncio.run(engine._do_execute())
+
+    assert engine.state == LoopState.FAILED
+    assert engine.context.get("submitted_files") in (None, [])
+
+
+def test_a4e_transient_github_read_failure_raises_by_default(monkeypatch):
+    from services import github_api_writer as gw
+    from core.errors import GitHubFileReadError
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(503, json={"message": "temporarily unavailable"})
+    )
+    orig = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda *a, **kw: orig(*a, **{**kw, "transport": transport}),
+    )
+
+    with pytest.raises(GitHubFileReadError):
+        asyncio.run(gw.fetch_file("acme", "repo", "app.py", "main", "tok"))

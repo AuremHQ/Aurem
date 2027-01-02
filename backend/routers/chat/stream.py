@@ -197,7 +197,7 @@ async def _chat_stream_check_injection_and_founder(body, user, request):
             user.get("user_id", "?"), _pi_hit,
         )
         raise HTTPException(400, "This message cannot be processed")
-    if not (bool(user.get("is_unlimited")) or user.get("tier") == "founder"):
+    if not (bool(user.get("is_unlimited")) or is_founder_email(user.get("email"))):
         from services.rate_limiter import check_rate_limit_async, client_ip_from_request
         if not await check_rate_limit_async(f"chat:{client_ip_from_request(request)}", 30):
             raise HTTPException(429, "Rate limit exceeded: 30 chats/min/IP")
@@ -217,11 +217,7 @@ async def _chat_stream_check_injection_and_founder(body, user, request):
     # NOTE: _is_founder below gates unrelated founder-only surfaces
     # (e.g. the execute_bash tool via _is_fnd_stream at is_founder=)
     # and is intentionally narrower than the Loop Mode tier policy.
-    _is_founder = bool(
-        user.get("is_admin") or user.get("is_unlimited")
-        or (user.get("tier") == "founder")
-        or is_founder_email(user.get("email"))
-    )
+    _is_founder = is_founder_email(user.get("email"))
     # Iter 212m-168 — alias for the orchestrator's execute_bash gate.
     _is_fnd_stream = _is_founder
     return _is_founder
@@ -297,11 +293,7 @@ async def _chat_stream_setup_project_context(_pid_stream, user_id, _db_bc, user,
                 user_id=user_id,
                 project_id=_pid_stream,
                 db=_db_bc,
-                is_founder=bool(
-                    user.get("is_admin") or user.get("is_unlimited")
-                    or (user.get("tier") == "founder")
-                    or is_founder_email(user.get("email"))
-                ),
+                is_founder=is_founder_email(user.get("email")),
             ), timeout=10.0)
             logger.info("R10_TIMING checkpoint=post_bin_ctx dur=%.2fs bin_dur=%.2fs",
                         time.monotonic() - _r10_turn_t0, time.monotonic() - _r10_bin_t0)

@@ -57,6 +57,7 @@ class ErrorCode(str, Enum):
     # Part B · W3 · 2026-08 — language-support small version. Refusal
     # codes for the edit/verify/execute path's single shared read
     # choke point (services/github_api_writer.py::fetch_file).
+    GITHUB_FILE_READ_FAILED = "GITHUB_FILE_READ_FAILED"
     FILE_BINARY_NOT_EDITABLE = "FILE_BINARY_NOT_EDITABLE"
     FILE_ENCODING_UNSUPPORTED = "FILE_ENCODING_UNSUPPORTED"
     FILE_LANGUAGE_UNVERIFIED = "FILE_LANGUAGE_UNVERIFIED"
@@ -93,6 +94,19 @@ def new_ref_id() -> str:
 
 class ContractError(ValueError):
     """Raised by core/boundaries.py — always classifies as SCHEMA_MISMATCH."""
+
+
+class GitHubFileReadError(RuntimeError):
+    """Raised when GitHub could not determine a file's contents.
+
+    A 404 is represented by None (a genuinely absent file). Every other
+    read failure is distinct so callers cannot mistake an outage or
+    permission error for an empty/new file.
+    """
+
+    def __init__(self, path: str):
+        self.path = path
+        super().__init__(f"could not safely read GitHub file: {path}")
 
 
 class BinaryFileError(ValueError):
@@ -162,6 +176,9 @@ def classify_exception(exc: BaseException) -> ErrorCode:
 
     if isinstance(exc, ContractError):
         return ErrorCode.SCHEMA_MISMATCH
+
+    if isinstance(exc, GitHubFileReadError):
+        return ErrorCode.GITHUB_FILE_READ_FAILED
 
     if isinstance(exc, BinaryFileError):
         return ErrorCode.FILE_BINARY_NOT_EDITABLE

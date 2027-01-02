@@ -71,11 +71,7 @@ async def run_confidence_gate(state: StreamState, content: str, provider: str):
             from services.usage import is_founder_email as _is_fnd_email_retry
             _allowed_retry = allowed_modes_for_tier((user or {}).get("tier") or "free")
             _req_mode_retry = body.mode if (body.mode in _allowed_retry) else _allowed_retry[-1]
-            _is_fnd_retry = bool(
-                user.get("is_admin") or user.get("is_unlimited")
-                or (user.get("tier") == "founder")
-                or _is_fnd_email_retry(user.get("email"))
-            )
+            _is_fnd_retry = _is_fnd_email_retry(user.get("email"))
             _retry_content, _retry_provider = await _regenerate_without_recall(
                 prompt=body.prompt, jwt_token=jwt_token,
                 extra_sys_no_council=_strip_council_block(extra_sys, _council_block),

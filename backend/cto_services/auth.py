@@ -211,16 +211,30 @@ async def current_dev(authorization: Optional[str] = None) -> dict:
                 payload["_row_lookup"] = "not_found"
     except Exception:
         payload["_row_lookup"] = "db_error"
+    # Legacy DB/JWT privilege flags are not authorization evidence.
+    # Normalize both fields from the configured founder allowlist after
+    # DB enrichment so every downstream legacy caller sees the same
+    # canonical identity decision, even when a stale row or old token
+    # still contains is_admin/is_founder=true.
+    from services.usage import is_founder_email
+    _is_configured_founder = is_founder_email(payload.get("email"))
+    payload["is_admin"] = _is_configured_founder
+    payload["is_founder"] = _is_configured_founder
+    if not _is_configured_founder and payload.get("tier") == "founder":
+        payload["tier"] = "free"
     if payload.get("user_id"):
         _touch_presence(payload["user_id"])
     return payload
 
 
 def is_admin_or_founder(user: dict) -> bool:
-    """Shared privilege predicate for tier-bypass decisions (uploads,
-    image-gen, quotas). Same rule as ``require_admin`` minus the raise."""
-    tier = (user.get("tier") or "").strip().lower()
-    return bool(user.get("is_admin") or user.get("is_founder") or tier == "founder")
+    """True only for the configured founder identity.
+
+    Legacy JWT/DB flags and a mutable tier label are not authorization
+    evidence; require_admin uses the same FOUNDER_EMAILS source.
+    """
+    from services.usage import is_founder_email
+    return is_founder_email((user or {}).get("email"))
 
 
 def _legacy_admin_bypass(user: dict) -> bool:

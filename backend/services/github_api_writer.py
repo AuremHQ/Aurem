@@ -39,7 +39,10 @@ from services.repo_fetch_guard import (
     validate_branch,
 )
 from services.loop_safety import github_request_with_retry
-from core.errors import BinaryFileError, UnsupportedEncodingError, PushFailedError
+from core.errors import (
+    BinaryFileError, UnsupportedEncodingError, PushFailedError,
+    GitHubFileReadError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -109,9 +112,15 @@ def _raise_for_status_logged(r: httpx.Response, step: str) -> None:
     r.raise_for_status()
 
 
-async def fetch_file(owner: str, repo: str,
-                      path: str, ref: str, token: str) -> Optional[str]:
+async def fetch_file(
+    owner: str, repo: str, path: str, ref: str, token: str,
+    *, strict: bool = True,
+) -> Optional[str]:
     """Return file text at `ref` or None if missing.
+
+    By default, non-404 read failures raise GitHubFileReadError. Callers
+    may opt into strict=False only for explicitly best-effort display paths.
+    Any read before a write, snapshot, rollback, or verification must fail closed.
 
     Sub-batch 2 (2026-02-12) · Self-contained: opens its own
     ext_client("github", 60s, 20/20) — no client param. This isolates
@@ -145,8 +154,15 @@ async def fetch_file(owner: str, repo: str,
             r.raise_for_status()
             data = r.json()
             if data.get("encoding") != "base64":
+                if strict:
+                    raise GitHubFileReadError(path)
                 return None
-            raw = base64.b64decode(data.get("content", ""))
+            encoded_content = data.get("content")
+            if not isinstance(encoded_content, str):
+                raise GitHubFileReadError(path)
+            # GitHub may wrap base64 in whitespace/newlines; strip those,
+            # then validate the payload instead of silently discarding junk.
+            raw = base64.b64decode("".join(encoded_content.split()), validate=True)
             # Binary heuristic: a NUL byte in the first 8 KiB. Do NOT
             # use decode-failure alone — a Latin-1/Cp1252 TEXT file
             # also fails strict UTF-8 but isn't binary.
@@ -160,6 +176,8 @@ async def fetch_file(owner: str, repo: str,
         raise
     except Exception as e:
         logger.debug(f"fetch_file {path}@{ref} failed: {e!r}")
+        if strict:
+            raise GitHubFileReadError(path) from e
         return None
 
 
