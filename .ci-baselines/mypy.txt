@@ -1,4 +1,4 @@
 # ratchet baseline — written by scripts/scaffold/ratchet.py --write; do not hand-edit
-count: 469
+count: 464
 burn_down_by: 2027-06-30
 owner: teji
