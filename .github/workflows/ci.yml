@@ -222,12 +222,12 @@ jobs:
           # green, blocking the deploy gate). Turn -e off for the pytest
           # pipeline so its exit code is captured, not fatal.
           set +e
-          # pytest-rerunfailures 16.6 can crash in its makereport hook
-          # when a traceback entry has tb_lineno=None, aborting the session
-          # before pytest-cov writes coverage.json. Disable that plugin for
-          # this suite; transient network retries belong in explicit tests.
+          # pytest-rerunfailures 16.7 replaces the old hookwrapper
+          # makereport path with the newer wrapper hook. Keep the plugin
+          # enabled so this full suite verifies that the traceback crash
+          # seen in 16.6 is fixed upstream; actual network retries remain
+          # scoped to the explicit --only-rerun regex in quality-gate.yml.
           python -m pytest \
-            -p no:rerunfailures \
             --tb=native \
             --timeout=30 \
             -q \
