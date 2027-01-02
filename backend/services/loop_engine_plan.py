@@ -314,7 +314,9 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                     # bhi typed AC dega (file_exists/grep_count chalega).
                     from services.ac_registry import (
                         validate_acceptance_criteria as _validate_ac,
+                        ground_criteria as _ground_ac,
                     )
+                    plan["acceptance_criteria"] = _ground_ac(plan.get("acceptance_criteria"), plan.get("files_to_change"))
                     _ac = _validate_ac(plan.get("acceptance_criteria"))
                     if not _ac["ok"]:
                         _problem = (
@@ -335,7 +337,9 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                 # nahi hoga — typed AC phir bhi chahiye.
                 from services.ac_registry import (
                     validate_acceptance_criteria as _validate_ac,
+                    ground_criteria as _ground_ac,
                 )
+                plan["acceptance_criteria"] = _ground_ac(plan.get("acceptance_criteria"), plan.get("files_to_change"))
                 _ac = _validate_ac(plan.get("acceptance_criteria"))
                 if not _ac["ok"]:
                     raise RuntimeError(

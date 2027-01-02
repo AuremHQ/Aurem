@@ -13,6 +13,7 @@
  */
 import { buildContinueSuffix } from "../lib/continuePrompt.js";
 import { loopProgressPct } from "../lib/loopProgress.js";
+import { routeTask } from "../lib/taskRouting.js";
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Send, Loader2, Square, Paperclip, Github, Zap,
@@ -2657,8 +2658,13 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
     // gone — handleApprovePlan calls confirmLoop directly.
     // ──────────────────────────────────────────────────────────────
     if (!isScopeResume && execMode === EXEC_MODES.LOOP && !opts.loopPhase && !opts.forceChat) {
-      await runLoopPlan(text, readyAttachments, opts);
-      return;
+      // Small tasks: prompt mode is much faster than the full loop.
+      if (routeTask(text).mode === "prompt") {
+        toast({ message: "Small task — using fast prompt mode", kind: "info", id: "small-task-prompt" });
+      } else {
+        await runLoopPlan(text, readyAttachments, opts);
+        return;
+      }
     }
     // Iter 388-af — the `aurem:chat-session-started` dispatch that
     // used to sit here has been hoisted to the top of `send()` (just
@@ -2688,7 +2694,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
     // hint to decide whether the model should respond plan-only or
     // proceed with execution. First-turn loop sends get `:plan`; the
     // PlanApprovalCard approval path passes `loopPhase: "execute"`.
-    const inLoop = !isScopeResume && execMode === EXEC_MODES.LOOP && !opts.forceChat;
+    const inLoop = !isScopeResume && execMode === EXEC_MODES.LOOP && !opts.forceChat && routeTask(text).mode === "loop";
     const resolvedPhase = inLoop
       ? (loopPhaseHint || "plan")
       : null;
@@ -2962,7 +2968,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
       maxx_mode: maxxMode,
       agent,                       // iter 38: selector value
       mode: chatMode,              // Iter 153: swift / pro / maxx review
-      execution_mode: isScopeResume ? "prompt" : execMode,
+      execution_mode: isScopeResume || routeTask(text).mode === "prompt" ? "prompt" : execMode,
       f12_payload: f12Payload,                  // iter 42: console/network/stack errors
       // INTERACTION_CONTRACT_V1 P1 — set on every call INCLUDING the
       // first: null on a genuinely fresh turn (lastRequestIdRef is
@@ -3475,7 +3481,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
         // Iter 212m-58 — surface loop bar in error state if we were in
         // a loop run. errorStep maps current phase → which segment to
         // mark red.
-        if (execMode === EXEC_MODES.LOOP && loopPhase !== "idle") {
+        if (loopId && execMode === EXEC_MODES.LOOP && loopPhase !== "idle") {
           setLoopPhase("error");
         }
       },
@@ -6165,7 +6171,7 @@ export default function ChatPanel({ sessionId, onTurnSaved, activeProject, ready
                 as the messages + composer at every viewport. */}
             {execMode === EXEC_MODES.LOOP && loopPhase !== "idle" && loopPhase !== "done" && loopPhase !== "cancelled" && loopPhase !== "failed" && progressPct > 0 && (
               <div className="chat-inline-card">
-                <ProgressState fileName="Fix loop" percent={progressPct} onCancel={() => { loopAbortRef.current?.abort("loop_cancelled"); setLoopPhase("cancelled"); }} />
+                <ProgressState fileName="Fix loop" title="Working on your task" percent={progressPct} onCancel={() => { loopAbortRef.current?.abort("loop_cancelled"); setLoopPhase("cancelled"); }} />
               </div>
             )}
             {queuedCount > 0 && (
