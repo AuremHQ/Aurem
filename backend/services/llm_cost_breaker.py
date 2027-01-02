@@ -22,7 +22,8 @@ audit — the one real Council loop cost ~$0.006) while still catching a
 genuine runaway (e.g. a stuck retry storm).
 
 Collections used:
-  llm_cost_ledger — {ts, provider, cost_usd, user_id, loop_id, model}
+  llm_cost_ledger — {ts, provider, cost_usd, user_id, loop_id, model,
+                     layer, outcome, council, mode, review_mode, error_code}
 
 Wiring: `record_cost(...)` is called from services/llm.py after every
 call_llm returns with a `cost_usd` estimate. `assert_within_cap()` is
@@ -193,12 +194,17 @@ async def record_cost(
     user_id:     Optional[str] = None,
     loop_id:     Optional[str] = None,
     model:       Optional[str] = None,
+    extra:       dict | None = None,
 ) -> None:
-    """Best-effort — never raises. Called AFTER every LLM call returns."""
+    """Best-effort — never raises. Called AFTER every LLM call returns.
+
+    `extra` (roadmap P0) adds layer/outcome/council fields; it can never
+    overwrite the core fields below."""
     if db is None or cost_usd is None:
         return
     try:
-        await db.llm_cost_ledger.insert_one({
+        row = dict(extra) if isinstance(extra, dict) else {}
+        row.update({
             "ts":       datetime.now(timezone.utc),
             "provider": provider,
             "cost_usd": float(cost_usd or 0.0),
@@ -206,6 +212,7 @@ async def record_cost(
             "loop_id":  loop_id,
             "model":    model,
         })
+        await db.llm_cost_ledger.insert_one(row)
     except Exception as e:
         logger.debug("[G13] record_cost write failed: %r", e)
 
