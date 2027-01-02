@@ -127,6 +127,8 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
     import time as _time
     from services.llm import call_llm_with_meta
 
+    _known_paths = None  # repo-map file list for the plan linter
+
     _t0 = _time.monotonic()
     _profile: dict = {
         "graph_refresh_s":  0.0,
@@ -212,6 +214,7 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                 logger.debug("[plan] silent graph refresh skipped: %r", e)
         _t_rm0 = _time.monotonic()
         rm = await build_repo_map(db, project_id, user_id)
+        _known_paths = rm.get("paths") or None
         _profile["repo_map_read_s"] = round(
             _time.monotonic() - _t_rm0, 3,
         )
@@ -328,6 +331,17 @@ async def _generate_plan(user_id: str, project_id: Optional[str],
                             "http_status/grep_count/metric_threshold/"
                             "json_schema; manual max 2).")
                         plan = None
+                    else:
+                        # Plan linter (PLAN_LINT off|warn|enforce, default off).
+                        from services import plan_linter as _pl
+                        _lm = _pl.mode()
+                        if _lm != "off":
+                            _lr = _pl.lint_plan(plan, known_paths=_known_paths)
+                            plan["_lint"] = _lr
+                            if _lm == "enforce" and not _lr["ok"]:
+                                _problem = ("Plan linter rejected: "
+                                            + "; ".join(_lr["errors"][:4]))
+                                plan = None
         if _problem is None:
             break
         if _attempt == 1:

@@ -66,6 +66,7 @@ async def build_repo_map(
         "map_text":   map_text,
         "file_count": len(graph.get("nodes") or {}),
         "char_count": len(map_text),
+        "paths":      sorted(p for p in (graph.get("nodes") or {}) if isinstance(p, str)),
     }
 
 
