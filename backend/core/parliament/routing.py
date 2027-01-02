@@ -113,6 +113,12 @@ class TaskRouter:
 MAXX_BUDGET = "maxx_budget"
 
 
+def council_disabled() -> bool:
+    import os
+    return os.environ.get("LOOP_COUNCIL_DISABLED", "").strip().lower() in (
+        "1", "true")
+
+
 def should_use_single_model(*, mode: str | None, task_type: str | None,
                             attempt: int = 1) -> bool | str:
     """Findings fix 2026-11-25 — single-model shortcut gate.
@@ -128,6 +134,11 @@ def should_use_single_model(*, mode: str | None, task_type: str | None,
       • attempt >= 2 (bounded retry) → False: a failed single-model
         attempt escalates to the full Council.
     """
+    # Emergency cost switch (default OFF = Council stays on): one
+    # env flag forces the single-model path for code fixes on every
+    # attempt, so a runaway bill can be stopped without a deploy.
+    if council_disabled() and (task_type or "").lower() == "code_fix":
+        return True
     if attempt != 1:
         return False
     from .maxx_budget import should_use_maxx_budget

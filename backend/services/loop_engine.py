@@ -1977,6 +1977,9 @@ class LoopEngine:
                         self.loop_id, _rb_err)
                     read_branch = branch
 
+                _fail_kind: dict = {}
+                _no_council: set = set()   # paths whose retry stays single-model
+
                 async def _gen_via_parliament(path, attempt: int = 1):
                     async with sem:
                         # Iter 276 — emit a REAL per-file event before
@@ -2244,9 +2247,12 @@ class LoopEngine:
                             from core.parliament.routing import (
                                 should_use_single_model as _should_single,
                             )
+                            # Retry policy: only a capability failure
+                            # escalates to the Council (see
+                            # services/loop_retry_policy).
                             _single_model = _should_single(
                                 mode=self.mode, task_type="code_fix",
-                                attempt=attempt,
+                                attempt=(1 if path in _no_council else attempt),
                             )
                             result = await asyncio.wait_for(
                                 _parliament.run(
@@ -2282,6 +2288,7 @@ class LoopEngine:
                                 timeout=PER_FILE_TIMEOUT_S,
                             )
                         except asyncio.TimeoutError:
+                            _fail_kind[path] = "transient"
                             if current:
                                 _hp = await self._try_hunk_patch(path, current, force=True)
                                 if _hp is not None:
@@ -2309,6 +2316,11 @@ class LoopEngine:
                             )
                             return None
                         except Exception as e:                # noqa: BLE001
+                            from services.loop_retry_policy import (
+                                classify_failure as _cf,
+                            )
+
+                            _fail_kind[path] = _cf(e)
                             logger.exception(
                                 "[parliament] file %s raised: %r", path, e,
                             )
@@ -2523,11 +2535,23 @@ class LoopEngine:
                 _ckpt_ctx: dict = {"fp": "", "pre": {}}
 
                 async def _gen_retry_core(path):
+                    from services.loop_retry_policy import (
+                        retry_decision as _retry_decision,
+                    )
+
                     last_result = None
+                    _no_council.discard(path)
                     for attempt in range(1, _MAX_ARTIFACT_ATTEMPTS + 1):
+                        _fail_kind.pop(path, None)
                         last_result = await _gen_via_parliament(path, attempt=attempt)
                         if last_result:
                             return last_result
+                        _d = _retry_decision(
+                            _fail_kind.get(path, "capability"), attempt)
+                        if not _d["retry"]:
+                            return None     # balance/auth block: stop
+                        if not _d["council"]:
+                            _no_council.add(path)
                         if attempt < _MAX_ARTIFACT_ATTEMPTS:
                             await self._narrate(
                                 step="execute", tone="warn",
