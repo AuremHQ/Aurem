@@ -332,10 +332,14 @@ async def _call_llm_with_meta_impl(system: str, user: str,
             model_slug = _provider_to_model_slug(result.get("provider") or "")
             in_tok  = estimate_tokens(system) + estimate_tokens(user)
             out_tok = estimate_tokens(result.get("content") or "")
+            from services.llm_ledger_fields import build_fields
             await record_cost(
                 db, provider=result.get("provider") or "unknown",
                 cost_usd=compute_cost_usd(model_slug, in_tok, out_tok),
                 user_id=user_id, loop_id=loop_id, model=model_slug,
+                extra=build_fields(
+                    result, phase_tag=_phase_tag, mode=mode,
+                    review_mode=review_mode, feature=feature),
             )
         except Exception as e:
             logger.debug(f"[hardening F2] record_cost skipped: {e!r}")
