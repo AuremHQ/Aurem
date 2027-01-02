@@ -22,13 +22,13 @@ describe("ShipApproveCard (R3 — physical ship-UI unification)", () => {
   it("shows a busy spinner while shipping (no approve button)", () => {
     render(<ShipApproveCard status="shipping" />);
     expect(screen.queryByTestId("ship-approve-approve-btn")).not.toBeInTheDocument();
-    expect(screen.getByTestId("ship-approve-status").textContent).toContain("Shipping");
+    expect(screen.getByTestId("ship-approve-status").textContent).toContain("Saving");
   });
 
   it("shows 'Shipped' + a Rollback button when live", () => {
     const onRollback = vi.fn();
     render(<ShipApproveCard status="shipped" onRollback={onRollback} />);
-    expect(screen.getByTestId("ship-approve-status").textContent).toBe("Shipped");
+    expect(screen.getByTestId("ship-approve-status").textContent).toBe("Saved");
     fireEvent.click(screen.getByTestId("ship-approve-rollback-btn"));
     expect(onRollback).toHaveBeenCalled();
   });

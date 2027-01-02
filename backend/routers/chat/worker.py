@@ -25,6 +25,8 @@ import time
 from typing import Optional
 
 from services.orchestrator import chat_with_tools
+
+from .turn import MODE_NOTES, blocks_direct_writes
 from services.chat_helpers import (
     is_fix_confirmation, classify_intent,
 )
@@ -1267,6 +1269,7 @@ async def _run_orchestrator(state: StreamState, req_mode_stream: str, max_iters_
         # P0 audit fix (2026-11-25, D2) — client timezone for the
         # base-system clock block.
         user_tz=getattr(state, "user_tz", None),
+        force_read_only=blocks_direct_writes(body),
     )
     # Snapshot final invocations so a late timeout still has data.
     if isinstance(result, dict):
@@ -1496,6 +1499,9 @@ async def run_worker(state: StreamState) -> None:
             return
 
         state.sys_for_advisor = state.extra_sys
+        note = MODE_NOTES.get(state.body.simple_mode or "")
+        if note:
+            state.sys_for_advisor = f"{state.sys_for_advisor}\n\n{note}".strip()
         if pre.get("forced_read_context"):
             state.sys_for_advisor = (
                 (state.sys_for_advisor or "") + "\n\n" + pre["forced_read_context"]

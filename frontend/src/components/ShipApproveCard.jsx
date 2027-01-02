@@ -71,7 +71,7 @@ export default function ShipApproveCard({
           color: vanguard.critical ? "#EF4444" : "#22C55E", width: "fit-content",
         }}>
           <CheckCircle2 size={12} />
-          Vanguard {vanguard.critical ? `flagged ${vanguard.critical} critical` : "clean"}
+          Safety check {vanguard.critical ? `flagged ${vanguard.critical} critical` : "clean"}
         </div>
       )}
 

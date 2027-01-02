@@ -31,6 +31,7 @@ import React, {
   useCallback, useEffect, useMemo, useRef, useState,
 } from "react";
 import { streamLoopEvents, rollbackLoop } from "../lib/loopApi";
+import { watchRollback } from "../lib/rollbackOutcome";
 import { API_BASE } from "../lib/api";
 import { markRollbackTerminal } from "./LoopLiveFeed";
 import RollbackConfirmModal from "./RollbackConfirmModal";
@@ -66,8 +67,10 @@ function opLabel(op) {
     if (op.state === "drift_blocked") return "Rollback blocked — branch moved";
     return "Rolling back…";
   }
-  if (op.state === "failed")    return `${typeLabel} failed`;
-  if (op.state === "completed") return `${typeLabel} finished`;
+  if (op.state === "failed")     return "Change not saved";
+  if (op.state === "completed") return op.via_pr ? "Saved as a pull request" : "Saved to your code";
+  if (op.state === "no_changes") return "No changes made";
+  if (op.state === "cancelled" || op.state === "aborted") return "Cancelled — nothing saved";
   return `${typeLabel} in progress`;
 }
 
@@ -90,19 +93,21 @@ function CollapsedOpRow({ op, onExpand, rb }) {
       onMouseOver={(e) => (e.currentTarget.style.background = "#161b22")}
       onMouseOut={(e) => (e.currentTarget.style.background = "transparent")}
     >
-      <span style={{ color: passed ? "#3fb950" : "#f85149" }}>▶</span>
+      <span style={{ color: passed ? "#3fb950" : op.state === "failed" ? "#f85149" : "#8b949e" }}>▶</span>
       <span>{opLabel(op)} ({formatTime(op.finished_at || op.started_at)})</span>
-      <span style={{ color: "#484f58" }}>
-        {" | "}{op.step_count} step{op.step_count === 1 ? "" : "s"},
-        {" "}{passed ? "all passed" : "failed"}
-      </span>
+      {op.step_count > 0 && (
+        <span style={{ color: "#484f58" }}>
+          {" | "}{op.step_count} step{op.step_count === 1 ? "" : "s"},
+          {" "}{passed ? "all passed" : "failed"}
+        </span>
+      )}
       {rb && (
         <>
           <span style={{ flex: 1 }} />
           <button
             type="button"
             data-testid={`op-history-rollback-btn-${lid8}`}
-            aria-label="Rollback this ship"
+            aria-label="Undo this change"
             disabled={rb.phase === "submitting"}
             onPointerDown={(e) => {
               // Iter 342 — pointerdown fires pre-remount; the row's
@@ -201,6 +206,7 @@ function ExpandedOp({ op, onCollapse, collapsible }) {
 
 function OperationHistoryInner({ projectId, activeLoopId, authToken }) {
   const [history, setHistory]         = useState([]);
+  const [refresh, setRefresh]         = useState(0); // bump to re-read history
   const [currentOp, setCurrentOp]     = useState(null);
   const [expandedId, setExpandedId]   = useState(null);
   // Iter 339 — persistent rollback path. `internalActiveId` lifts a
@@ -278,7 +284,7 @@ function OperationHistoryInner({ projectId, activeLoopId, authToken }) {
       })
       .catch(() => { /* fail-open — history empty is acceptable */ });
     return () => { cancelled = true; };
-  }, [projectId, authToken]);
+  }, [projectId, authToken, refresh]);
 
   // SSE subscription to /stream when activeLoopId changes.
   // Effect deps intentionally narrow — only `activeLoopId`. Auth is
@@ -482,6 +488,9 @@ function OperationHistoryInner({ projectId, activeLoopId, authToken }) {
   // labelled. `rbConfirm` carries the pending loopId while the
   // modal is open; onConfirm fires the actual POST /rollback.
   const [rbConfirm, setRbConfirm] = useState(null); // {loopId} | null
+  const [rbResult, setRbResult] = useState(null);   // {kind, text} | null
+  const stopWatchRef = useRef(null);
+  useEffect(() => () => { stopWatchRef.current?.(); }, []);
   const handleRowRollback = useCallback((loopId, source) => {
     const now = Date.now();
     const last = _rbLastFire.get(loopId) || 0;
@@ -507,6 +516,8 @@ function OperationHistoryInner({ projectId, activeLoopId, authToken }) {
     setRbConfirm(null);
     if (!target) return;
     setRbState({ loopId: target, phase: "submitting" });
+    setRbResult(null);
+    stopWatchRef.current?.();
     try {
       // Part XIII · 1 — default call keeps the exact old signature
       // rollbackLoop(target); the opts object is only passed when the
@@ -536,6 +547,16 @@ function OperationHistoryInner({ projectId, activeLoopId, authToken }) {
       console.debug("[op-history rollback] POST ok — opening progress stream", target);
       setRbState(null);
       setInternalActiveId(target);
+      stopWatchRef.current = watchRollback(target, res, (outcome) => {
+        setRbResult(outcome);
+        if (outcome.kind === "slow") return;
+        try { markRollbackTerminal(target); } catch { /* noop */ }
+        // The stored history is now the truth — drop the live card.
+        setInternalActiveId(null);
+        currentOpRef.current = null;
+        setCurrentOp(null);
+        setRefresh((x) => x + 1);
+      });
     } catch (e) {
       const msg = e?.response?.data?.detail || e?.message || "Rollback failed";
       // eslint-disable-next-line no-console
@@ -584,6 +605,16 @@ function OperationHistoryInner({ projectId, activeLoopId, authToken }) {
       data-testid="operation-history-root"
       style={{ display: "flex", flexDirection: "column", minWidth: 0 }}
     >
+      {rbResult && (
+        <div
+          data-testid="op-history-rollback-result"
+          role={rbResult.kind === "done" ? "status" : "alert"}
+          style={{ padding: "6px 12px", fontSize: 12,
+                   color: rbResult.kind === "done" ? "#3fb950" : "#f85149" }}
+        >
+          {rbResult.text}
+        </div>
+      )}
       {items.length > 0 && (
         <div style={{
           display: "flex", alignItems: "center", gap: 6,
@@ -592,7 +623,7 @@ function OperationHistoryInner({ projectId, activeLoopId, authToken }) {
           color: "#6e7681", textTransform: "uppercase",
         }}>
           <span data-testid="op-history-header">
-            Ship history · {items.length}
+            Change history · {items.length}
           </span>
           <span style={{ flex: 1 }} />
           {items.length > 5 && (

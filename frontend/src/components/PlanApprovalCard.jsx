@@ -23,7 +23,7 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
     <div
       data-testid="plan-approval-card"
       role="region"
-      aria-label="Loop plan approval"
+      aria-label={readOnly ? "Answer ready" : "Plan approval"}
       style={{
         margin: "10px 12px",
         padding: 14,
@@ -38,7 +38,7 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Sparkles size={14} color="#c4b5fd" />
         <strong style={{ fontSize: 12, color: "#c4b5fd", letterSpacing: 0.4 }}>
-          {readOnly ? "Answer ready — nothing will change" : "Plan ready — your approval needed"}
+          {readOnly ? "Answer only — nothing will be changed" : "Plan ready — your approval needed"}
         </strong>
         {secondsLeft != null && (
           <span
@@ -88,7 +88,7 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
           <Check size={12} />
           {readOnly ? "Show the answer" : "Approve & Run"}
         </button>
-        <button
+        {!readOnly && <button
           type="button"
           data-testid="plan-cancel-btn"
           disabled={isDisabled}
@@ -107,8 +107,8 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
           }}
         >
           <X size={12} />
-          {readOnly ? "Close" : "Cancel"}
-        </button>
+          Cancel
+        </button>}
       </div>
     </div>
   );

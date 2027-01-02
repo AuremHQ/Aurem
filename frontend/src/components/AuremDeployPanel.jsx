@@ -22,6 +22,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Rocket, Globe, Eye, EyeOff, ChevronDown, ChevronRight } from "lucide-react";
 import { api } from "../lib/api";
+import { ROLLBACK_SLOW_MS, ROLLBACK_SLOW_TEXT } from "../lib/rollbackOutcome";
 
 export const POLL_MS = 3000;
 export const MAX_POLL_MS = 10 * 60 * 1000;
@@ -215,6 +216,8 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
   const [confirmRollback, setConfirmRollback] = useState(false);
   const [rollbackBusy, setRollbackBusy] = useState(false);
   const [rollbackMsg, setRollbackMsg] = useState("");
+  const [rollbackRun, setRollbackRun] = useState(null); // {deployId, sha}
+  const [rollbackSlow, setRollbackSlow] = useState(false);
   const [secretKeys, setSecretKeys] = useState([]);
   const [secretKeyInput, setSecretKeyInput] = useState("");
   const [secretValueInput, setSecretValueInput] = useState("");
@@ -306,6 +309,7 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     setConfirmRollback(false);
     setRollbackBusy(false);
     setRollbackMsg("");
+    setRollbackRun(null);
     inFlightRef.current = false;
     if (!projectId) return undefined;
     (async () => {
@@ -412,6 +416,8 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
     if (rollbackBusy || unavailable || !projectId || !fromSha || !toSha) return;
     setRollbackBusy(true);
     setRollbackMsg("");
+    setRollbackRun(null);
+    setRollbackSlow(false);
     setError("");
     setStartFailed(false);
     startTimer();
@@ -421,7 +427,7 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
       setConfirmRollback(false);
       setInfo(r.data);
       setRequestedDeployId(r.data?.deploy_id || null);
-      setRollbackMsg(`Rollback started — going back to ${String(toSha).slice(0, 7)}.`);
+      setRollbackRun({ deployId: r.data?.deploy_id, sha: String(toSha).slice(0, 7) });
       if (isActive(r.data?.status) || r.data?.status === "unknown") {
         startPolling(r.data.deploy_id, runRef.current);
       }
@@ -432,6 +438,29 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
         : "Rollback failed. Try again?");
     } finally {
       setRollbackBusy(false);
+    }
+  }
+
+  // "Started" is not an answer: follow the rollback deploy to its end, and
+  // say so plainly if there is still no end after 60 seconds.
+  const rollbackStatus = rollbackRun && info?.deploy_id === rollbackRun.deployId
+    ? info.status : null;
+  const rollbackPending = !!rollbackRun
+    && (!rollbackStatus || isActive(rollbackStatus) || rollbackStatus === "unknown");
+  useEffect(() => {
+    if (!rollbackRun) return undefined;
+    const t = setTimeout(() => setRollbackSlow(true), ROLLBACK_SLOW_MS);
+    return () => clearTimeout(t);
+  }, [rollbackRun]);
+  let rollbackText = rollbackMsg;
+  if (rollbackRun) {
+    if (rollbackPending) {
+      rollbackText = rollbackSlow ? ROLLBACK_SLOW_TEXT
+        : `Rollback started — going back to ${rollbackRun.sha}.`;
+    } else {
+      rollbackText = rollbackStatus === "live"
+        ? `Rolled back — ${rollbackRun.sha} is live again.`
+        : "Rollback failed. See the deploy steps for the reason.";
     }
   }
 
@@ -689,9 +718,9 @@ export default function AuremDeployPanel({ project, deployStatus, autoDeployRequ
       )}
 
 
-      {rollbackMsg && (
+      {rollbackText && (
         <p data-testid="aurem-deploy-rollback-result" role="status"
-          style={{ fontSize: 13, marginTop: 10 }}>{rollbackMsg}</p>
+          style={{ fontSize: 13, marginTop: 10 }}>{rollbackText}</p>
       )}
 
       <div data-testid="aurem-deploy-history" style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 12 }}>

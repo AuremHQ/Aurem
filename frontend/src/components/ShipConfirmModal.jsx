@@ -31,6 +31,7 @@ import { api } from "../lib/api";
 import useModalA11y from "../hooks/useModalA11y";
 import RollbackConfirmModal from "./RollbackConfirmModal";
 import { sanitizeErrorMessage } from "../lib/sanitizeError";
+import { ROLLBACK_SLOW_MS, ROLLBACK_SLOW_TEXT } from "../lib/rollbackOutcome";
 import { shipStatusLabel, SHIP_STATUS } from "../lib/shipStatus";
 import ShipApproveCard from "./ShipApproveCard";
 
@@ -210,14 +211,20 @@ export default function ShipConfirmModal() {
       // never happened. Extended to 10 minutes with margin above the
       // worst case actually measured, and a visible "still working"
       // state instead of a silent dead-end if it does time out.
-      const stop = Date.now() + 10 * 60_000;
+      const started = Date.now();
+      const stop = started + 10 * 60_000;
       let landed = false;
+      let warned = false;
       while (Date.now() < stop) {
         const r = await api.get(`/cto/tasks/${taskId}`);
         const t = r.data?.task;
-        if (t?.rollback_sha) { setTask(t); setPhase("reverted"); landed = true; break; }
+        if (t?.rollback_sha) { setTask(t); setErr(""); setPhase("reverted"); landed = true; break; }
         if (t?.rollback_status === "failed") {
           setErr(sanitizeErrorMessage(t.rollback_error, "Rollback failed")); landed = true; break;
+        }
+        if (!warned && Date.now() - started >= ROLLBACK_SLOW_MS) {
+          warned = true;
+          setErr(ROLLBACK_SLOW_TEXT);
         }
         await new Promise((res) => setTimeout(res, 1500));
       }

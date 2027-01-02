@@ -152,6 +152,26 @@ export function ShippedRow({ loopId, ship, onDone, onRollbackStarted }) {
   // variant so the user can review branch/expected/current and
   // confirm "Roll back anyway", which resends with acknowledge_drift.
   const [driftInfo, setDriftInfo] = useState(null);
+  const stopWatchRef = useRef(null);
+  const watch = useCallback((reply) => {
+    stopWatchRef.current?.();
+    stopWatchRef.current = watchRollback(loopId, reply, (outcome) => {
+      _rollbackInFlight.delete(loopId);
+      if (outcome.kind === "done") {
+        _rollbackTerminal.set(loopId, true);
+        setError(null);
+        setPhase("completed");
+        return;
+      }
+      setError(outcome.text);
+      setPhase("failed");
+    });
+  }, [loopId]);
+  // A remount mid-rollback has no POST reply left — go by the stored status.
+  useEffect(() => {
+    if (_rollbackInFlight.get(loopId)) watch(null);
+    return () => { stopWatchRef.current?.(); };
+  }, [loopId, watch]);
 
   // Iter 362 · Bug C — the button label used to lock at
   // "Rolling back — see history" the moment the POST succeeded and
@@ -248,6 +268,7 @@ export function ShippedRow({ loopId, ship, onDone, onRollbackStarted }) {
       if (typeof onRollbackStarted === "function") {
         onRollbackStarted(loopId);
       }
+      watch(res);
     } catch (e) {
       // eslint-disable-next-line no-console
       console.warn("[rollback] POST failed:", e?.response?.data?.detail || e?.message);
@@ -255,7 +276,7 @@ export function ShippedRow({ loopId, ship, onDone, onRollbackStarted }) {
       setPhase("failed");
       setError(sanitizeErrorMessage(e, "Rollback failed"));
     }
-  }, [loopId, onRollbackStarted]);
+  }, [loopId, onRollbackStarted, watch]);
 
   // P2-D (this round) — the button label is now derived by the shared
   // ShipApproveCard via useShipState/shipStatus.js (canonical "Rolling
@@ -397,7 +418,7 @@ export function ShippedRow({ loopId, ship, onDone, onRollbackStarted }) {
           style={{ color: "#f87171", fontSize: 10 }}
           title={error}
         >
-          {String(error).slice(0, 40)}
+          {error}
         </span>
       )}
       {/* Iter 362 · Bug B — themed in-app rollback confirmation modal.
@@ -464,6 +485,7 @@ import RollbackConfirmModal from "./RollbackConfirmModal";
 import { PreferredSourceButton } from "./PreferredSourceButton";
 import { sanitizeErrorMessage } from "../lib/sanitizeError";
 import { toCanonicalShipStatus } from "../lib/useShipState";
+import { watchRollback } from "../lib/rollbackOutcome";
 import ShipApproveCard from "./ShipApproveCard";
 import ThinkingLoader from "./ThinkingLoader";
 

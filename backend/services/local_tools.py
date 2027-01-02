@@ -3492,8 +3492,15 @@ async def invoke_local_tool(name: str, args: dict, ctx: dict) -> Optional[dict]:
                                 "Describe the fix in your final answer instead of calling a write tool."}
             ctx.setdefault("tool_calls", []).append({"tool": name, "args": args or {}, **blocked})
             return blocked
-        from services.interaction_contract import enabled, read_only_request
-        if enabled() and read_only_request(ctx.get("user_prompt") or ""):
+        from services.interaction_contract import (
+            enabled,
+            forbids_writes,
+            read_only_request,
+        )
+
+        prompt = ctx.get("user_prompt") or ""
+        # An explicit "don't change anything" holds for everyone, flag or not.
+        if forbids_writes(prompt) or (enabled() and read_only_request(prompt)):
             blocked = {"ok": False, "error_class": "read_only_request",
                        "error": "Write blocked: the current request permits read-only work."}
             ctx.setdefault("tool_calls", []).append({"tool": name, "args": args or {}, **blocked})

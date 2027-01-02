@@ -652,3 +652,46 @@ describe("AuremDeployPanel", () => {
     expect(screen.queryByTestId("aurem-deploy-rollback")).toBeNull();
   });
 });
+
+describe("test_regression_iter2027_01a deploy rollback ends in a visible answer", () => {
+  const fromSha = "4a9485ec1a43cc603c3d035c4496edc5a9cdbef6";
+  const toSha = "c5850831234567890abcdef1234567890abcdef1";
+  async function rollBack(statusNow) {
+    api.get.mockImplementation((url) => {
+      if (url.endsWith("/deploys")) return Promise.resolve({ data: { deploys: [
+        rec({ deploy_id: "d1", status: "live", sha: fromSha, created_at: "2027-01-01T06:31:55Z" }),
+        rec({ deploy_id: "d2", status: "live", sha: toSha, created_at: "2027-01-01T06:09:37Z" }),
+      ] } });
+      return Promise.resolve({ data: rec({ deploy_id: "dep_rb", status: statusNow(), sha: toSha }) });
+    });
+    api.post.mockResolvedValue({ data: rec({ deploy_id: "dep_rb", status: "queued", sha: toSha }) });
+    await mount();
+    fireEvent.click(screen.getAllByTestId("aurem-deploy-history-toggle")[0]);
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback"));
+    fireEvent.click(screen.getByTestId("aurem-deploy-rollback-yes"));
+    await tick(0);
+  }
+  const result = () => screen.getByTestId("aurem-deploy-rollback-result");
+
+  it("says rolled back once the old version is live", async () => {
+    await rollBack(() => "live");
+    await tick(POLL_MS);
+    expect(result()).toHaveTextContent(/^Rolled back — c585083 is live/);
+  });
+
+  it("says failed when the rollback deploy fails", async () => {
+    await rollBack(() => "failed");
+    await tick(POLL_MS);
+    expect(result()).toHaveTextContent(/rollback failed/i);
+  });
+
+  it("shows an error after 60 seconds, then the late result", async () => {
+    let status = "building";
+    await rollBack(() => status);
+    await tick(61_000);
+    expect(result()).toHaveTextContent(/not confirmed after 60 seconds/i);
+    status = "live";
+    await tick(POLL_MS);
+    expect(result()).toHaveTextContent(/^Rolled back/);
+  });
+});

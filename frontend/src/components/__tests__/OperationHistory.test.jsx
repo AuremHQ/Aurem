@@ -78,7 +78,7 @@ describe("Iter 331 · OperationHistory regression suite", () => {
     });
     expect(screen.getByTestId("op-history-row-collapsed-rollback-looprb00"))
       .toBeInTheDocument();
-    expect(screen.getByText(/Ship finished/)).toBeInTheDocument();
+    expect(screen.getByText(/Saved to your code/)).toBeInTheDocument(); // 2027-01-01: "Ship" wording removed on user request
     expect(screen.getByText(/Rolled back ✓/)).toBeInTheDocument();
     // No activeLoopId → no SSE subscription.
     expect(loopApi.streamLoopEvents).not.toHaveBeenCalled();

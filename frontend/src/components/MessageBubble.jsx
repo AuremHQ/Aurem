@@ -46,6 +46,7 @@ import { brandProvider } from "../lib/providerLabel";
 import { useFriendlyStatusPhrase } from "../hooks/useFriendlyStatusPhrase";
 import { trackShipRenderFailed } from "../lib/analytics";
 import { sanitizeErrorMessage } from "../lib/sanitizeError";
+import { ROLLBACK_SLOW_MS, ROLLBACK_SLOW_TEXT } from "../lib/rollbackOutcome";
 
 // ---- Round-2 PR (P0-1, K1 ship-button fallback) ---------------------------
 // Detects the case extractHandoffBrief() rejects a fence (or finds none)
@@ -686,6 +687,13 @@ export default function MessageBubble({
     let cancelled = false;
     let attempts = 0;
     const MAX_ATTEMPTS = 200; // 200 * 3s = 10 minutes
+    const started = Date.now();
+    let warned = false;
+    const warnIfSlow = () => {
+      if (warned || Date.now() - started < ROLLBACK_SLOW_MS) return;
+      warned = true;
+      toast({ message: ROLLBACK_SLOW_TEXT, kind: "error" });
+    };
     async function tick() {
       if (cancelled) return;
       attempts += 1;
@@ -705,8 +713,10 @@ export default function MessageBubble({
           });
           return;
         }
+        warnIfSlow();
         if (attempts < MAX_ATTEMPTS) setTimeout(tick, 3000);
       } catch {
+        warnIfSlow();
         if (attempts < MAX_ATTEMPTS) setTimeout(tick, 5000);
       }
     }

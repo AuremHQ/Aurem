@@ -42,6 +42,10 @@ from typing import Any, Optional
 
 from services.ora_chat.providers import one_shot as _one_shot
 from services.loop_task_specs import get as _get_spec
+# Same diff view as the chat-task verifier: real old/new diff, never cut
+# silently. (This module used to send only the first 2,500 chars of each
+# file and then reject it as "incomplete".)
+from services.task_independent_verifier import _format_diff
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +61,6 @@ except Exception as _e:  # pragma: no cover — defensive on import cycles
     _SSOT_CLAUDE = "anthropic/claude-sonnet-4.5"
 
 _DEFAULT_MODEL = os.getenv("VERIFIER_MODEL", _SSOT_CLAUDE)
-_MAX_DIFF_CHARS = 20_000        # keep the verifier prompt bounded
-_MAX_FILES_SHOWN = 12
-
 _SYSTEM = (
     "You are an independent code reviewer. You are shown the original "
     "user task (with acceptance criteria) and the diff about to ship. "
@@ -77,29 +78,6 @@ _SYSTEM = (
     '  {"verdict": "yes" | "no", "reason": "one line, max 200 chars"}\n'
     "No prose outside the JSON."
 )
-
-
-def _format_diff(files: list[dict]) -> str:
-    if not files:
-        return "(no files in diff)"
-    parts: list[str] = []
-    used = 0
-    for i, f in enumerate(files[:_MAX_FILES_SHOWN]):
-        path = (f or {}).get("path") or "?"
-        content = ((f or {}).get("content") or "")
-        # Trim per-file so no single monster file eats the whole prompt.
-        head = content[:2500]
-        block = f"── {path} ──\n{head}"
-        if used + len(block) > _MAX_DIFF_CHARS:
-            block = block[: max(_MAX_DIFF_CHARS - used, 0)]
-        parts.append(block)
-        used += len(block)
-        if used >= _MAX_DIFF_CHARS:
-            parts.append(f"…(truncated, {len(files) - i - 1} more files)")
-            break
-    if len(files) > _MAX_FILES_SHOWN:
-        parts.append(f"…(+{len(files) - _MAX_FILES_SHOWN} more file(s) not shown)")
-    return "\n\n".join(parts)
 
 
 def _parse_verdict(raw: str) -> tuple[str, str]:
@@ -190,7 +168,8 @@ def _ac_verdict(spec: dict, files: list[dict]) -> Optional[dict]:
 async def verify(db, *, loop_id: str,
                  files: list[dict],
                  verifier_model: Optional[str] = None,
-                 origin: str = "loop_mode") -> dict:
+                 origin: str = "loop_mode",
+                 originals: dict | None = None) -> dict:
     """Non-raising. Always returns a dict; always writes one row to
     `loop_verification_log`.
 
@@ -254,13 +233,17 @@ async def verify(db, *, loop_id: str,
             criteria=criteria, origin=origin,
         )
         return row
+    diff_text, partial = _format_diff(
+        originals or {},
+        {str(f.get("path")): str(f.get("content") or "") for f in (files or []) if f.get("path")},
+    )
     user_prompt = (
         "ORIGINAL TASK:\n"
         f"{original}\n\n"
         "ACCEPTANCE CRITERIA:\n"
         + "\n".join(f"- {c}" for c in criteria)
-        + "\n\nDIFF TO SHIP (files with new content):\n"
-        + _format_diff(files)
+        + "\n\nDIFF TO SHIP (old vs new; new files show full content):\n"
+        + diff_text
         + "\n\nAnswer strictly in JSON as instructed."
     )
     try:
@@ -317,6 +300,10 @@ async def verify(db, *, loop_id: str,
         return row
 
     verdict, reason = _parse_verdict(text)
+    if partial and verdict == "no":
+        # Part of the change was never shown, so this "no" is not proof.
+        # The engine holds the ship for the user instead of rejecting it.
+        verdict = "skipped_partial_view"
     row = {
         "loop_id":        loop_id,
         "verifier_model": model,

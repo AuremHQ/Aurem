@@ -44,7 +44,7 @@ from .misc import (
     PLAIN_ENGLISH_EXPLAIN_CONTRACT, BUSINESS_OWNER_VOICE_CONTRACT,
     ORA_PANEL_TONE, business_voice_applies,
 )
-from .turn import ChatBody
+from .turn import ChatBody, answers_only
 from . import router
 # Cohesion follow-up (2026-09-08) — moved into their own module; still
 # imported by NAME here so `routers.chat.stream._maybe_guard_shell_
@@ -228,6 +228,8 @@ async def _chat_stream_check_injection_and_founder(body, user, request):
 
 
 async def _chat_stream_handle_loop_mode(body, user):
+    if answers_only(body):
+        body.execution_mode = "prompt"
     if (body.execution_mode or "").lower() == "loop":
         from services import loop_beta as _lb_gate
         _loop_allowed, _loop_reject = _lb_gate.is_user_allowed(user)
@@ -949,7 +951,7 @@ async def chat_stream(
     # answers "I don't have a change waiting" for a proposal that IS
     # waiting. Same decision as /chat/send (see turn.py).
     from services.scope_resume import should_resume_scope
-    if await should_resume_scope(
+    if not answers_only(body) and await should_resume_scope(
         get_db(), user_id=user["user_id"], session_id=body.session_id,
         project_id=body.project_id, prompt=body.prompt,
         proposal_id=body.scope_confirmed_proposal_id,
@@ -1459,6 +1461,8 @@ async def chat_stream(
             if _gate_tcr and isinstance(result, dict):
                 result["tool_calls"] = (result.get("tool_calls") or []) + [_gate_tcr]
 
+        from services.interaction_contract import strip_write_offer
+        content = strip_write_offer(body.prompt, content, force=answers_only(body))
         meta = {"meta": True, "session_id": body.session_id,
                 "provider": sanitize_provider_for_user(provider) or "ORA", "mode": mode, "temperature": temperature,
                 "thinking_s": round(_t.monotonic() - state.t_start, 1),

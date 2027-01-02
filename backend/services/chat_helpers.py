@@ -820,6 +820,8 @@ async def _regenerate_without_recall(
             task_type=task_type,
             is_founder=is_founder,
             bin_ctx=bin_ctx,
+            # A retry the user never sees must never commit to their repo.
+            force_read_only=True,
         )
         return (result.get("content", "") or ""), (result.get("provider", "") or "")
     except Exception as e:

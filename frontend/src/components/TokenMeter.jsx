@@ -91,7 +91,7 @@ export default function TokenMeter({ collapsed }) {
       >
         {!collapsed && (
           <span data-testid="token-meter-balance" style={{ fontSize: 11, fontWeight: 600, color: tone.color }}>
-            {balance.toLocaleString()} tokens left
+            {balance.toLocaleString()} usage left
           </span>
         )}
         <div
@@ -117,7 +117,7 @@ export default function TokenMeter({ collapsed }) {
           fontSize: 12, color: tone.color,
         }}>
           <span style={{ flex: 1 }}>
-            {threshold === "red" ? "Running low on tokens." : "Getting close to your limit."}
+            {threshold === "red" ? "You're close to your usage limit." : "Getting close to your limit."}
           </span>
           <a href="/settings#billing" data-testid="token-meter-banner-upgrade">Recharge →</a>
           <button
@@ -149,7 +149,7 @@ export default function TokenMeter({ collapsed }) {
               borderRadius: 6, padding: 24, color: "var(--text)", textAlign: "center",
             }}
           >
-            <h2 style={{ margin: "0 0 10px", fontSize: 20 }}>Tokens finished</h2>
+            <h2 style={{ margin: "0 0 10px", fontSize: 20 }}>Usage limit reached</h2>
             <p style={{ color: "var(--text-dim)", fontSize: 13, margin: "0 0 20px" }}>
               Recharge to keep building. Your results, rollback, export, and billing stay available either way.
             </p>
