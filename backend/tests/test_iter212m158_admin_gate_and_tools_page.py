@@ -80,19 +80,25 @@ def test_codebase_health_scan_and_last_use_current_dev_not_admin():
     assert "await current_dev(authorization)" in last_body
     assert "await require_admin(authorization)" not in last_body
 
-    # cache-stats + scanner-feedback remain admin-only.
-    assert text.count("await require_admin(authorization)") == 2
+    # cache-stats + scanner-feedback + the newer bug-hunt-trigger
+    # telemetry listing are admin-only; scan/last/fix remain user-scoped.
+    assert text.count("await require_admin(authorization)") == 3
+    telemetry_idx = text.index("async def list_bug_hunt_triggers")
+    telemetry_body = text[telemetry_idx: telemetry_idx + 700]
+    assert "await require_admin(authorization)" in telemetry_body
     assert 'raise HTTPException(403, "Admin only")' not in text
 
 
 def test_vanguard_ci_routes_left_alone():
-    """vanguard_ci.py uses CI-shared-token auth, not user JWT.  We
-    must NOT add require_admin there — that would break trufflehog
-    CI ingestion."""
+    """The CI ingestion endpoint must keep shared-token auth, while
+    separate admin inspection routes may use the user-admin gate."""
     text = (_BACKEND / "routers" / "vanguard_ci.py").read_text()
-    assert "require_admin" not in text
-    # Still uses its own bespoke token check.
-    assert "_verify_ci_auth" in text
+    ingest_idx = text.index("async def ingest_ci_findings")
+    ingest_body = text[ingest_idx: ingest_idx + 1800]
+    assert "_verify_ci_auth(authorization)" in ingest_body
+    assert "require_admin" not in ingest_body
+    # Admin-only inspection routes are independent of CI ingestion.
+    assert "await require_admin(authorization)" in text
 
 
 # ─── Part 2 — /tools preview page ───────────────────────────────────
