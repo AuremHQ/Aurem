@@ -65,3 +65,35 @@ Latest CI run IDs for head 981dce79836254d3a31da75fa3f0e9ca63c092cf: push 533354
 - Failure inventory delta categories a/b/c: NOT MEASURED for current SHA; do not invent individual tests or counts.
 - BLOCKED: none confirmed.
 - Single next concrete action: poll run 53337690849 and job 165183007923 until completion; download its pytest XML/text and coverage artifact, extract exact failure/error counts and ratchet result, and verify test_fifty_concurrent_calls_overage_count_exactly_matches_formula in the downloaded report before any application-code change.
+
+
+## 2027-01-02 execution checkpoint — head e119b2c616920a78cde8cf63a5f0e8d1d42dc2df
+
+### NOW-1 — admin gate / tools page test quality
+- Replaced the 12 source-text/static assertions in `backend/tests/test_iter212m158_admin_gate_and_tools_page.py` with two FastAPI TestClient tests that execute the real `require_admin_dep` / `_finish_admin_check` path: a registry-authorized admin endpoint reaches its handler; an unregistered admin endpoint is refused with 403.
+- Added `frontend/src/pages/__tests__/ToolsPage.test.jsx` using React Testing Library to render ToolsPage and assert four actual cards, live/embedded states, and actual href destinations.
+- Commit: `e119b2c616920a78cde8cf63a5f0e8d1d42dc2df`.
+- LOCAL-TRIAGE: NOT RUN — no Aurem checkout or installed project dependencies are present in the execution container. Do not claim local pass. New CI runs: 53339950843 (Build + Test Guard, pending), 53339950831 (Quality Gate, pending), 53339950928 (Auto-QA, in progress). Await their outcomes before marking the fix verified.
+
+### NOW-2 / W8 — advisory upstream review (checked 2027-01-02)
+- `extract-zip@2.0.1`: npm latest remains 2.0.1; GitHub Advisory GHSA-jmr9-qjv8-65gv / CVE-2026-56876 has no patched version. No upstream npm fix; next review 2027-01-31; tracking issue #552.
+- `extract-zip@2.0.1`: GitHub Advisory GHSA-7pqw-9j4j-h8q3 / CVE-2026-19693 has no published patched version. npm latest remains 2.0.1; a repository master-branch fix is not a published npm release. Next review 2027-01-31; tracking issue #552.
+- `zod@3.25.76` (frontend/yarn.lock, via chromium-bidi@14.0.0): GHSA-mrhx-c7xc-m3w5 / CVE-2023-54404 is fixed upstream at zod 4.6.6 (latest checked 4.6.7), but no compatible zod 3.x release exists for the parent `^3.24.1` range. Do not force a major override; keep time-limited entry with expiry 2027-01-31 and tracking issue #552. zod GHSA-m95q-7qp3-xv42 is fixed in 3.22.3 and does not affect 3.25.76.
+- All three current G15 entries have explicit expiry 2027-01-31 and a tracking note in #552. No allowlist entries added. Evidence: `backend/scripts/g15_allowlist.json`, `frontend/yarn.lock`, issue #552.
+
+### NOW-3 / W5 — RBAC registry static audit
+- Parsed all registry tuple entries at this SHA: 399 entries, 399 unique method/path keys, 0 duplicates.
+- Compared against pre-39-route commit `d9b040808c295174bc66da3b72f440e45d50b46e`: 39 added entries, all 39 OWNER_ONLY, 0 added with broader access.
+- Unregistered-route default: `backend/cto_services/auth.py` `_finish_admin_check` rejects absent registry entries with 403; NOW-1 added a real FastAPI TestClient regression test for that path. CI verification pending.
+- Audit method: GitHub API source parse of `backend/services/admin_access_registry.py`; this is registry completeness/duplicate analysis, not yet a route-by-route business-necessity review.
+
+### NOW-5 / W6 — cache and feature-flag review
+- No defect identified in source review.
+- Evidence: `backend/services/feature_flags.py` lines 31-64 (Redis connection failover/cooldown), 87-150 (Mongo source-of-truth, Redis/local TTL cache, last-known-good bounded fallback), 185-218 (local + shared invalidation); `backend/services/fixed_findings.py` lines 45-108 (fixed-record upsert failure logged and reported; read failure raises RuntimeError rather than returning empty ledger); consumers `backend/routers/security_scan.py` lines 292-296 and `backend/routers/codebase_health.py` lines 272-276 convert ledger read failure to HTTP 503.
+- No cache/feature-flag code change justified by the reviewed evidence. Runtime tests still required.
+
+### NOW-4 / W4 — founder identity source audit
+- Central configured helper: `backend/services/usage.py` `founder_emails()` / `is_founder_email()`; `FOUNDER_EMAILS` is documented as a required environment variable in `docs/environments.md` line 73.
+- Defect found: `_DEFAULT_FOUNDERS` adds a hardcoded email outside the configured source of truth (usage.py lines 100-130). This can silently grant founder status when deployment configuration is absent.
+- Existing cross-account denial regression: `backend/tests/test_regression_iter_adminteam_s2_enforcement.py::test_d1_legacy_is_admin_tier_founder_is_founder_grants_nothing` exercises the real gate and asserts a non-allowlisted account with legacy founder/admin flags is denied.
+- Single next concrete action: remove the hardcoded fallback so only configured `FOUNDER_EMAILS` grants founder identity, add focused helper tests proving configured normalization and non-allowlisted denial, commit as a separate W4 root-cause change; then poll NOW-1 CI and test it.
