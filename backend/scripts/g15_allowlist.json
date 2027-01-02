@@ -2,19 +2,19 @@
   {
     "id": "CVE-2026-56876",
     "package": "extract-zip",
-    "reason": "Transitive dev-time dependency via @lhci/cli → lighthouse → puppeteer-core → @puppeteer/browsers. Never runs in production runtime; only touched by Lighthouse CI dev tooling. No fix version published upstream yet (advisory reports fix=<0.0.0). Revisit when upstream ships a patched release or when Lighthouse CI is upgraded. Renewed 2026-11-26 (health-score fix): re-checked - still no published fix; next review 2027-01-31.",
+    "reason": "Transitive dev-time dependency via @lhci/cli → lighthouse → puppeteer-core → @puppeteer/browsers. Never runs in production runtime; only touched by Lighthouse CI dev tooling. No fix version published upstream yet (advisory reports fix=<0.0.0). Revisit when upstream ships a patched release or when Lighthouse CI is upgraded. Renewed 2026-11-26 (health-score fix): re-checked - still no published fix; next review 2027-01-31. Upstream re-check 2027-01-02: no compatible published fix; tracking issue #552; mandatory next review 2027-01-31.",
     "expires": "2027-01-31"
   },
   {
     "id": "CVE-2026-19693",
     "package": "extract-zip",
-    "reason": "Same package, same transitive path as CVE-2026-56876 above (dev-time only, via @lhci/cli → lighthouse → puppeteer-core → @puppeteer/browsers — never bundled or run in the production app). This is a Zip-Slip / symlink path-traversal flaw (CWE-22/CWE-59): exploitation requires extract-zip to unzip an ATTACKER-CONTROLLED archive. Our only call site has it unzip Chrome-for-Testing binaries downloaded by puppeteer from Google's own CDN during CI setup — never a user- or attacker-supplied zip. Maintainer is reported unresponsive; a fix landed on the extract-zip GitHub master branch but has not been published to npm as of this scan (fix=<0.0.0). Revisit alongside CVE-2026-56876 when upstream publishes a patched release or Lighthouse CI drops the dependency. Renewed 2026-11-26 (health-score fix): re-checked - still no published fix; next review 2027-01-31.",
+    "reason": "Same package, same transitive path as CVE-2026-56876 above (dev-time only, via @lhci/cli → lighthouse → puppeteer-core → @puppeteer/browsers — never bundled or run in the production app). This is a Zip-Slip / symlink path-traversal flaw (CWE-22/CWE-59): exploitation requires extract-zip to unzip an ATTACKER-CONTROLLED archive. Our only call site has it unzip Chrome-for-Testing binaries downloaded by puppeteer from Google's own CDN during CI setup — never a user- or attacker-supplied zip. Maintainer is reported unresponsive; a fix landed on the extract-zip GitHub master branch but has not been published to npm as of this scan (fix=<0.0.0). Revisit alongside CVE-2026-56876 when upstream publishes a patched release or Lighthouse CI drops the dependency. Renewed 2026-11-26 (health-score fix): re-checked - still no published fix; next review 2027-01-31. Upstream re-check 2027-01-02: no compatible published fix; tracking issue #552; mandatory next review 2027-01-31.",
     "expires": "2027-01-31"
   },
   {
     "id": "CVE-2023-54404",
     "package": "zod",
-    "reason": "Transitive dev-time dependency via @lhci/cli -> lighthouse -> puppeteer-core -> chromium-bidi 14.0.0, which requires zod ^3.x. The published fix (>=4.6.6) is a zod major-version jump that chromium-bidi 14 does not support; no fixed zod 3.x release exists. App code never imports zod. Revisit when Lighthouse CI / puppeteer-core upgrades to a chromium-bidi that supports zod 4. Added 2026-11-28 (G15 fix); next review 2027-01-31.",
+    "reason": "Transitive dev-time dependency via @lhci/cli -> lighthouse -> puppeteer-core -> chromium-bidi 14.0.0, which requires zod ^3.x. The published fix (>=4.6.6) is a zod major-version jump that chromium-bidi 14 does not support; no fixed zod 3.x release exists. App code never imports zod. Revisit when Lighthouse CI / puppeteer-core upgrades to a chromium-bidi that supports zod 4. Added 2026-11-28 (G15 fix); next review 2027-01-31. Upstream re-check 2027-01-02: no compatible published fix; tracking issue #552; mandatory next review 2027-01-31.",
     "expires": "2027-01-31"
   }
 ]
