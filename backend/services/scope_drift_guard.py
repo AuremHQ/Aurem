@@ -83,7 +83,11 @@ async def assert_write_allowed(
     planner = set(planner_files or [])
 
     # Normalise for comparison.
-    p = (path or "").lstrip("./")
+    # lstrip("./") strips CHARACTERS, turning ".github/..." into "github/..."
+    # and ".env" into "env" (no longer protected). Strip the "./" PREFIX only.
+    p = (path or "").strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
 
     # 1) Protected paths.
     if _is_protected(p):
