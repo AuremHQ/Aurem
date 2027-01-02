@@ -255,6 +255,7 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
         extra_body["session_id"] = _sid
 
     tool_accum: dict[int, dict] = {}
+    _saw_content = False
     usage: dict = {}
     # F4 — finish_reason "length" means the provider stopped at the
     # token cap: the reply is cut off mid-sentence, not complete.
@@ -292,6 +293,7 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
                                      or getattr(delta, "tool_calls", None)):
                 _ttft_ms = (_time.monotonic() - _t0) * 1000
             if getattr(delta, "content", None):
+                _saw_content = True
                 yield {"type": "delta", "content": delta.content}
             for tc in (getattr(delta, "tool_calls", None) or []):
                 slot = tool_accum.setdefault(
@@ -335,6 +337,29 @@ async def stream_chat(*, messages: list, tools: Optional[list] = None,
         yield {"type": "error", "error": type(e).__name__, "detail": str(e)[:200]}
         return
 
+    if tools and not _saw_content and not tool_accum:
+        # Empty prompt-mode reply: retry once forcing a tool call.
+        try:
+            temperature, top_p = _sampling_params(resolved)
+            stream = await client.chat.completions.create(
+                model=resolved["model"], messages=messages, tools=tools,
+                tool_choice="required", stream=True, max_tokens=max_tokens,
+                temperature=temperature, top_p=top_p, user=user_id or None,
+                extra_body=extra_body or None)
+            async for chunk in stream:
+                choice = (chunk.choices or [None])[0]
+                if choice is None:
+                    continue
+                delta = choice.delta
+                if getattr(delta, "content", None):
+                    yield {"type": "delta", "content": delta.content}
+                for tc in (getattr(delta, "tool_calls", None) or []):
+                    slot = tool_accum.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+                    if tc.id: slot["id"] = tc.id
+                    if tc.function and tc.function.name: slot["name"] = tc.function.name
+                    if tc.function and tc.function.arguments: slot["arguments"] += tc.function.arguments
+        except Exception as e:  # noqa: BLE001
+            logger.warning("empty-reply force-tools retry failed: %r", e)
     if tool_accum:
         yield {"type": "tool_calls", "calls": finalize_tool_calls(tool_accum)}
     if truncated:

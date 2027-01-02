@@ -3026,6 +3026,15 @@ class LoopEngine:
                     await record_backup(self.db, self.loop_id,
                                         f["path"], f["content"])
                 try:
+                    from services.loop_verify import apply_ruff_autofix as _ruff_fix
+                    _auto = _ruff_fix(f.get("content") or "",
+                                      [r.get("stdout") or "", r.get("stderr") or ""] + report["errors"])
+                    if _auto is not None:
+                        file_objs[idx] = {"path": f["path"], "content": _auto}
+                        self.context["self_heals_performed"].append({
+                            "phase": "verify", "attempt": heal_attempt,
+                            "file": f["path"], "applied": True, "via": "ruff-fix"})
+                        continue
                     # Iter 212m-150 — Parliament healer replaces the
                     # single-LLM-call self_heal.  The healer.heal()
                     # method runs under the same SELF_HEAL_LLM_TIMEOUT_S

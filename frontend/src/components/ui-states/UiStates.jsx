@@ -38,11 +38,11 @@ export function SavingButton({ saving, disabled, onClick, children, savingLabel 
   </button>);
 }
 
-export function ProgressState({ fileName, fileSize, bytesDone = 0, percent, onCancel }) {
+export function ProgressState({ fileName, fileSize, bytesDone = 0, percent, onCancel, title }) {
   const pct = percent != null ? percent : (fileSize ? Math.round((bytesDone / fileSize) * 100) : 0);
-  return (<section className="ora-ui-card" data-testid="ora-progress-state" role="status" aria-label={"Uploading " + fileName + ", " + pct + " percent"}>
-    <h2 className="ora-ui-title">Uploading {fileName}</h2>
-    <p className="ora-ui-text">{pct}% complete — {formatBytes(bytesDone)} of {formatBytes(fileSize)}</p>
+  return (<section className="ora-ui-card" data-testid="ora-progress-state" role="status" aria-label={(title || ("Uploading " + fileName)) + ", " + pct + " percent"}>
+    <h2 className="ora-ui-title">{title || ("Uploading " + fileName)}</h2>
+    <p className="ora-ui-text">{pct}% complete{fileSize ? " — " + formatBytes(bytesDone) + " of " + formatBytes(fileSize) : ""}</p>
     <div className="ora-ui-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><div style={{ width: pct + "%" }} /></div>
     {onCancel && <div className="ora-ui-row" style={{ marginTop: 12 }}><button type="button" className="ora-ui-btn ora-ui-btn-secondary" onClick={onCancel}>Cancel upload</button></div>}
   </section>);
