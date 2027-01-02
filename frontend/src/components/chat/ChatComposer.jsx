@@ -649,12 +649,18 @@ export default function ChatComposer(props) {
               sub-choice) moved here from the TopBar — same spot the
               old standalone "LOOP OFF/ON" toggle used to live. */}
           <SimpleModePicker value={simpleMode} onChange={onSimpleModeChange} />
-          <ModeLoopPill
-            mode={chatMode}
-            onModeChange={setChatMode}
-            execMode={execMode}
-            onExecModeChange={handleExecModeChange}
-          />
+          {/* 2027-01-01 — founder request: Pro pill + Send in the right
+              corner on phones too. The caption spacer is hidden there, so
+              this wrapper's auto margin pushes the pill and Send right.
+              Desktop: caption is flex:1, so the auto margin gets 0 space. */}
+          <div data-testid="composer-right-cluster" style={{ marginLeft: "auto", display: "inline-flex" }}>
+            <ModeLoopPill
+              mode={chatMode}
+              onModeChange={setChatMode}
+              execMode={execMode}
+              onExecModeChange={handleExecModeChange}
+            />
+          </div>
 
 
           {busy ? (

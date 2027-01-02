@@ -39,18 +39,18 @@ const isActive = (s) => s === "queued" || s === "building";
 
 // Status colours only — the panel's base colours stay untouched.
 // Live/pass green, Failed red, unknown/skipped gray, in-progress amber.
-export const DEPLOY_STATUS_COLORS = {
+const DEPLOY_STATUS_COLORS = {
   live: "#16a34a",
   failed: "#dc2626",
   queued: "#d97706",
   building: "#d97706",
   unknown: "#6b7280",
 };
-export function deployStatusColor(status) {
+function deployStatusColor(status) {
   return DEPLOY_STATUS_COLORS[String(status || "unknown").toLowerCase()]
     || DEPLOY_STATUS_COLORS.unknown;
 }
-export function deployStepColor(status) {
+function deployStepColor(status) {
   const s = String(status || "").toLowerCase();
   if (["pass", "passed", "ok", "success", "succeeded", "live", "done"].includes(s)) return "#16a34a";
   if (["fail", "failed", "error"].includes(s)) return "#dc2626";
@@ -141,7 +141,7 @@ export function formatDeployDate(createdAt, timeZone) {
   }
 }
 
-export function formatDeployElapsed(ms) {
+function formatDeployElapsed(ms) {
   const total = Math.max(0, Math.floor(Number(ms || 0) / 1000));
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);

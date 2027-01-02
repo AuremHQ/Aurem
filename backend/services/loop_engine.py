@@ -739,6 +739,91 @@ class LoopEngine:
         # rehydration.
         self._orig_content_cache: dict[str, str] = {}
 
+
+    # ── Auto-replan (2027-01-01) ────────────────────────────────────
+    # A blocked approach replans itself with a different strategy and
+    # continues. Manual "try a different approach" is not required.
+    # Hard gates (cost/auth/security/scope/human/ship approval) still
+    # pause for the user. Decision logic: services/loop_auto_replan.
+    def _auto_replan_decision(self, phase: str, error: str) -> dict:
+        from services.loop_auto_replan import decide
+        return decide(phase=phase, error=error or "",
+                      context={**self.context,
+                               "_state": self.state.value},
+                      history=self.context.get("auto_replan_history") or [])
+
+    # ── Approve once (2027-01-01) ───────────────────────────────────
+    # One approval covers every retry/replan/ship in the same task
+    # scope. Hard gates (money/delete/public/credentials/security/
+    # scope expansion) still stop. Logic: services/loop_approval_once.
+    def _record_approval_once(self) -> None:
+        from services.loop_approval_once import make_grant
+        plan = self.context.get("plan") or {}
+        self.context["approval_once"] = make_grant(
+            project_id=self.project_id or "",
+            files=plan.get("files_to_change") or [],
+            task=self.context.get("original_request") or self.user_message,
+            approved_at=_iso())
+
+    def _approval_once_decision(self, gate: str, files=None) -> dict:
+        from services.loop_approval_once import decide
+        return decide(self.context.get("approval_once"), gate=gate,
+                      project_id=self.project_id or "", files=files)
+
+    async def _apply_auto_replan(self, phase: str, error: str,
+                                 decision: dict) -> str:
+        from services.loop_auto_replan import (
+            build_feedback, repair_acceptance_criteria)
+        strategy = decision.get("strategy") or {}
+        history = list(self.context.get("auto_replan_history") or [])
+        history.append({
+            "phase": phase, "kind": decision.get("kind"),
+            "strategy_id": strategy.get("id"),
+            "fingerprint": decision.get("fingerprint"),
+            "error": (error or "")[:300], "ts": _iso(),
+        })
+        self.context["auto_replan_history"] = history
+        feedback = build_feedback(
+            task=self.context.get("original_request") or self.user_message,
+            phase=phase, error=error or "", decision=decision,
+            history=history[:-1])
+        self.context["auto_replan_feedback"] = feedback
+        plan = self.context.get("plan")
+        if isinstance(plan, dict):
+            repair_acceptance_criteria(plan)
+            bullets = list(plan.get("bullets") or [])
+            bullets.append(
+                f"Auto-replan {decision.get('attempt')}/"
+                f"{decision.get('max_attempts')}: "
+                f"{strategy.get('instruction', '')}")
+            plan["bullets"] = bullets
+            plan["auto_replan"] = {
+                "attempt": decision.get("attempt"),
+                "strategy_id": strategy.get("id"),
+                "kind": decision.get("kind")}
+            self.context["plan"] = plan
+        # Clean scratch so the new approach is not poisoned by the old.
+        self.context["submitted_files"] = []
+        self.context["files_changed"] = []
+        self.context["verification_results"] = {}
+        self.context["scan_results"] = {}
+        self.context.pop("error_code", None)
+        self.context.pop("independent_verifier", None)
+        self.state = LoopState.SELF_HEALING
+        self.phase = "self_heal"
+        await _persist_session(self.db, self._doc())
+        await self._emit(
+            LoopState.SELF_HEALING, "self_heal",
+            message=("That way did not work. Trying a better way "
+                     "automatically…"),
+            data={"kind": "auto_replan", "phase": phase,
+                  "attempt": decision.get("attempt"),
+                  "max_attempts": decision.get("max_attempts"),
+                  "strategy_id": strategy.get("id"),
+                  "blocker_kind": decision.get("kind")},
+        )
+        return feedback
+
     # ── Public API ────────────────────────────────────────────────────
     async def start(self) -> AsyncIterator[dict]:
         """Run PLAN → wait for confirmation event → continue.  This is
@@ -755,39 +840,50 @@ class LoopEngine:
         try:
             await self._emit(LoopState.PLANNING, "plan",
                              message="Reading the request and drafting a plan…")
-            try:
-                # Iter 309 · Pre-Phase-1 (bug_verify_312 fix) — the plan
-                # phase is loop-originated too, so its LLM call must
-                # write a `loop.plan` row to `ora_chat_usage`.  Wrap in
-                # the same contextvars scope `_with_budget` uses for
-                # execute/verify/scan/ship — no other semantics change.
-                from services.loop_token_ledger import loop_call_context
-                async with loop_call_context(
-                    loop_id=self.loop_id, phase_tag="plan",
-                    user_id=self.user_id,
-                ):
-                    await asyncio.wait_for(
-                        self._do_plan(),
-                        timeout=PHASE_TIMEOUTS_S["plan"],
-                    )
-            except asyncio.TimeoutError:
-                await self._record_timeout_stat()
-                await self._fail(
-                    "plan",
-                    f"Plan generation exceeded the {PHASE_TIMEOUTS_S['plan']}s "
-                    "budget and was stopped. Try again — or rephrase with a "
-                    "shorter, more specific request.",
-                )
-            except _CostCapPaused as e:
-                # 2026-08 hardening (F2) — additive: budget PAUSE, not FAILED.
-                await self._pause_for_cost_cap("plan", e.message)
-            except Exception as e:                          # noqa: BLE001
-                # The raw error goes to the log; the user gets plain words.
-                if "timed out" in str(e):
-                    await self._record_timeout_stat()
-                from services.loop_engine_plan import plan_failure_message
-                logger.warning("[loop %s] plan failed: %r", self.loop_id, e)
-                await self._fail("plan", plan_failure_message(e))
+            _original_message = self.user_message
+            while True:
+                try:
+                    from services.loop_token_ledger import loop_call_context
+                    async with loop_call_context(
+                        loop_id=self.loop_id, phase_tag="plan",
+                        user_id=self.user_id,
+                    ):
+                        await asyncio.wait_for(
+                            self._do_plan(),
+                            timeout=PHASE_TIMEOUTS_S["plan"],
+                        )
+                    break
+                except _CostCapPaused as e:
+                    await self._pause_for_cost_cap("plan", e.message)
+                    break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:                      # noqa: BLE001
+                    _msg = (str(e) if isinstance(e, (RuntimeError, asyncio.TimeoutError))
+                            else f"{e!r}")
+                    if isinstance(e, asyncio.TimeoutError):
+                        _msg = (f"Planner timed out after "
+                                f"{PHASE_TIMEOUTS_S['plan']}s")
+                    if "timed out" in _msg:
+                        await self._record_timeout_stat()
+                    _decision = self._auto_replan_decision("plan", _msg)
+                    if _decision.get("action") != "auto_replan":
+                        # The raw error goes to the log; the user gets plain words.
+                        logger.warning("[loop %s] plan failed: %r", self.loop_id, e)
+                        from services.loop_engine_plan import plan_failure_message
+                        await self._fail("plan", (
+                            f"Plan generation exceeded the {PHASE_TIMEOUTS_S['plan']}s "
+                            "budget and was stopped. Try again — or rephrase with a "
+                            "shorter, more specific request."
+                        ) if isinstance(e, asyncio.TimeoutError) else plan_failure_message(e))
+                        break
+                    _feedback = await self._apply_auto_replan(
+                        "plan", _msg, _decision)
+                    self.state = LoopState.PLANNING
+                    self.phase = "plan"
+                    self.user_message = (
+                        f"{_original_message}\n\n{_feedback}")
+            self.user_message = _original_message
         finally:
             # Plan work is done (awaiting confirmation, failed, or
             # paused) — or start() itself blew up. Either way the
@@ -1061,11 +1157,18 @@ class LoopEngine:
                 raise ValueError(
                     f"project busy with loop {(existing or {}).get('loop_id')}")
             self.state = LoopState.AWAITING_CONFIRMATION
-            await _persist_session(self.db, self._doc())
-            await self._emit(LoopState.AWAITING_CONFIRMATION, "plan",
-                             message="Plan restored — review and confirm to continue.",
-                             data={"plan": self.context.get("plan"), "revived": True})
-            return
+            _plan_files = (self.context.get("plan") or {}).get(
+                "files_to_change") or []
+            if self._approval_once_decision(
+                    "plan_retry", _plan_files)["action"] != "auto_approve":
+                await _persist_session(self.db, self._doc())
+                await self._emit(
+                    LoopState.AWAITING_CONFIRMATION, "plan",
+                    message="Plan restored — review and confirm to continue.",
+                    data={"plan": self.context.get("plan"), "revived": True})
+                return
+            # Already approved once in this scope: fall through and
+            # continue without asking again.
         if self.state != LoopState.AWAITING_CONFIRMATION:
             raise ValueError(
                 f"cannot confirm in state {self.state.value}",
@@ -1076,6 +1179,8 @@ class LoopEngine:
             await self._emit(LoopState.ABORTED, "plan",
                              message=f"Loop cancelled by user: {feedback}")
             return
+        # Approve once: this approval covers retries in this scope.
+        self._record_approval_once()
         # Iter 212m-117 — Trust-level branching.
         # L1: Plan-only — skip Execute/Verify/Scan/Ship and mark COMPLETED.
         # L2: Standard pipeline with manual Ship gate (default).
@@ -1296,13 +1401,57 @@ class LoopEngine:
         """The original phase pipeline — extracted so `_run_pipeline`
         can wrap it in the total-budget wait_for (Iter 364)."""
         try:
-            await self._with_budget("execute", self._do_execute)
-            if self._should_stop(): return
-            await self._with_budget("verify",  self._do_verify)
-            if self._should_stop(): return
-            await self._with_budget("scan",    self._do_scan)
-            if self._should_stop(): return
-            await self._with_budget("ship",    self._do_ship)
+            while True:
+                await self._with_budget("execute", self._do_execute)
+                if not self._should_stop():
+                    await self._with_budget("verify",  self._do_verify)
+                if not self._should_stop():
+                    await self._with_budget("scan",    self._do_scan)
+                if not self._should_stop():
+                    await self._with_budget("ship",    self._do_ship)
+                if not self._should_stop():
+                    return
+                # Blocked: replan with a different approach and
+                # continue automatically. Hard gates stop here.
+                if self._cancelled or self.state in (
+                        LoopState.COMPLETED, LoopState.ABORTED):
+                    return
+                _errors = self.context.get("errors_encountered") or []
+                _last_error = (_errors[-1].get("error", "")
+                               if _errors else "")
+                if self.phase == "verify":
+                    _last_error = (
+                        "Verify failed after self-heal attempts: "
+                        + "; ".join(str(x) for x in
+                                    (self.context.get(
+                                        "verify_last_errors") or [])[:5]))
+                elif self.phase == "ship" and self.context.get(
+                        "independent_verifier"):
+                    _last_error = (
+                        "Independent verifier rejected the diff: "
+                        + str((self.context.get("independent_verifier")
+                               or {}).get("reason", "")))
+                _decision = self._auto_replan_decision(
+                    self.phase or "execute", _last_error)
+                if _decision.get("action") != "auto_replan":
+                    return
+                await self._apply_auto_replan(
+                    self.phase or "execute", _last_error, _decision)
+                if self.state == LoopState.FAILED:
+                    # _fail released the loop lock; re-acquire before
+                    # continuing or another loop could race this one.
+                    try:
+                        from services.loop_safety import acquire_loop_lock
+                        _ok, _existing = await acquire_loop_lock(
+                            self.db,
+                            self.project_id or "_no_project",
+                            self.user_id, self.loop_id)
+                        if not _ok:
+                            return
+                    except Exception:
+                        return
+                self.state = LoopState.EXECUTING
+                self.phase = "execute"
         except asyncio.CancelledError:
             raise
         except Exception as e:                           # noqa: BLE001
@@ -1836,6 +1985,9 @@ class LoopEngine:
                         self.loop_id, _rb_err)
                     read_branch = branch
 
+                _fail_kind: dict = {}
+                _no_council: set = set()   # paths whose retry stays single-model
+
                 async def _gen_via_parliament(path, attempt: int = 1):
                     async with sem:
                         # Iter 276 — emit a REAL per-file event before
@@ -2044,9 +2196,12 @@ class LoopEngine:
                                 correlation_id=f"execute:{path}",
                             )
                             return None
+                        _replan_fb = self.context.get(
+                            "auto_replan_feedback") or ""
                         task_text = (
                             f"USER REQUEST:\n{self.user_message}\n\n"
-                            f"APPROVED PLAN:\n{plan_title}\n{plan_bullets}\n\n"
+                            + (f"{_replan_fb}\n\n" if _replan_fb else "")
+                            + f"APPROVED PLAN:\n{plan_title}\n{plan_bullets}\n\n"
                             # Iter 333 Phase 1 + Iter 367 Phase 2:
                             # Inject block for matches where the rule
                             # is EFFECTIVELY enforced (project toggle
@@ -2100,9 +2255,12 @@ class LoopEngine:
                             from core.parliament.routing import (
                                 should_use_single_model as _should_single,
                             )
+                            # Retry policy: only a capability failure
+                            # escalates to the Council (see
+                            # services/loop_retry_policy).
                             _single_model = _should_single(
                                 mode=self.mode, task_type="code_fix",
-                                attempt=attempt,
+                                attempt=(1 if path in _no_council else attempt),
                             )
                             result = await asyncio.wait_for(
                                 _parliament.run(
@@ -2138,6 +2296,7 @@ class LoopEngine:
                                 timeout=PER_FILE_TIMEOUT_S,
                             )
                         except asyncio.TimeoutError:
+                            _fail_kind[path] = "transient"
                             if current:
                                 _hp = await self._try_hunk_patch(path, current, force=True)
                                 if _hp is not None:
@@ -2165,6 +2324,11 @@ class LoopEngine:
                             )
                             return None
                         except Exception as e:                # noqa: BLE001
+                            from services.loop_retry_policy import (
+                                classify_failure as _cf,
+                            )
+
+                            _fail_kind[path] = _cf(e)
                             logger.exception(
                                 "[parliament] file %s raised: %r", path, e,
                             )
@@ -2379,11 +2543,23 @@ class LoopEngine:
                 _ckpt_ctx: dict = {"fp": "", "pre": {}}
 
                 async def _gen_retry_core(path):
+                    from services.loop_retry_policy import (
+                        retry_decision as _retry_decision,
+                    )
+
                     last_result = None
+                    _no_council.discard(path)
                     for attempt in range(1, _MAX_ARTIFACT_ATTEMPTS + 1):
+                        _fail_kind.pop(path, None)
                         last_result = await _gen_via_parliament(path, attempt=attempt)
                         if last_result:
                             return last_result
+                        _d = _retry_decision(
+                            _fail_kind.get(path, "capability"), attempt)
+                        if not _d["retry"]:
+                            return None     # balance/auth block: stop
+                        if not _d["council"]:
+                            _no_council.add(path)
                         if attempt < _MAX_ARTIFACT_ATTEMPTS:
                             await self._narrate(
                                 step="execute", tone="warn",
@@ -2882,6 +3058,15 @@ class LoopEngine:
                     await record_backup(self.db, self.loop_id,
                                         f["path"], f["content"])
                 try:
+                    from services.loop_verify import apply_ruff_autofix as _ruff_fix
+                    _auto = _ruff_fix(f.get("content") or "",
+                                      [r.get("stdout") or "", r.get("stderr") or ""] + report["errors"])
+                    if _auto is not None:
+                        file_objs[idx] = {"path": f["path"], "content": _auto}
+                        self.context["self_heals_performed"].append({
+                            "phase": "verify", "attempt": heal_attempt,
+                            "file": f["path"], "applied": True, "via": "ruff-fix"})
+                        continue
                     # Iter 212m-150 — Parliament healer replaces the
                     # single-LLM-call self_heal.  The healer.heal()
                     # method runs under the same SELF_HEAL_LLM_TIMEOUT_S
@@ -4016,6 +4201,11 @@ class LoopEngine:
             )
             return
 
+        if requires_human_review and self._approval_once_decision(
+                "human_review", list(files_dict.keys()))["action"] == "auto_approve":
+            # Test files were inside the scope the user already
+            # approved once: do not ask again.
+            requires_human_review = False
         if requires_human_review:
             # Force manual review even for L3 — the fixing agent
             # touched a test file, which is exactly what this gate
@@ -4144,9 +4334,15 @@ class LoopEngine:
             "integrity_verdict": _integrity_verdict,
             "vanguard_verdict":  _vanguard_verdict,
         }
-        if self.context.get("trust_level") == "L3":
-            logger.info("[loop %s] L3 auto-ship — skipping manual gate",
-                        self.loop_id)
+        _once = self._approval_once_decision(
+            "ship", list(files_dict.keys()))
+        if self.context.get("trust_level") == "L3" or \
+                _once["action"] == "auto_approve":
+            logger.info("[loop %s] auto-ship — %s", self.loop_id,
+                        "L3" if self.context.get("trust_level") == "L3"
+                        else "approved once for this task scope")
+            self.state = LoopState.PAUSED_FOR_USER
+            await _persist_session(self.db, self._doc())
             await self.confirm_ship(True)
             return
         self.state = LoopState.PAUSED_FOR_USER

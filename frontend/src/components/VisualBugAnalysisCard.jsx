@@ -12,7 +12,7 @@
  */
 import { Loader2, X, Search, FileCode, AlertTriangle, Wand2 } from "lucide-react";
 
-export const VisualBugAnalysisCard = ({ result, onDismiss, onGenerateFix }) => {
+const VisualBugAnalysisCard = ({ result, onDismiss, onGenerateFix }) => {
   if (!result) return null;
   const { status, name, error } = result;
 

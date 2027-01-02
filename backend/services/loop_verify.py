@@ -40,6 +40,7 @@ prompt-suffix path is untouched.  Returns within ~2 s for repos of
 """
 from __future__ import annotations
 
+import ast
 import asyncio
 import logging
 import os
@@ -148,6 +149,13 @@ async def verify_files(files: list[dict]) -> dict:
         """Returns (result_row, error_line_or_None)."""
         rel = f["path"]
         ext = _ext(rel)
+        if ext in (".py", ".pyi"):
+            try:
+                ast.parse(f["content"] or "")
+            except SyntaxError as e:
+                return ({"path": rel, "ok": False, "linter": "python-syntax",
+                         "verified": True, "stdout": "", "stderr": f"SyntaxError: {e}"},
+                        f"{rel}: SyntaxError: {e}")
         linter = _LINTERS.get(ext)
         if not linter:
             return ({
@@ -323,6 +331,29 @@ async def _try_surgical_heal(file_obj: dict, lint_errors: list[str],
     return healed
 
 
+_AUTOFIX_CODES = ("F401", "I001", "W291", "W293", "F541")
+def apply_ruff_autofix(content: str, errors) -> str | None:
+    """Deterministic ruff --fix for safe codes; no LLM heal needed."""
+    err = "\n".join(str(e) for e in (errors or []))
+    if not any(c in err for c in _AUTOFIX_CODES):
+        return None
+    import subprocess
+    try:
+        r = subprocess.run(["ruff", "check", "--fix", "--select",
+                            ",".join(_AUTOFIX_CODES), "--stdin-filename", "x.py", "-"],
+                           input=content, text=True, capture_output=True, timeout=8)
+        out = r.stdout
+    except Exception:
+        out = ""
+    if out and out != content:
+        try:
+            ast.parse(out); return out
+        except SyntaxError:
+            return None
+    # Fallback: strip trailing whitespace (W291/W293) without ruff binary.
+    fixed = "\n".join(line.rstrip() for line in content.splitlines()) + ("\n" if content.endswith("\n") else "")
+    return fixed if fixed != content else None
+
 async def self_heal(file_obj: dict, lint_errors: list[str],
                     user_request: str,
                     user_id: Optional[str] = None,
@@ -341,6 +372,9 @@ async def self_heal(file_obj: dict, lint_errors: list[str],
     `call_llm_with_meta` is injectable for tests; production passes
     None and the lazy import below runs, as before.
     """
+    _fixed = apply_ruff_autofix(file_obj.get("content") or "", lint_errors)
+    if _fixed is not None:
+        return _fixed
     if call_llm_with_meta is None:
         from services.llm import call_llm_with_meta
     # Surgical first — a failed attempt costs one small (600-token)

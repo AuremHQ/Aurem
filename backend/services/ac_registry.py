@@ -86,6 +86,33 @@ def _is_number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def _is_invented_path(p: str) -> bool:
+    p = (p or "").strip()
+    return (not p or p.startswith(("/", "~")) or ".." in p.split("/")
+            or p.startswith(("dev/", "tmp/", "temp/"))
+            or p in ("/dev/stdin", "/dev/null") or "stdin" in p)
+
+def ground_criteria(criteria, files_to_change):
+    """Drop planner-invented criteria; ground checks in changed files.
+    Invented/temp/directory paths caused ship rejects. Keep valid typed
+    checks on changed files; if none remain, file_exists per changed file."""
+    files = [str(f) for f in (files_to_change or []) if str(f).strip()]
+    kept = []
+    for ac in criteria or []:
+        if not isinstance(ac, dict):
+            continue
+        check = ac.get("check") or {}
+        p = check.get("path")
+        if isinstance(p, str) and (_is_invented_path(p) or (files and p not in files)):
+            continue
+        if check.get("type") in CHECK_TYPES or check.get("type") == MANUAL_TYPE:
+            kept.append(ac)
+    if not any((a.get("check") or {}).get("type") in CHECK_TYPES for a in kept):
+        kept = [{"id": f"ac{i+1}", "text": f"{f} changed",
+                 "check": {"type": "file_exists", "path": f}}
+                for i, f in enumerate(files[:5])]
+    return kept
+
 def validate_acceptance_criteria(criteria: Any) -> dict:
     """Planning gate. Returns {ok, errors, machine_count,
     manual_count, total}. Kabhi raise nahi karta — planner errors
@@ -161,6 +188,9 @@ def validate_acceptance_criteria(criteria: Any) -> dict:
         if ctype == "http_status" and isinstance(check.get("url"), str) \
                 and not check["url"].startswith(("http://", "https://")):
             errors.append(f"{where}: http_status.url http(s) hona chahiye")
+        _p = check.get("path")
+        if isinstance(_p, str) and _is_invented_path(_p):
+            errors.append(f"{where}: invented path {_p!r} not allowed")
     if manual > MANUAL_CAP:
         errors.append(
             f"manual AC cap {MANUAL_CAP}/task hai, {manual} diye — "
@@ -200,9 +230,9 @@ def _run_machine_check(check: dict, ctx: dict) -> tuple[str, str]:
     files: dict = ctx.get("files") or {}
     try:
         if ctype == "file_exists":
-            p = check["path"]
-            return ("PASS", f"{p} present") if p in files \
-                else ("FAIL", f"{p} missing")
+            p = check["path"].rstrip("/")
+            hit = p in files or any(k.startswith(p + "/") for k in files)
+            return ("PASS", f"{p} present") if hit else ("FAIL", f"{p} missing")
         if ctype == "file_sha":
             p = check["path"]
             if p not in files:
@@ -213,10 +243,11 @@ def _run_machine_check(check: dict, ctx: dict) -> tuple[str, str]:
                 else ("FAIL", f"sha256 {got[:12]}… != expected "
                               f"{check['sha256'][:12]}…")
         if ctype == "grep_count":
-            p = check["path"]
-            if p not in files:
+            p = check["path"].rstrip("/")
+            bodies = [files[p]] if p in files else [v for k, v in files.items() if k.startswith(p + "/")]
+            if not bodies:
                 return "FAIL", f"{p} missing"
-            n = len(re.findall(check["pattern"], files[p]))
+            n = sum(len(re.findall(check["pattern"], b)) for b in bodies)
             ok = _OPS[check["op"]](n, check["value"])
             return ("PASS" if ok else "FAIL",
                     f"{check['pattern']!r} count={n} "

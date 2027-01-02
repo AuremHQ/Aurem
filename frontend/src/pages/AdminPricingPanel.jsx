@@ -16,7 +16,7 @@
  */
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { Badge, Card, MCard, Table, fmtMoney } from "./Admin";
+import { Badge, Card, MCard, Table, fmtMoney } from "./admin/shared";
 
 function errText(e) {
   return e?.response?.data?.detail?.message || e?.response?.data?.detail || e.message || "Request failed";

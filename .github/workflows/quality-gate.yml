@@ -620,6 +620,9 @@ jobs:
       - name: Install frontend deps
         working-directory: frontend
         run: yarn install --frozen-lockfile || { echo "::warning::yarn.lock out of sync in repo - falling back to yarn install"; yarn install; }
+      - name: No circular imports
+        working-directory: frontend
+        run: npx --yes madge@8.0.0 --circular --extensions js,jsx src
       - name: Install Playwright browsers (chromium only)
         working-directory: frontend
         run: npx playwright install --with-deps chromium

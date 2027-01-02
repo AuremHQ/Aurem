@@ -1378,7 +1378,7 @@ table { max-width: 100%; }
    2026-08-27 · Phase E E1 — Chip size scale + tone tokens.
    Single source of truth for every chip/pill/badge in the app
    (WorkCard badge, LoopStatusChip, ShipLintBadge, LiveStepFloating
-   Card, LiveTaskPopup, TemperatureBadge, IntentTierIndicator,
+   Card, LiveTaskPopup, IntentTierIndicator,
    ModeLoopPill, LoopStepBar retry pill, ShipPendingCard integrity/
    diff chips) — routed through <Chip> (components/Chip.jsx).
    A1 audit showed 8 distinct font-sizes (8.5-13px) and no shared

@@ -44,6 +44,8 @@ from .openrouter_client import (
     _BASE_DELAY_S,
     _FALLBACK_STATUSES,
     _DEFAULT_FREE_MODELS,
+    _NEMOTRON_FREE_MODEL_DEFAULT,
+    _nemotron_free_model,
     _free_fallback_models,
     _is_fallback_worthy,
     _parse_openrouter_account_block,

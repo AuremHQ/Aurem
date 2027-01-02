@@ -120,7 +120,7 @@ const TERMINAL_STATES = new Set([
   "failed", "aborted", "expired", "cancelled", "canceled",
 ]);
 
-export function phaseText(active) {
+function phaseText(active) {
   if (!active) return "IDLE";
   const state = String(active.state || "").toLowerCase();
   const phase = String(active.phase || "").toLowerCase();

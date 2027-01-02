@@ -59,8 +59,8 @@ export default function PlanApprovalCard({ onApprove, onCancel, disabled, expire
         fontSize: 11.5, color: "var(--text-dim, #c2c9d6)", lineHeight: 1.55,
       }}>
         {readOnly
-          ? "You asked for no changes, so no file is written."
-          : "Review the plan above. ORA will only start writing files once you approve. You can cancel any time before Step 2 begins."}
+          ? "This is read-only. ORA will only look and answer — no file will be changed."
+          : "Review the plan above. ORA will only start changing files once you approve. You can cancel any time before the work begins."}
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button
