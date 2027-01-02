@@ -169,10 +169,12 @@ class PushFailedError(RuntimeError):
 def classify_exception(exc: BaseException) -> ErrorCode:
     """Classify by TYPE + STRUCTURE only. Never inspects `str(exc)`."""
     from services.retry_guard import BreakerOpenError
+    external_call_error_type: type[BaseException] | None = None
     try:
         from services.http.client import ExternalCallError
+        external_call_error_type = ExternalCallError
     except Exception:
-        ExternalCallError = ()  # noqa: N806
+        pass
 
     if isinstance(exc, ContractError):
         return ErrorCode.SCHEMA_MISMATCH
@@ -221,7 +223,7 @@ def classify_exception(exc: BaseException) -> ErrorCode:
 
     if isinstance(exc, BreakerOpenError):
         return ErrorCode.DEPENDENCY_DOWN
-    if ExternalCallError and isinstance(exc, ExternalCallError):
+    if external_call_error_type is not None and isinstance(exc, external_call_error_type):
         return ErrorCode.DEPENDENCY_DOWN
 
     exc_mod = type(exc).__module__ or ""
