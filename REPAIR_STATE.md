@@ -3,7 +3,7 @@
 Branch: fix/critical-reliability-2027-01
 PR: #549 (must remain draft; no merge/deploy)
 Main: untouched
-Last application commit observed: 6d92762afad90d1d1f06fbaac91bac762483aeda
+Last application commit observed: 521cca61c556bb60c4372544f71b7791a61136a5
 Last CI merge ref: 899c786f9d4674c6852f92571df57ec7473605cb (CI merge ref before latest allowlist cleanup; new run pending)
 Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regression 53330974866.
 
@@ -15,7 +15,7 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 - W5 RBAC route audit: IN-PROGRESS — 39 missing routes registered owner-only in 5b72e6f; complete 399-entry route-by-route verification NOT MEASURED.
 - W6 Feature flags + fixed-findings cache review: PENDING — NOT MEASURED.
 - W7 rerunfailures subset twice + plugin crash root cause: PENDING — NOT MEASURED.
-- W8 3 advisory allowlist expiry/tracking/upstream check: IN-PROGRESS — 4th entry CVE-2026-93687 was withdrawn 2026-10-23 (GitHub Advisory Database); removed in cc60165559fbdcb9d1243b34f4f69421012e510b. Remaining 3 entries each expire 2027-01-31. Upstream check 2027-01-02: extract-zip CVEs still show no patched npm release; zod 4.6.6 is listed as fixed, but Chromium-BiDi's zod 3 dependency has no 3.x fix; confirm actual resolved lockfile before final disposition.
+- W8 3 advisory allowlist expiry/tracking/upstream check: IN-PROGRESS — exactly 3 entries remain (2 extract-zip + 1 zod), each expires 2027-01-31 and now references tracking issue #552. G15 artifact 18479746113 / run 53332127641 reports exactly 3 allowlisted findings and 0 unhandled. Upstream re-check 2027-01-02: extract-zip still has no published patched npm version; zod is locked at 3.25.76 via chromium-bidi@14.0.0 -> zod ^3.24.1, with no compatible 3.x fix. Re-check due 2027-01-31. Withdrawn braces CVE-2026-93687 entry removed in cc60165559fbdcb9d1243b34f4f69421012e510b (GitHub Advisory Database withdrawal 2026-10-23).
 - W9 final same-SHA gate sweep: PENDING.
 
 ## Current evidence / failure inventory
@@ -34,5 +34,5 @@ Last CI run IDs: push 53330974840; PR 53330980635; scaffold 53330980673; regress
 
 ## Last commit / next action
 - Last branch commit SHA: 6d92762afad90d1d1f06fbaac91bac762483aeda
-- Last observed CI: 53332135132 scaffold gates PASS on SHA 076f576 (mypy 434 == baseline 434); CI run 53332127641 backend pytest still running at snapshot, G15 artifact confirms 3 allowlist entries.
-- Next concrete action: fetch latest runs for 6d92762afad90d1d1f06fbaac91bac762483aeda; verify the three founder identity tests, cross-account denial test, backend report, and all gates.
+- Last observed CI: 53332576377 scaffold gates PASS on SHA a55a7b8; G15 artifact 18479746113 / run 53332127641 confirms exactly 3 entries. Backend pytest run 53332576317 still in progress at snapshot.
+- Next concrete action: fetch latest runs for 521cca61c556bb60c4372544f71b7791a61136a5; verify G15 still passes with tracking issue references, then fetch backend pytest report and triage every delta.
