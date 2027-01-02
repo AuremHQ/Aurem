@@ -75,8 +75,7 @@ async def brain_health(authorization: str | None = Header(None)) -> dict:
     24h, how many rows have been promoted to candidate, and the
     current ORA_KNOWLEDGE_MODE value. Read-only — never changes
     anything."""
-    me = await current_dev(authorization)
-    _require_admin(me)
+    await require_admin(authorization)
     db = require_db()
     snapshot = await get_health_snapshot(db)
     return snapshot
